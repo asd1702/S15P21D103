@@ -1,0 +1,15 @@
+stages:
+  - test
+
+ci-runner-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: alpine:3.20
+
+  script:
+    - echo "GitLab Runner is working"
+    - uname -a
+    - echo "CI_PROJECT_PATH=$CI_PROJECT_PATH"
