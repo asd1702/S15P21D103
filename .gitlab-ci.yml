@@ -7,9 +7,11 @@ ci-runner-smoke-test:
   tags:
     - k3s-ci
 
-  image: alpine:3.20
+  image: eclipse-temurin:17-jdk
+
+  before_script:
+    - cd BE
+    - chmod +x gradlew
 
   script:
-    - echo "GitLab Runner is working"
-    - uname -a
-    - echo "CI_PROJECT_PATH=$CI_PROJECT_PATH"
+    - ./gradlew test
