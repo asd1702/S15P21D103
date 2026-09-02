@@ -40,3 +40,50 @@ cd-agent-smoke-test:
 
     - echo "=== Application cluster namespaces ==="
     - kubectl get namespaces
+
+
+oidc-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: python:3.12-alpine
+
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+
+  script:
+    - |
+      python - <<'PY'
+      import os
+      import json
+      import base64
+
+      token = os.environ["AWS_OIDC_TOKEN"]
+
+      payload = token.split(".")[1]
+      payload += "=" * (-len(payload) % 4)
+
+      claims = json.loads(
+          base64.urlsafe_b64decode(payload)
+      )
+
+      safe_claims = {
+          key: claims.get(key)
+          for key in [
+              "iss",
+              "sub",
+              "aud",
+              "project_path",
+              "ref",
+              "ref_type",
+              "ref_protected",
+          ]
+      }
+
+      print(json.dumps(safe_claims, indent=2))
+      PY
+
+
