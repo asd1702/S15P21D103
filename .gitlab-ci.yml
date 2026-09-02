@@ -1,0 +1,42 @@
+stages:
+  - test
+  - deploy-test
+
+ci-runner-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  script:
+    - cd BE
+    - chmod +x gradlew
+    - ./gradlew test
+
+cd-agent-smoke-test:
+  stage: deploy-test
+
+  tags:
+    - k3s-cd
+
+  image:
+    name: bitnami/kubectl:latest
+    entrypoint: [""]
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop__be"'
+
+  script:
+    - echo "=== Kubernetes contexts ==="
+    - kubectl config get-contexts
+
+    - echo "=== Switching to runtime-dev ==="
+    - kubectl config use-context "$CI_PROJECT_PATH:runtime-dev"
+
+    - echo "=== Application cluster nodes ==="
+    - kubectl get nodes -o wide
+
+    - echo "=== Application cluster namespaces ==="
+    - kubectl get namespaces
