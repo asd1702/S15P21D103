@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import HeroVideo from "../component/HeroVideo";
 import style from "../css/Main.module.css";
+
 
 const examples = [
   {
@@ -120,6 +122,7 @@ export default function Main() {
   return (
     <main ref={pageRef} className={style.main}>
       <section className={style.hero} aria-labelledby="hero-title">
+        <HeroVideo />
         <span className={style.eyebrow}>AI 투자 비서</span>
         <h2 id="hero-title">
           언제 어디서나
