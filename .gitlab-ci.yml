@@ -87,3 +87,34 @@ oidc-smoke-test:
       PY
 
 
+aws-oidc-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: amazon/aws-cli:latest
+    entrypoint: [""]
+
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+
+  variables:
+    AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
+    AWS_DEFAULT_REGION: "ap-northeast-2"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+
+  script:
+    - echo "Testing GitLab OIDC -> AWS STS"
+    - |
+      aws sts assume-role-with-web-identity \
+        --role-arn "$AWS_ROLE_ARN" \
+        --role-session-name "gitlab-${CI_PIPELINE_ID}" \
+        --web-identity-token "$AWS_OIDC_TOKEN" \
+        --duration-seconds 900 \
+        --query 'AssumedRoleUser.Arn' \
+        --output text
