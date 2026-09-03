@@ -1,0 +1,89 @@
+stages:
+  - test
+  - deploy-test
+
+ci-runner-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  script:
+    - cd BE
+    - chmod +x gradlew
+    - ./gradlew test
+
+cd-agent-smoke-test:
+  stage: deploy-test
+
+  tags:
+    - k3s-cd
+
+  image:
+    name: bitnami/kubectl:latest
+    entrypoint: [""]
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+
+  script:
+    - echo "=== Kubernetes contexts ==="
+    - kubectl config get-contexts
+
+    - echo "=== Switching to runtime-dev ==="
+    - kubectl config use-context "$CI_PROJECT_PATH:runtime-dev"
+
+    - echo "=== Application cluster nodes ==="
+    - kubectl get nodes -o wide
+
+    - echo "=== Application cluster namespaces ==="
+    - kubectl get namespaces
+
+
+oidc-smoke-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: python:3.12-alpine
+
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+
+  script:
+    - |
+      python - <<'PY'
+      import os
+      import json
+      import base64
+
+      token = os.environ["AWS_OIDC_TOKEN"]
+
+      payload = token.split(".")[1]
+      payload += "=" * (-len(payload) % 4)
+
+      claims = json.loads(
+          base64.urlsafe_b64decode(payload)
+      )
+
+      safe_claims = {
+          key: claims.get(key)
+          for key in [
+              "iss",
+              "sub",
+              "aud",
+              "project_path",
+              "ref",
+              "ref_type",
+              "ref_protected",
+          ]
+      }
+
+      print(json.dumps(safe_claims, indent=2))
+      PY
+
+
