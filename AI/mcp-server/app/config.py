@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     kis_timeout: float = 2.5
     kis_appkey: str = ""
     kis_appsecret: str = ""
+    # 계좌번호. KIS Open API는 계좌 목록 조회를 제공하지 않으므로 외부에서 받아야 한다.
+    # 개발 중엔 .env, 운영에선 사용자가 온보딩에서 입력한 값을 Java DB에서 읽는다.
+    kis_cano: str = ""  # 앞 8자리
+    kis_acnt_prdt_cd: str = "01"  # 뒤 2자리
 
     # --- Redis ---
     # 토큰은 Java가 쓰고 MCP는 읽기만 한다. 드래프트(order:draft:*)만 MCP가 쓴다.

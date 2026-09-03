@@ -98,6 +98,9 @@ __pycache__/
 *.egg-info/
 .Python
 
+# KIS access token 캐시 — 시크릿이다. 절대 커밋 금지
+.kis_token.json
+
 # 가상환경
 .venv/
 venv/
