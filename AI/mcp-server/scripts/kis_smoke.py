@@ -35,6 +35,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "kis"
 
 TR_PRICE = "FHKST01010100"
 TR_BALANCE = "TTTC8434R"  # 실전. 모의는 VTTC8434R
+TR_PSBL_ORDER = "TTTC8908R"  # 매수가능조회. 실전
 
 
 # --- HTTP ---------------------------------------------------------------
@@ -191,6 +192,43 @@ def check_balance(token: str) -> None:
     save_fixture("inquire_balance.json", res)
 
 
+def check_psbl_order(token: str, symbol: str = "005930", price: int = 250000) -> None:
+    """매수가능조회. 잔고조회에 없는 '주문가능현금'의 출처 후보."""
+    print(f"\n{'=' * 60}\n매수가능조회 · {symbol} @ {price:,}원\n{'=' * 60}")
+    if not settings.kis_cano:
+        print("KIS_CANO 가 비어 있다.")
+        return
+
+    res = _request(
+        "GET",
+        "/uapi/domestic-stock/v1/trading/inquire-psbl-order",
+        params={
+            "CANO": settings.kis_cano,
+            "ACNT_PRDT_CD": settings.kis_acnt_prdt_cd,
+            "PDNO": symbol,
+            "ORD_UNPR": str(price),
+            "ORD_DVSN": "00",  # 지정가
+            "CMA_EVLU_AMT_ICLD_YN": "N",
+            "OVRS_ICLD_YN": "N",
+        },
+        headers=auth_headers(token, TR_PSBL_ORDER),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+
+    out = res.get("output") or {}
+    if not out:
+        print(json.dumps(res, ensure_ascii=False, indent=2)[:1500])
+        return
+
+    print(f"\n필드 {len(out)}개:")
+    print("  " + ", ".join(sorted(out.keys())))
+    print("\n값:")
+    for k, v in sorted(out.items()):
+        print(f"  {k:26} {v}")
+
+    save_fixture(f"inquire_psbl_order_{symbol}.json", res)
+
+
 # --- main ---------------------------------------------------------------
 
 
@@ -206,6 +244,8 @@ def main() -> int:
             check_price(token)
         if what in ("all", "balance"):
             check_balance(token)
+        if what in ("all", "psbl"):
+            check_psbl_order(token)
     except urllib.error.HTTPError as e:
         print(f"\n[HTTP {e.code}] {e.read().decode('utf-8', 'replace')}", file=sys.stderr)
         return 1
