@@ -126,7 +126,7 @@ backend-build-smoke-test:
   stage: build
 
   tags:
-    - k3s-ci
+    - k3s-build
 
   image:
     name: moby/buildkit:rootless
