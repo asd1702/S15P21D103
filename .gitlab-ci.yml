@@ -87,7 +87,7 @@ oidc-smoke-test:
       PY
 
 
-aws-oidc-smoke-test:
+ecr-auth-smoke-test:
   stage: test
 
   tags:
@@ -104,17 +104,19 @@ aws-oidc-smoke-test:
   variables:
     AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
     AWS_DEFAULT_REGION: "ap-northeast-2"
+    AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
 
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
 
   script:
-    - echo "Testing GitLab OIDC -> AWS STS"
-    - |
-      aws sts assume-role-with-web-identity \
-        --role-arn "$AWS_ROLE_ARN" \
-        --role-session-name "gitlab-${CI_PIPELINE_ID}" \
-        --web-identity-token "$AWS_OIDC_TOKEN" \
-        --duration-seconds 900 \
-        --query 'AssumedRoleUser.Arn' \
-        --output text
+    - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
+    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
+
+    - echo "=== AWS identity ==="
+    - aws sts get-caller-identity
+
+    - echo "=== ECR authentication ==="
+    - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" > /dev/null
+
+    - echo "ECR authentication succeeded"
