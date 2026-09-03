@@ -1,5 +1,6 @@
 stages:
   - test
+  - build
   - deploy-test
 
 ci-runner-smoke-test:
@@ -120,3 +121,34 @@ ecr-auth-smoke-test:
     - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" > /dev/null
 
     - echo "ECR authentication succeeded"
+
+backend-build-smoke-test:
+  stage: build
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+
+  script:
+    - echo "=== BuildKit version ==="
+    - buildctl --version
+
+    - echo "=== Building backend image ==="
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=BE \
+        --local dockerfile=BE \
+        --output type=oci,dest=/tmp/backend.tar
+
+    - echo "=== Image build completed ==="
+    - ls -lh /tmp/backend.tar
