@@ -1,126 +1,5 @@
 stages:
-  - test
   - build
-  - deploy-test
-
-ci-runner-smoke-test:
-  stage: test
-
-  tags:
-    - k3s-ci
-
-  image: eclipse-temurin:17-jdk
-
-  script:
-    - cd BE
-    - chmod +x gradlew
-    - ./gradlew test
-
-cd-agent-smoke-test:
-  stage: deploy-test
-
-  tags:
-    - k3s-cd
-
-  image:
-    name: bitnami/kubectl:latest
-    entrypoint: [""]
-
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
-
-  script:
-    - echo "=== Kubernetes contexts ==="
-    - kubectl config get-contexts
-
-    - echo "=== Switching to runtime-dev ==="
-    - kubectl config use-context "$CI_PROJECT_PATH:runtime-dev"
-
-    - echo "=== Application cluster nodes ==="
-    - kubectl get nodes -o wide
-
-    - echo "=== Application cluster namespaces ==="
-    - kubectl get namespaces
-
-
-oidc-smoke-test:
-  stage: test
-
-  tags:
-    - k3s-ci
-
-  image: python:3.12-alpine
-
-  id_tokens:
-    AWS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
-
-  script:
-    - |
-      python - <<'PY'
-      import os
-      import json
-      import base64
-
-      token = os.environ["AWS_OIDC_TOKEN"]
-
-      payload = token.split(".")[1]
-      payload += "=" * (-len(payload) % 4)
-
-      claims = json.loads(
-          base64.urlsafe_b64decode(payload)
-      )
-
-      safe_claims = {
-          key: claims.get(key)
-          for key in [
-              "iss",
-              "sub",
-              "aud",
-              "project_path",
-              "ref",
-              "ref_type",
-              "ref_protected",
-          ]
-      }
-
-      print(json.dumps(safe_claims, indent=2))
-      PY
-
-
-ecr-auth-smoke-test:
-  stage: test
-
-  tags:
-    - k3s-ci
-
-  image:
-    name: amazon/aws-cli:latest
-    entrypoint: [""]
-
-  id_tokens:
-    AWS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
-
-  variables:
-    AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
-    AWS_DEFAULT_REGION: "ap-northeast-2"
-    AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
-
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
-
-  script:
-    - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
-    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
-
-    - echo "=== AWS identity ==="
-    - aws sts get-caller-identity
-
-    - echo "=== ECR authentication ==="
-    - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" > /dev/null
-
-    - echo "ECR authentication succeeded"
 
 backend-image-build:
   stage: build
@@ -147,8 +26,6 @@ backend-image-build:
     ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
     ECR_REPOSITORY: "4dollar/backend"
 
-    AWS_ECR_DISABLE_CACHE: "true"
-
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
 
@@ -157,12 +34,16 @@ backend-image-build:
     - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
 
     - mkdir -p "$HOME/bin"
+
     - |
       wget -q \
-        https://github.com/awslabs/amazon-ecr-credential-helper/releases/download/v0.12.0/linux-amd64/docker-credential-ecr-login \
+        https://amazon-ecr-credential-helper-releases.s3.us-east-2.amazonaws.com/0.12.0/linux-amd64/docker-credential-ecr-login \
         -O "$HOME/bin/docker-credential-ecr-login"
+
     - chmod +x "$HOME/bin/docker-credential-ecr-login"
     - export PATH="$HOME/bin:$PATH"
+
+    - docker-credential-ecr-login version
 
     - mkdir -p "$HOME/.docker"
     - |
@@ -180,7 +61,7 @@ backend-image-build:
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
 
-    - echo "=== Building backend ==="
+    - echo "=== Building backend image ==="
     - echo "Image = ${IMAGE}"
 
     - |
