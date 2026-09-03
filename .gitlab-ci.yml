@@ -122,7 +122,7 @@ ecr-auth-smoke-test:
 
     - echo "ECR authentication succeeded"
 
-backend-build-smoke-test:
+backend-image-build:
   stage: build
 
   tags:
@@ -132,23 +132,63 @@ backend-build-smoke-test:
     name: moby/buildkit:rootless
     entrypoint: [""]
 
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+
   variables:
     BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+
+    AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
+    AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
+    AWS_REGION: "ap-northeast-2"
+    AWS_DEFAULT_REGION: "ap-northeast-2"
+
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+    ECR_REPOSITORY: "4dollar/backend"
+
+    AWS_ECR_DISABLE_CACHE: "true"
 
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
 
-  script:
-    - echo "=== BuildKit version ==="
-    - buildctl --version
+  before_script:
+    - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
+    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
 
-    - echo "=== Building backend image ==="
+    - mkdir -p "$HOME/bin"
+    - |
+      wget -q \
+        https://github.com/awslabs/amazon-ecr-credential-helper/releases/download/v0.12.0/linux-amd64/docker-credential-ecr-login \
+        -O "$HOME/bin/docker-credential-ecr-login"
+    - chmod +x "$HOME/bin/docker-credential-ecr-login"
+    - export PATH="$HOME/bin:$PATH"
+
+    - mkdir -p "$HOME/.docker"
+    - |
+      cat > "$HOME/.docker/config.json" <<EOF
+      {
+        "credHelpers": {
+          "${ECR_REGISTRY}": "ecr-login"
+        }
+      }
+      EOF
+
+    - printf '%s' "$ECR_REGISTRY" | docker-credential-ecr-login get > /dev/null
+    - echo "ECR credential helper authentication succeeded"
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - echo "=== Building backend ==="
+    - echo "Image = ${IMAGE}"
+
     - |
       buildctl-daemonless.sh build \
         --frontend dockerfile.v0 \
         --local context=BE \
         --local dockerfile=BE \
-        --output type=oci,dest=/tmp/backend.tar
+        --output type=image,name="${IMAGE}",push=true
 
-    - echo "=== Image build completed ==="
-    - ls -lh /tmp/backend.tar
+    - echo "=== Backend image pushed ==="
+    - echo "${IMAGE}"
