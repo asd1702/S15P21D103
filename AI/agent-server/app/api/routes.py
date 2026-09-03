@@ -1,24 +1,26 @@
-"""HTTP 엔드포인트."""
+"""HTTP 엔드포인트.
 
-import uuid
+⚠️ /chat 은 **로컬 개발·디버깅 전용**이다.
+프로덕션에서 Java -> agent-server 는 HTTP가 아니라 MQ이므로, 실제 진입점은
+후속 작업인 MQ 컨슈머다. 둘 다 orchestrator.run(AgentRequest) 을 호출한다.
+(AI_MCP_Tool명세_v1.0 §1 - "Java→agent-server는 HTTP가 아니라 MQ라 헤더가 없다")
+"""
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field
 
+from app.schemas import AgentRequest, AgentResult, Env
 from app.services import orchestrator
 
 router = APIRouter()
 
 
-class ChatRequest(BaseModel):
+class ChatBody(BaseModel):
     message: str = Field(min_length=1)
     # 생략하면 새 대화로 시작한다.
     thread_id: str | None = None
-
-
-class ChatResponse(BaseModel):
-    reply: str
-    thread_id: str
 
 
 @router.get("/health")
@@ -27,9 +29,24 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest) -> ChatResponse:
-    thread_id = request.thread_id or str(uuid.uuid4())
-    reply = await orchestrator.run(request.message, thread_id)
+@router.post("/chat", response_model=AgentResult)
+async def chat(
+    body: ChatBody,
+    x_user_id: Annotated[str, Header()] = "dev-user",
+    x_env: Annotated[Env, Header()] = "vps",
+    x_trace_id: Annotated[str, Header()] = "dev-trace",
+) -> AgentResult:
+    """개발용 대화 엔드포인트.
 
-    return ChatResponse(reply=reply, thread_id=thread_id)
+    MQ payload에 실려 올 컨텍스트를 헤더로 흉내 낸다. 기본값은 로컬 편의용이며
+    프로덕션 경로에서는 Java가 값을 반드시 채운다.
+    """
+    request = AgentRequest(
+        message=body.message,
+        user_id=x_user_id,
+        env=x_env,
+        trace_id=x_trace_id,
+        thread_id=body.thread_id,
+    )
+
+    return await orchestrator.run(request)

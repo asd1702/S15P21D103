@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     max_iterations: int = 5
     recursion_limit: int = 8
 
+    # 타임아웃 예산: Java 20s > agent 15s > MCP 8s > KIS 2.5s
+    # (AI_MCP_Tool명세_v1.0 §8 미결 3 - 09-03 확정)
+    agent_timeout_seconds: float = 15.0
+    mcp_timeout_seconds: float = 8.0
+
 
 @lru_cache
 def get_settings() -> Settings:
