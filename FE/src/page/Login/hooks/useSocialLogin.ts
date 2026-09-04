@@ -73,7 +73,7 @@ export const useGoogleCallback = () => {
 
       try {
         const data = await googleLogin({ code, redirectUri: getGoogleRedirectUri() });
-        login({ name: data.name, profileImage: data.profileImage });
+        login(data);
         navigate("/chat", { replace: true });
       } catch (caught) {
         console.error(caught);

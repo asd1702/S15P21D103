@@ -1,4 +1,4 @@
-// 사용자 정보(name, profileImage)가 마이페이지 등 다른 도메인에서도 필요해지면 src/types/User.ts로 승격합니다.
+import type { User } from "../../../types/User";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
@@ -19,11 +19,11 @@ export interface SocialLoginRequest {
   redirectUri: string;
 }
 
-// TODO: 백엔드 실제 응답 스펙 확인 필요 — 필드명·타입이 확정되면 이 인터페이스를 맞춰야 합니다.
-// 액세스 토큰은 응답 바디가 아니라 서버가 내려주는 httpOnly 쿠키로 받습니다.
+// TODO: refreshToken 필드명을 백엔드와 확인 필요 (accessToken과 같은 depth로 가정)
 export interface SocialLoginResponse {
-  name: string;
-  profileImage: string;
+  accessToken: string;
+  refreshToken: string;
+  user: User;
 }
 
 export const getGoogleAuthUrl = ({ state, redirectUri }: GoogleAuthUrlParams): string => {
@@ -43,8 +43,6 @@ export const googleLogin = async (
 ): Promise<SocialLoginResponse> => {
   const response = await fetch(`${BASE_URL}/auth/google`, {
     method: "POST",
-    // 서버가 내려주는 세션 쿠키를 받고, 이후 요청에도 실어 보내기 위해 필요합니다.
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
