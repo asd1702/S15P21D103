@@ -1,4 +1,4 @@
-package com.ssafy._dollars.investment_bank.entity;
+package com.ssafy._dollars.domain.investment_bank.entity;
 
 
 import jakarta.persistence.*;

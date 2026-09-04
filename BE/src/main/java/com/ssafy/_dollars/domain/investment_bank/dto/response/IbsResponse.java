@@ -1,7 +1,7 @@
-package com.ssafy._dollars.investment_bank.dto.response;
+package com.ssafy._dollars.domain.investment_bank.dto.response;
 
 
-import com.ssafy._dollars.investment_bank.entity.Ibs;
+import com.ssafy._dollars.domain.investment_bank.entity.Ibs;
 import lombok.Builder;
 import lombok.Getter;
 
