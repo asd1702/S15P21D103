@@ -20,8 +20,8 @@ export interface SocialLoginRequest {
 }
 
 // TODO: 백엔드 실제 응답 스펙 확인 필요 — 필드명·타입이 확정되면 이 인터페이스를 맞춰야 합니다.
+// 액세스 토큰은 응답 바디가 아니라 서버가 내려주는 httpOnly 쿠키로 받습니다.
 export interface SocialLoginResponse {
-  accessToken: string;
   name: string;
   profileImage: string;
 }
@@ -43,6 +43,8 @@ export const googleLogin = async (
 ): Promise<SocialLoginResponse> => {
   const response = await fetch(`${BASE_URL}/auth/google`, {
     method: "POST",
+    // 서버가 내려주는 세션 쿠키를 받고, 이후 요청에도 실어 보내기 위해 필요합니다.
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });

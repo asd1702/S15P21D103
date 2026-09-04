@@ -51,7 +51,7 @@ export const useSocialLogin = () => {
 export const useGoogleCallback = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const setAuth = useAuthStore((state) => state.setAuth);
+  const login = useAuthStore((state) => state.login);
 
   // StrictMode의 이펙트 이중 실행으로 code를 두 번 교환하지 않도록 막습니다.
   const hasRequested = useRef(false);
@@ -73,7 +73,7 @@ export const useGoogleCallback = () => {
 
       try {
         const data = await googleLogin({ code, redirectUri: getGoogleRedirectUri() });
-        setAuth(data.accessToken, { name: data.name, profileImage: data.profileImage });
+        login({ name: data.name, profileImage: data.profileImage });
         navigate("/chat", { replace: true });
       } catch (caught) {
         console.error(caught);
@@ -82,5 +82,5 @@ export const useGoogleCallback = () => {
     };
 
     completeLogin();
-  }, [location.search, navigate, setAuth]);
+  }, [location.search, navigate, login]);
 };
