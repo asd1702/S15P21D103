@@ -60,6 +60,7 @@ CREATE TABLE accounts (
                           account_id  INTEGER  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                           user_id     BIGINT   NOT NULL,
                           ib_id       INTEGER  NOT NULL,
+                          account_number VARCHAR(50) NOT NULL,
                           app_key     BYTEA    NOT NULL,             -- 암호문
                           secret_key  BYTEA    NOT NULL,             -- 암호문
                           key_iv      BYTEA    NOT NULL,             -- IV/Nonce (12바이트, 비밀 아님)
