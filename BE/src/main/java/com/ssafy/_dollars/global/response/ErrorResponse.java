@@ -1,4 +1,3 @@
 package com.ssafy._dollars.global.response;
 
-public class ErrorResponse {
-}
+public record ErrorResponse(String code, String message) {}
