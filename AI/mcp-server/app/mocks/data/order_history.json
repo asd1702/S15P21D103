@@ -1,0 +1,47 @@
+{
+  "_note": "⚠️ 이 파일만 KIS 형태가 아니라 **우리 응답 형태**다. KIS inquire-daily-ccld 의 TR_ID·필드가 아직 미검증이라 매핑을 쓸 수 없다. 조사가 끝나면 KIS 형태로 바꾸고 매핑 코드를 붙인다. 그때까지 LangGraph 는 이 응답 형태로 개발할 수 있다.",
+  "orders": [
+    {
+      "orderNo": "0000117057",
+      "symbol": "005930",
+      "name": "삼성전자",
+      "side": "BUY",
+      "orderType": "LIMIT",
+      "orderQty": 2,
+      "filledQty": 2,
+      "remainQty": 0,
+      "orderPrice": 253500,
+      "avgFillPrice": 253500,
+      "status": "FILLED",
+      "orderedAt": "2026-09-04T09:15:22+09:00"
+    },
+    {
+      "orderNo": "0000117412",
+      "symbol": "005930",
+      "name": "삼성전자",
+      "side": "BUY",
+      "orderType": "LIMIT",
+      "orderQty": 3,
+      "filledQty": 1,
+      "remainQty": 2,
+      "orderPrice": 250000,
+      "avgFillPrice": 250000,
+      "status": "PARTIAL",
+      "orderedAt": "2026-09-04T10:02:41+09:00"
+    },
+    {
+      "orderNo": "0000118330",
+      "symbol": "005930",
+      "name": "삼성전자",
+      "side": "SELL",
+      "orderType": "LIMIT",
+      "orderQty": 5,
+      "filledQty": 0,
+      "remainQty": 5,
+      "orderPrice": 260000,
+      "avgFillPrice": 0,
+      "status": "PENDING",
+      "orderedAt": "2026-09-04T11:30:08+09:00"
+    }
+  ]
+}
