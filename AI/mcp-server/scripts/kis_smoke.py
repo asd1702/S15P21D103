@@ -3,18 +3,20 @@
     uv run python scripts/kis_smoke.py           # 전부
     uv run python scripts/kis_smoke.py price
     uv run python scripts/kis_smoke.py balance
+    uv run python scripts/kis_smoke.py v12       # v1.2 신규 tool 재료 6종
 
 주문 관련 호출은 일절 하지 않는다. 조회만 한다.
 
 토큰은 `.kis_token.json` 에 캐시한다(gitignore 대상). KIS가 토큰 발급 빈도를
 제한하므로 실행할 때마다 새로 받으면 곧 막힌다.
 
-엔드포인트·TR_ID·파라미터는 **미검증 초안**이다. 실패하면 스크립트 버그가 아니라
-이 값이 틀린 것일 수 있으니 KIS 문서를 먼저 확인할 것.
+수집한 응답은 `tests/fixtures/kis/` 에 **마스킹해서** 저장한다. Mock 재료로
+쓸 때는 `app/mocks/data/` 로 옮긴다 (그쪽은 손질본이라 별도 관리).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import ssl
 import sys
@@ -36,12 +38,32 @@ FIXTURES = ROOT / "tests" / "fixtures" / "kis"
 TR_PRICE = "FHKST01010100"
 TR_BALANCE = "TTTC8434R"  # 실전. 모의는 VTTC8434R
 TR_PSBL_ORDER = "TTTC8908R"  # 매수가능조회. 실전
+TR_PSBL_SELL = "TTTC8408R"  # 매도가능수량조회. 실전
+TR_HOLIDAY = "CTCA0903R"  # 국내휴장일조회
+TR_HISTORY = "FHKST03010100"  # 기간별시세(일/주/월/년)
+TR_INDEX = "FHPUP02100000"  # 국내업종 현재지수
+TR_MOVERS = "FHPST01700000"  # 등락률 순위
+TR_OPINION = "FHKST663400C0"  # 증권사별 투자의견
+
+QUOTATIONS = "/uapi/domestic-stock/v1/quotations"
+TRADING = "/uapi/domestic-stock/v1/trading"
+
+# KIS 레이트리밋: 초과 시 HTTP 500 + msg_cd=EGW00201 "초당 거래건수를 초과하였습니다".
+# 1.5초 간격이면 통과하는 것을 실측했다(2026-09-04). 정확한 한도는 미확정.
+CALL_GAP = 1.5
+_last_call = 0.0
 
 
 # --- HTTP ---------------------------------------------------------------
 
 
 def _request(method: str, path: str, *, params=None, body=None, headers=None) -> dict[str, Any]:
+    global _last_call
+    wait = CALL_GAP - (time.time() - _last_call)
+    if wait > 0:
+        time.sleep(wait)
+    _last_call = time.time()
+
     url = settings.kis_base_url + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -54,6 +76,10 @@ def _request(method: str, path: str, *, params=None, body=None, headers=None) ->
     )
     with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()) as r:
         return json.loads(r.read())
+
+
+def _ymd(d: dt.date) -> str:
+    return d.strftime("%Y%m%d")
 
 
 def auth_headers(token: str, tr_id: str) -> dict[str, str]:
@@ -259,6 +285,173 @@ def check_psbl_order(token: str, symbol: str = "005930", price: int = 250000) ->
     save_fixture(f"inquire_psbl_order_{symbol}.json", res)
 
 
+# --- v1.2 신규 tool 재료 -------------------------------------------------
+
+
+def _head(title: str) -> None:
+    print(f"\n{'=' * 60}\n{title}\n{'=' * 60}")
+
+
+def _summary(res: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    rows = res.get(key)
+    if isinstance(rows, dict):
+        rows = [rows]
+    rows = rows or []
+    print(f"  {key}: {len(rows)}건" + (f" · 필드 {len(rows[0])}개" if rows else ""))
+    return rows
+
+
+def check_psbl_sell(token: str, symbol: str = "005930") -> None:
+    """매도가능수량조회. 잔고조회와 달리 종목 1개만 물으므로 연속조회가 없다."""
+    _head(f"매도가능수량조회 · {symbol}")
+    if not settings.kis_cano:
+        print("KIS_CANO 가 비어 있다.")
+        return
+    res = _request(
+        "GET",
+        f"{TRADING}/inquire-psbl-sell",
+        params={
+            "CANO": settings.kis_cano,
+            "ACNT_PRDT_CD": settings.kis_acnt_prdt_cd,
+            "PDNO": symbol,
+        },
+        headers=auth_headers(token, TR_PSBL_SELL),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+    for row in _summary(res, "output"):
+        print(f"    잔고 {row.get('cblc_qty')} / 주문가능 {row.get('ord_psbl_qty')}")
+    save_fixture(f"inquire_psbl_sell_{symbol}.json", res)
+
+
+def check_holiday(token: str) -> None:
+    """국내휴장일조회. 기준일부터 여러 건이 한 번에 온다."""
+    _head("국내휴장일조회")
+    res = _request(
+        "GET",
+        f"{QUOTATIONS}/chk-holiday",
+        params={"BASS_DT": _ymd(dt.date.today()), "CTX_AREA_NK": "", "CTX_AREA_FK": ""},
+        headers=auth_headers(token, TR_HOLIDAY),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+    for row in _summary(res, "output")[:5]:
+        # 💰 tr_day_yn 은 토·일에도 Y 다. 장 개장 판정은 opnd_yn 으로 한다.
+        print(
+            f"    {row.get('bass_dt')} 개장 {row.get('opnd_yn')} "
+            f"영업 {row.get('bzdy_yn')} 거래 {row.get('tr_day_yn')}"
+        )
+    save_fixture("chk_holiday.json", res)
+
+
+def check_history(token: str, symbol: str = "005930", days: int = 30) -> None:
+    """기간별시세. output1=종목요약(종목명 포함), output2=일별 배열."""
+    _head(f"기간별시세 · {symbol} · 최근 {days}일 (일봉)")
+    today = dt.date.today()
+    res = _request(
+        "GET",
+        f"{QUOTATIONS}/inquire-daily-itemchartprice",
+        params={
+            "FID_COND_MRKT_DIV_CODE": "J",
+            "FID_INPUT_ISCD": symbol,
+            "FID_INPUT_DATE_1": _ymd(today - dt.timedelta(days=days)),
+            "FID_INPUT_DATE_2": _ymd(today),
+            "FID_PERIOD_DIV_CODE": "D",
+            "FID_ORG_ADJ_PRC": "0",
+        },
+        headers=auth_headers(token, TR_HISTORY),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+    for row in _summary(res, "output1"):
+        print(f"    종목명 {row.get('hts_kor_isnm')} · 현재가 {row.get('stck_prpr')}")
+    rows = _summary(res, "output2")
+    for row in rows[:3]:
+        print(f"    {row.get('stck_bsop_date')} 종가 {row.get('stck_clpr')}")
+    save_fixture(f"inquire_daily_itemchartprice_{symbol}.json", res)
+
+
+def check_index(token: str) -> None:
+    """국내업종 현재지수. 상승·하락 종목 수까지 온다."""
+    for iscd, name in (("0001", "코스피"), ("1001", "코스닥")):
+        _head(f"업종 현재지수 · {iscd} ({name})")
+        res = _request(
+            "GET",
+            f"{QUOTATIONS}/inquire-index-price",
+            params={"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd},
+            headers=auth_headers(token, TR_INDEX),
+        )
+        print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+        for row in _summary(res, "output"):
+            print(
+                f"    {row.get('bstp_nmix_prpr')} ({row.get('bstp_nmix_prdy_ctrt')}%) "
+                f"상승 {row.get('ascn_issu_cnt')} / 하락 {row.get('down_issu_cnt')}"
+            )
+        save_fixture(f"inquire_index_price_{iscd}.json", res)
+
+
+def check_movers(token: str) -> None:
+    """등락률 순위.
+
+    💰 FID_INPUT_CNT_1 은 조회 건수가 아니라 **누적일수**다. 0 이 당일 기준.
+    💰 FID_VOL_CNT(최소 거래량) 하한이 없으면 유동성 없는 종목이 1위로 올라온다.
+    """
+    base = {
+        "FID_COND_MRKT_DIV_CODE": "J",
+        "FID_COND_SCR_DIV_CODE": "20170",
+        "FID_INPUT_ISCD": "0000",
+        "FID_RANK_SORT_CLS_CODE": "0",
+        "FID_INPUT_CNT_1": "0",
+        "FID_PRC_CLS_CODE": "0",
+        "FID_INPUT_PRICE_1": "",
+        "FID_INPUT_PRICE_2": "",
+        "FID_VOL_CNT": "100000",
+        "FID_TRGT_CLS_CODE": "0" * 9,
+        "FID_TRGT_EXLS_CLS_CODE": "0" * 10,
+        "FID_DIV_CLS_CODE": "0",
+        "FID_RSFL_RATE1": "",
+        "FID_RSFL_RATE2": "",
+    }
+    for sort_code, slug, label in (("0", "up", "상승"), ("1", "down", "하락")):
+        _head(f"등락률 순위 · {label}")
+        res = _request(
+            "GET",
+            "/uapi/domestic-stock/v1/ranking/fluctuation",
+            params={**base, "FID_RANK_SORT_CLS_CODE": sort_code},
+            headers=auth_headers(token, TR_MOVERS),
+        )
+        print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+        for row in _summary(res, "output")[:5]:
+            print(
+                f"    {row.get('stck_shrn_iscd')} {row.get('hts_kor_isnm', ''):16} "
+                f"{row.get('prdy_ctrt')}%"
+            )
+        save_fixture(f"fluctuation_{slug}.json", res)
+
+
+def check_opinion(token: str, symbol: str = "005930", days: int = 90) -> None:
+    """증권사별 투자의견. mbcr_name(증권사명)이 여기 있다."""
+    _head(f"증권사별 투자의견 · {symbol} · 최근 {days}일")
+    today = dt.date.today()
+    res = _request(
+        "GET",
+        f"{QUOTATIONS}/invest-opbysec",
+        params={
+            "FID_COND_MRKT_DIV_CODE": "J",
+            "FID_COND_SCR_DIV_CODE": "16634",
+            "FID_INPUT_ISCD": symbol,
+            "FID_DIV_CLS_CODE": "0",
+            "FID_INPUT_DATE_1": _ymd(today - dt.timedelta(days=days)),
+            "FID_INPUT_DATE_2": _ymd(today),
+        },
+        headers=auth_headers(token, TR_OPINION),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}")
+    for row in _summary(res, "output")[:5]:
+        print(
+            f"    {row.get('stck_bsop_date')} {row.get('mbcr_name', ''):10} "
+            f"{row.get('invt_opnn', ''):6} 목표 {row.get('hts_goal_prc')}"
+        )
+    save_fixture(f"invest_opbysec_{symbol}.json", res)
+
+
 # --- main ---------------------------------------------------------------
 
 
@@ -268,6 +461,7 @@ def main() -> int:
         return 1
 
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    v12 = what in ("all", "v12")
     try:
         token = get_token()
         if what in ("all", "price"):
@@ -276,8 +470,24 @@ def main() -> int:
             check_balance(token)
         if what in ("all", "psbl"):
             check_psbl_order(token)
+        if v12 or what == "psbl_sell":
+            check_psbl_sell(token)
+        if v12 or what == "holiday":
+            check_holiday(token)
+        if v12 or what == "history":
+            check_history(token)
+        if v12 or what == "index":
+            check_index(token)
+        if v12 or what == "movers":
+            check_movers(token)
+        if v12 or what == "opinion":
+            check_opinion(token)
     except urllib.error.HTTPError as e:
-        print(f"\n[HTTP {e.code}] {e.read().decode('utf-8', 'replace')}", file=sys.stderr)
+        body = e.read().decode("utf-8", "replace")
+        if "EGW00201" in body:
+            msg = f"\n레이트리밋에 걸렸다 (CALL_GAP={CALL_GAP}s). 간격을 늘려 볼 것."
+            print(msg, file=sys.stderr)
+        print(f"\n[HTTP {e.code}] {body}", file=sys.stderr)
         return 1
     return 0
 
