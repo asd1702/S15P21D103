@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import HeroVideo from "../component/HeroVideo";
 import style from "../css/Main.module.css";
-
+import { useNavigate } from "react-router-dom";
 
 const examples = [
   {
@@ -76,6 +76,7 @@ export default function Main() {
   const demoRef = useRef<HTMLElement>(null);
   const [activeExample, setActiveExample] = useState(2);
   const [orderExpanded, setOrderExpanded] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     const elements =
@@ -109,6 +110,10 @@ export default function Main() {
     };
   }, []);
 
+  const navigateToLogin = () => {
+    navigate("/login");
+  };
+
   const showDemo = () => {
     demoRef.current?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -137,7 +142,7 @@ export default function Main() {
         <button
           type="button"
           className={style.primaryButton}
-          onClick={showDemo}
+          onClick={navigateToLogin}
         >
           지금 시작하기
         </button>
@@ -402,7 +407,7 @@ export default function Main() {
         <button
           type="button"
           className={style.primaryButton}
-          onClick={showDemo}
+          onClick={navigateToLogin}
         >
           사달라 시작하기
         </button>
