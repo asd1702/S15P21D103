@@ -94,15 +94,47 @@ def get_token() -> str:
 # --- 마스킹 -------------------------------------------------------------
 
 
+# 🔒 값과 무관하게 통째로 지우는 키. 계좌번호가 **문자열 안에 섞여** 들어온다.
+#
+# `ctx_area_fk100`(연속조회 컨텍스트)이 대표적이다. 계좌번호를 포함한 100자
+# 패딩 문자열이라 "값이 secrets 와 정확히 일치할 때만 지운다"는 규칙으로는
+# 걸러지지 않는다.
+MASK_KEYS = frozenset(
+    {
+        "cano",
+        "ctx_area_fk100",
+        "ctx_area_nk100",
+        "ctx_area_fk200",
+        "ctx_area_nk200",
+        "ctx_area_fk",
+        "ctx_area_nk",
+    }
+)
+
+
 def mask(obj: Any) -> Any:
-    """픽스처 커밋용. 계좌번호를 지운다."""
-    secrets = {s for s in (settings.kis_cano, settings.kis_appkey, settings.kis_appsecret) if s}
+    """픽스처 커밋용. 계좌번호·앱키를 지운다.
+
+    🔒 세 겹으로 막는다.
+      ① 키 이름이 MASK_KEYS 면 값 통째로
+      ② 값이 비밀값과 정확히 일치하면 통째로
+      ③ 값 **안에 비밀값이 섞여 있으면** 그 부분만
+    ③이 없으면 연속조회 컨텍스트 같은 합성 문자열로 샌다.
+    """
+    secrets = [s for s in (settings.kis_cano, settings.kis_appkey, settings.kis_appsecret) if s]
+
     if isinstance(obj, dict):
-        return {k: mask(v) for k, v in obj.items()}
+        return {
+            k: ("*" * len(v) if k.lower() in MASK_KEYS and isinstance(v, str) else mask(v))
+            for k, v in obj.items()
+        }
     if isinstance(obj, list):
         return [mask(v) for v in obj]
-    if isinstance(obj, str) and obj in secrets:
-        return "*" * len(obj)
+    if isinstance(obj, str):
+        for s in secrets:
+            if s in obj:
+                obj = obj.replace(s, "*" * len(s))
+        return obj
     return obj
 
 
