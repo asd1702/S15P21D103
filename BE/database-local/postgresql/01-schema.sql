@@ -34,7 +34,7 @@ CREATE UNIQUE INDEX uk_users_email_active
 -- ---------------------------------------------------------------------
 CREATE TABLE ibs (
                      ib_id   INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                     ib_name VARCHAR(10) NOT NULL
+                     ib_name VARCHAR(20) NOT NULL
 );
 
 -- ---------------------------------------------------------------------
@@ -57,15 +57,16 @@ CREATE INDEX idx_refresh_user ON refresh_tokens (user_id);
 -- 증권사 API (계정별 API 키) — 키는 앱단에서 AES-256-GCM 암호화 후 저장
 -- ---------------------------------------------------------------------
 CREATE TABLE accounts (
-                          account_id  INTEGER  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                          user_id     BIGINT   NOT NULL,
-                          ib_id       INTEGER  NOT NULL,
+                          account_id     INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                          user_id        BIGINT      NOT NULL,
+                          ib_id          INTEGER     NOT NULL,
                           account_number VARCHAR(50) NOT NULL,
-                          app_key     BYTEA    NOT NULL,             -- 암호문
-                          secret_key  BYTEA    NOT NULL,             -- 암호문
-                          key_iv      BYTEA    NOT NULL,             -- IV/Nonce (12바이트, 비밀 아님)
-                          created_at  TIMESTAMP   NOT NULL,
-                          updated_at  TIMESTAMP   NOT NULL,
+                          app_key        BYTEA       NOT NULL,
+                          secret_key     BYTEA       NOT NULL,
+                          key_iv         BYTEA       NOT NULL,
+                          created_at     TIMESTAMP   NOT NULL,
+                          updated_at     TIMESTAMP   NOT NULL,
+                          CONSTRAINT uk_accounts_user_ib_number UNIQUE (user_id, ib_id, account_number),
                           CONSTRAINT fk_accounts_user FOREIGN KEY (user_id) REFERENCES users (user_id)
                               ON DELETE CASCADE ON UPDATE CASCADE,
                           CONSTRAINT fk_accounts_ib FOREIGN KEY (ib_id) REFERENCES ibs (ib_id)
@@ -110,3 +111,7 @@ COMMENT ON COLUMN messages.message_id  IS '메세지 ID';
 COMMENT ON COLUMN messages.chat_id     IS '채팅 ID';
 COMMENT ON COLUMN messages.ask_message IS '질문 내용';
 COMMENT ON COLUMN messages.ans_message IS '답변 내용';
+
+INSERT INTO ibs (ib_name)
+SELECT v.name FROM (VALUES ('한국투자증권'), ('키움증권')) AS v(name)
+WHERE NOT EXISTS (SELECT 1 FROM ibs WHERE ib_name = v.name);
