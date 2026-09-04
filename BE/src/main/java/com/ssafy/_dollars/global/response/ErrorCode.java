@@ -14,7 +14,12 @@ public enum ErrorCode {
     FORBIDDEN(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "잘못된 요청입니다."),
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다."),
+
+    INVALID_IB_CREDENTIALS(HttpStatus.BAD_REQUEST, "증권사 API 키가 올바르지 않습니다."),
+    IB_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "증권사 요청 제한에 걸렸습니다. 잠시 후 다시 시도해주세요."),
+    IB_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "증권사 서버와 통신할 수 없습니다. 잠시 후 다시 시도해주세요."),
+    UNSUPPORTED_IB(HttpStatus.BAD_REQUEST, "지원하지 않는 증권사입니다.");
 
     private final HttpStatus status;
     private final String message;

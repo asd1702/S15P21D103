@@ -21,6 +21,10 @@ public class Ibs {
     @Column(name = "ib_name", length = 20, nullable = false)
     private String name;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ib_code", nullable = false, length = 20)
+    private IbCode code;
+
     @Builder
     public Ibs(Integer id, String name){
         this.id = id;
