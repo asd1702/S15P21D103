@@ -1,10 +1,13 @@
 """진입점.
 
-    uv run python -m app
+uv run python -m app
 """
 
 from app.config import settings
 from app.server import mcp
+
+# tool 등록 — import 부수효과로 @mcp.tool() 이 실행된다.
+import app.tools  # noqa: E402,F401  isort:skip
 
 
 def main() -> None:

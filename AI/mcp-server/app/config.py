@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     dev_max_qty: int = 1
     dev_max_amount: int = 10_000
     dev_daily_order_limit: int = 20
+    # 시장가 허용 (2026-09-03 결정). false 면 지정가만.
+    # 시장가는 체결가가 확정되지 않으므로 금액·잔고 검증을 상한가 기준으로 한다.
+    allow_market_order: bool = True
 
     @property
     def whitelist(self) -> frozenset[str]:

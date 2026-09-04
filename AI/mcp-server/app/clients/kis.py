@@ -1,0 +1,82 @@
+"""KIS 데이터 소스.
+
+**Mock / 실연동 분기는 오직 여기 한 군데다.** 이 위의 변환·검증 로직은 양쪽에서
+똑같이 동작한다. "Mock이라 대충 도는" 게 아니라 KIS만 가짜다.
+
+반환값은 **KIS 응답 원형 그대로**다. 우리 응답 형태로의 변환은 tool 쪽에서 한다.
+그래야 실연동으로 바꿔도 tool 코드가 그대로 살아남는다.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from app.config import settings
+from app.envelope import ErrorCode, ToolError
+from app.mocks import load
+
+
+class KisClient(Protocol):
+    async def inquire_price(self, symbol: str) -> dict[str, Any]: ...
+    async def inquire_balance(self) -> dict[str, Any]: ...
+    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]: ...
+    async def order_history(self, days: int, status: str) -> dict[str, Any]: ...
+
+
+def _master() -> dict[str, dict[str, str]]:
+    return {s["symbol"]: s for s in load("stock_master")["stocks"]}
+
+
+class MockKisClient:
+    """픽스처로 응답한다. KIS를 호출하지 않는다."""
+
+    async def inquire_price(self, symbol: str) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        res = load("inquire_price_005930")
+        # 픽스처는 005930 한 종목만 있다. 마스터에 있는 종목이면 코드만 바꿔
+        # 같은 시세로 응답한다 — 시세값 자체는 Mock 단계에서 의미가 없다.
+        res["output"]["stck_shrn_iscd"] = symbol
+        return res
+
+    async def inquire_balance(self) -> dict[str, Any]:
+        return load("inquire_balance")
+
+    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        res = load("inquire_psbl_order_005930")
+        out = res["output"]
+        # 요청 단가를 반영해 수량을 다시 계산한다. 그래야 price 파라미터가
+        # 실제로 동작하는지 LangGraph가 확인할 수 있다.
+        cash = int(out["ord_psbl_cash"])
+        out["psbl_qty_calc_unpr"] = str(price)
+        out["nrcvb_buy_qty"] = str(cash // price if price > 0 else 0)
+        out["nrcvb_buy_amt"] = str((cash // price) * price if price > 0 else 0)
+        return res
+
+    async def order_history(self, days: int, status: str) -> dict[str, Any]:
+        return load("order_history")
+
+
+class LiveKisClient:
+    """실제 KIS 호출. D+3~D+4에 채운다.
+
+    타임아웃 2.5s, 401 → AUTH_EXPIRED, 독립 호출은 asyncio.gather 로 병렬.
+    """
+
+    async def inquire_price(self, symbol: str) -> dict[str, Any]:
+        raise NotImplementedError("실연동은 D+3에 붙인다")
+
+    async def inquire_balance(self) -> dict[str, Any]:
+        raise NotImplementedError("실연동은 D+4에 붙인다")
+
+    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
+        raise NotImplementedError("실연동은 D+4에 붙인다")
+
+    async def order_history(self, days: int, status: str) -> dict[str, Any]:
+        raise NotImplementedError("inquire-daily-ccld 조사 후")
+
+
+def get_kis_client() -> KisClient:
+    return MockKisClient() if settings.mcp_mode == "mock" else LiveKisClient()

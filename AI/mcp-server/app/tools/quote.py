@@ -1,0 +1,99 @@
+"""시세·기본정보 tool.
+
+`get_stock_price` 와 `get_stock_info` 를 합친 것이다 — 둘이 **같은 KIS 응답
+하나**에서 나오므로, 나누면 KIS 호출은 그대로인데 LLM 라운드만 1회 늘어난다.
+"""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from mcp.server.mcpserver import Context
+
+from app.auth import extract_context
+from app.clients import get_kis_client, master
+from app.envelope import tool_envelope
+from app.server import mcp
+
+# prdy_vrss_sign — 1 상한 / 2 상승 / 3 보합 / 4 하한 / 5 하락
+_FALLING = {"4", "5"}
+
+
+def _i(raw: dict[str, Any], key: str, default: int = 0) -> int:
+    try:
+        return int(float(raw.get(key) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _f(raw: dict[str, Any], key: str, default: float = 0.0) -> float:
+    try:
+        return float(raw.get(key) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def to_quote(out: dict[str, Any], symbol: str) -> dict[str, Any]:
+    """KIS inquire-price 응답 → 우리 응답 형태.
+
+    실연동으로 바꿔도 이 함수는 그대로 쓴다.
+    """
+    change = abs(_i(out, "prdy_vrss"))
+    if str(out.get("prdy_vrss_sign", "")) in _FALLING:
+        change = -change
+
+    halted = (
+        out.get("temp_stop_yn") == "Y"
+        or out.get("sltr_yn") == "Y"
+        or (out.get("mang_issu_cls_code") or "N") != "N"
+    )
+
+    return {
+        "symbol": symbol,
+        "name": master.name_of(symbol),
+        "market": out.get("rprs_mrkt_kor_name"),
+        "sector": out.get("bstp_kor_isnm"),
+        # 시세
+        "price": _i(out, "stck_prpr"),
+        "change": change,
+        "changeRate": _f(out, "prdy_ctrt"),
+        "open": _i(out, "stck_oprc"),
+        "high": _i(out, "stck_hgpr"),
+        "low": _i(out, "stck_lwpr"),
+        "prevClose": _i(out, "stck_sdpr"),
+        "volume": _i(out, "acml_vol"),
+        # 주문 제약 — 호가단위는 KIS가 직접 준다
+        "tickSize": _i(out, "aspr_unit"),
+        "upperLimit": _i(out, "stck_mxpr"),
+        "lowerLimit": _i(out, "stck_llam"),
+        # 기본정보
+        "per": _f(out, "per"),
+        "pbr": _f(out, "pbr"),
+        "eps": _i(out, "eps"),
+        "bps": _i(out, "bps"),
+        "high52w": _i(out, "w52_hgpr"),
+        "low52w": _i(out, "w52_lwpr"),
+        "marketCap": _i(out, "hts_avls"),
+        "sharesOutstanding": _i(out, "lstn_stcn"),
+        # 상태
+        "isHalted": halted,
+        "isAdminIssue": (out.get("mang_issu_cls_code") or "N") != "N",
+        "asOf": datetime.now(UTC).astimezone().isoformat(timespec="seconds"),
+    }
+
+
+@mcp.tool()
+@tool_envelope
+async def get_stock_quote(symbol: str, ctx: Context) -> dict[str, Any]:
+    """종목 하나의 현재 시세와 기본정보를 함께 조회한다.
+
+    현재가·등락률·거래량뿐 아니라 PER·PBR·52주 최고/최저·시가총액까지 한 번에
+    돌려준다. 한 종목에 대한 질문은 전부 이 tool 하나로 답한다.
+
+    주문 전에 호출하면 tickSize(호가단위)·upperLimit(상한가)·lowerLimit(하한가)를
+    받을 수 있어 유효한 가격을 제안할 수 있다.
+
+    symbol 은 6자리 종목코드다. 종목명만 안다면 search_stock 을 먼저 쓴다.
+    """
+    extract_context(ctx)
+    res = await get_kis_client().inquire_price(symbol)
+    return to_quote(res.get("output") or {}, symbol)

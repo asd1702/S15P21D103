@@ -1,6 +1,7 @@
 """MCP 서버 인스턴스.
 
-tool은 아직 없다. 등록은 `app/tools/` 에서 하고 여기서 import 한다.
+tool 등록은 `app/tools/` 의 `@mcp.tool()` 이 하고, `app/__main__.py` 가
+`import app.tools` 로 그 부수효과를 일으킨다. 여기서 import 하면 순환이 된다.
 """
 
 from mcp.server.mcpserver import MCPServer

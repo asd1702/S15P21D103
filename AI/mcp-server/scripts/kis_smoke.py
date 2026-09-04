@@ -71,7 +71,8 @@ def get_token() -> str:
         cached = json.loads(TOKEN_CACHE.read_text())
         left = cached.get("expires_at", 0) - time.time()
         if left > 600:
-            print(f"[token] 캐시 재사용 (만료까지 {int(left / 3600)}시간 {int(left % 3600 / 60)}분)")
+            h, m = int(left / 3600), int(left % 3600 / 60)
+            print(f"[token] 캐시 재사용 (만료까지 {h}시간 {m}분)")
             return cached["token"]
 
     print("[token] 신규 발급")
@@ -84,11 +85,8 @@ def get_token() -> str:
             "appsecret": settings.kis_appsecret,
         },
     )
-    TOKEN_CACHE.write_text(
-        json.dumps(
-            {"token": res["access_token"], "expires_at": time.time() + int(res.get("expires_in", 86400))}
-        )
-    )
+    expires_at = time.time() + int(res.get("expires_in", 86400))
+    TOKEN_CACHE.write_text(json.dumps({"token": res["access_token"], "expires_at": expires_at}))
     print(f"[token] 발급 완료 · 만료 {res.get('access_token_token_expired')}")
     return res["access_token"]
 
