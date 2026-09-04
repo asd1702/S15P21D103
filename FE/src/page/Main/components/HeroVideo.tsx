@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import style from "./HeroVideo.module.css";
 
-const HERO_VIDEO_SRC = `${import.meta.env.BASE_URL}videos/hero.mp4`;
+type HeroVideoProps = {
+  source?: string;
+  startThreshold?: number;
+};
 
-export default function HeroVideo() {
+export default function HeroVideo({
+  source = "videos/hero.mp4",
+  startThreshold = 0,
+}: HeroVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
 
@@ -24,7 +30,7 @@ export default function HeroVideo() {
       ? new IntersectionObserver(([entry]) => {
           visible = entry.isIntersecting;
           syncPlayback();
-        }, { threshold: 0 })
+        }, { threshold: startThreshold })
       : null;
 
     observer?.observe(video);
@@ -38,7 +44,7 @@ export default function HeroVideo() {
       document.removeEventListener("visibilitychange", syncPlayback);
       video.pause();
     };
-  }, []);
+  }, [startThreshold]);
 
   return (
     <div className={style.heroMedia} aria-hidden="true">
@@ -46,7 +52,7 @@ export default function HeroVideo() {
         ref={videoRef}
         className={style.heroVideo}
         data-ready={ready}
-        src={HERO_VIDEO_SRC}
+        src={`${import.meta.env.BASE_URL}${source}`}
         autoPlay
         muted
         loop

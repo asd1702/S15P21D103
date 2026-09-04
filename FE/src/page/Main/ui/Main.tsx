@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import HeroVideo from "../component/HeroVideo";
+import CursorBinaryBackground from "../components/CursorBinaryBackground";
+import HeroVideo from "../components/HeroVideo";
 import style from "../css/Main.module.css";
 import { useNavigate } from "react-router-dom";
 
@@ -126,6 +127,7 @@ export default function Main() {
 
   return (
     <main ref={pageRef} className={style.main}>
+      <CursorBinaryBackground />
       <section className={style.hero} aria-labelledby="hero-title">
         <HeroVideo />
         <span className={style.eyebrow}>AI 투자 비서</span>
@@ -393,28 +395,31 @@ export default function Main() {
         data-reveal
         aria-labelledby="trust-title"
       >
-        <p className={style.eyebrow}>나만의 AI 투자 비서, 사달라</p>
-        <h2 id="trust-title">
-          시작은 가볍게,
-          <br />
-          결정은 신중하게.
-        </h2>
-        <ul className={style.assurances}>
-          <li>계좌 연결 후 이용</li>
-          <li>주문 전 최종 확인</li>
-          <li>내 정보와 API Key 안전 관리</li>
-        </ul>
-        <button
-          type="button"
-          className={style.primaryButton}
-          onClick={navigateToLogin}
-        >
-          사달라 시작하기
-        </button>
-        <p className={style.disclaimer}>
-          투자에는 원금 손실의 가능성이 있으며,
-          <br /> 최종 결정과 책임은 사용자에게 있어요.
-        </p>
+        <HeroVideo source="videos/outro.mp4" startThreshold={0.28} />
+        <div className={style.trustContent}>
+          <span className={style.eyebrow}>나만의 AI 투자 비서, 사달라</span>
+          <h2 id="trust-title">
+            시작은 가볍게,
+            <br />
+            결정은 신중하게.
+          </h2>
+          <ul className={style.assurances}>
+            <li>계좌 연결 후 이용</li>
+            <li>주문 전 최종 확인</li>
+            <li>내 정보와 API Key 안전 관리</li>
+          </ul>
+          <button
+            type="button"
+            className={style.primaryButton}
+            onClick={navigateToLogin}
+          >
+            사달라 시작하기
+          </button>
+          <p className={style.disclaimer}>
+            투자에는 원금 손실의 가능성이 있으며,
+            <br /> 최종 결정과 책임은 사용자에게 있어요.
+          </p>
+        </div>
       </section>
       <footer className={style.footer}>
         <span>사달라</span>

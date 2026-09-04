@@ -7,11 +7,19 @@
   --content-width: 960px;
   --section-gap: clamp(240px, 19vw, 280px);
   width: 100%;
+  position: relative;
+  isolation: isolate;
   color: var(--color-text-primary);
   background: var(--color-background);
   line-height: 1.6;
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+.main > section,
+.main > footer {
+  position: relative;
+  z-index: 1;
 }
 
 .main h1,
@@ -70,10 +78,22 @@
   flex-shrink: 0;
 }
 
-
-
 @supports (background-clip: text) or (-webkit-background-clip: text) {
   .hero > .eyebrow {
+    background-image: linear-gradient(
+      90deg,
+      #827ba8 0%,
+      #b3aaff 38%,
+      #c4beee 60%,
+      #827ba8 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .trustContent > .eyebrow {
     background-image: linear-gradient(
       90deg,
       #827ba8 0%,
@@ -619,10 +639,20 @@
 }
 
 .trust {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  /* display: flex; */
+  /* flex-direction: column;
+  align-items: center; */
+  justify-content: center;
+  min-height: min(900px, 92dvh);
   margin: var(--section-gap) auto 0;
-  padding: 80px 24px 120px;
-  background: radial-gradient(ellipse at 50% 45%, #5b4cf00e, transparent 60%);
+  /* padding: 120px 24px; */
   text-align: center;
+}
+.trustContent {
+  padding-top: 64px;
 }
 
 .trust h2 {
