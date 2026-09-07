@@ -16,13 +16,11 @@ export interface GoogleAuthUrlParams {
 
 export interface SocialLoginRequest {
   code: string;
-  redirectUri: string;
 }
 
-// TODO: refreshToken 필드명을 백엔드와 확인 필요 (accessToken과 같은 depth로 가정)
+// 리프레시 토큰은 서버가 보관하므로 프런트로 내려오지 않습니다.
 export interface SocialLoginResponse {
   accessToken: string;
-  refreshToken: string;
   user: User;
 }
 
@@ -41,8 +39,10 @@ export const getGoogleAuthUrl = ({ state, redirectUri }: GoogleAuthUrlParams): s
 export const googleLogin = async (
   payload: SocialLoginRequest,
 ): Promise<SocialLoginResponse> => {
-  const response = await fetch(`${BASE_URL}/auth/google`, {
+  const response = await fetch(`${BASE_URL}/v1/auth/google`, {
     method: "POST",
+    // 서버가 리프레시 토큰을 httpOnly 쿠키로 내려주므로 쿠키를 받도록 열어둡니다.
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });

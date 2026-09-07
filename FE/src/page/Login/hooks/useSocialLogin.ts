@@ -72,7 +72,7 @@ export const useGoogleCallback = () => {
       }
 
       try {
-        const data = await googleLogin({ code, redirectUri: getGoogleRedirectUri() });
+        const data = await googleLogin({ code });
         login(data);
 
         // KIS 앱키를 아직 연동하지 않았으면 매매를 할 수 없어 온보딩부터 거칩니다.

@@ -1,20 +1,19 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { User } from "../types/User";
+import { isTokenExpired } from "../utils/jwt";
 
 /** 로그인 성공 시 받는 한 벌. 로그인 응답과 모양이 같아 그대로 넘길 수 있습니다. */
 export interface AuthSession {
   accessToken: string;
-  refreshToken: string;
   user: User;
 }
 
 interface AuthState {
   accessToken: string | null;
-  refreshToken: string | null;
   user: User | null;
   login: (session: AuthSession) => void;
-  /** 리프레시 토큰으로 액세스 토큰만 재발급받았을 때 사용합니다. */
+  /** 서버에서 액세스 토큰만 재발급받았을 때 사용합니다. */
   setAccessToken: (accessToken: string) => void;
   logout: () => void;
   isLogin: () => boolean;
@@ -24,16 +23,14 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       accessToken: null,
-      refreshToken: null,
       user: null,
 
-      login: ({ accessToken, refreshToken, user }) =>
-        set({ accessToken, refreshToken, user }),
+      login: ({ accessToken, user }) => set({ accessToken, user }),
 
       setAccessToken: (accessToken) => set({ accessToken }),
 
       logout: () => {
-        set({ accessToken: null, refreshToken: null, user: null });
+        set({ accessToken: null, user: null });
         useAuthStore.persist.clearStorage();
       },
 
@@ -43,16 +40,22 @@ export const useAuthStore = create<AuthState>()(
     {
       name: "auth-storage",
       /**
-       * 액세스 토큰은 30분짜리라 저장 실익이 없어 메모리에만 둡니다.
-       * 새로고침 후에는 저장해둔 리프레시 토큰으로 재발급받아 채웁니다.
+       * 새로고침해도 만료 전까지 요청을 이어갈 수 있도록 액세스 토큰까지 저장합니다.
+       * 리프레시 토큰은 서버가 httpOnly 쿠키로 보관하므로 프런트에는 존재하지 않습니다.
        *
-       * 리프레시 토큰을 응답 바디로 받는 구조라 localStorage에 둘 수밖에 없습니다.
-       * 스크립트가 읽을 수 있는 자리이므로, 추후 httpOnly 쿠키 전달로 옮기는 것이 안전합니다.
+       * 복원된 토큰은 이미 만료되었을 수 있습니다(발급 후 30분).
+       * 요청 전 만료 확인이나 401 처리로 재발급을 태우는 흐름이 함께 필요합니다.
        */
       partialize: (state) => ({
         user: state.user,
-        refreshToken: state.refreshToken,
+        accessToken: state.accessToken,
       }),
+      /** 복원한 토큰이 이미 만료됐다면 들고 있어봐야 401만 나므로 버립니다. */
+      onRehydrateStorage: () => (state) => {
+        if (state?.accessToken && isTokenExpired(state.accessToken)) {
+          state.accessToken = null;
+        }
+      },
     },
   ),
 );
