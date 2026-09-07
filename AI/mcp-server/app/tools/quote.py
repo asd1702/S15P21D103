@@ -12,6 +12,7 @@ from mcp.server.mcpserver import Context
 from app.auth import extract_context
 from app.clients import get_kis_client, master
 from app.envelope import tool_envelope
+from app.guards.market import check_market_open
 from app.server import mcp
 
 # prdy_vrss_sign — 1 상한 / 2 상승 / 3 보합 / 4 하한 / 5 하락
@@ -95,5 +96,7 @@ async def get_stock_quote(symbol: str, ctx: Context) -> dict[str, Any]:
     symbol 은 6자리 종목코드다. 종목명만 안다면 search_stock 을 먼저 쓴다.
     """
     extract_context(ctx)
+    await check_market_open()
     res = await get_kis_client().inquire_price(symbol)
     return to_quote(res.get("output") or {}, symbol)
+

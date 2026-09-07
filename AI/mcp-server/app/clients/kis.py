@@ -21,6 +21,8 @@ class KisClient(Protocol):
     async def inquire_balance(self) -> dict[str, Any]: ...
     async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]: ...
     async def order_history(self, days: int, status: str) -> dict[str, Any]: ...
+    # --- v1.2 시장 tool ---
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]: ...
 
 
 def _master() -> dict[str, dict[str, str]]:
@@ -58,6 +60,14 @@ class MockKisClient:
     async def order_history(self, days: int, status: str) -> dict[str, Any]:
         return load("order_history")
 
+    # --- v1.2 시장 tool -------------------------------------------------
+
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]:
+        # 픽스처는 2026-09-04 기준 24일치다. 날짜 무관하게 같은 표를 돌려준다 —
+        # 장 운영 판정 자체는 `app/guards/market.py` 의 순수 함수가 하고,
+        # 그쪽이 표에 없는 날짜를 어떻게 다루는지 테스트가 못 박고 있다.
+        return load("chk_holiday")
+
 
 class LiveKisClient:
     """실제 KIS 호출. D+3~D+4에 채운다.
@@ -76,6 +86,14 @@ class LiveKisClient:
 
     async def order_history(self, days: int, status: str) -> dict[str, Any]:
         raise NotImplementedError("inquire-daily-ccld 조사 후")
+
+    # --- v1.2 시장 tool ---
+    # TR_ID·파라미터는 2026-09-04 실호출로 확인됐다. 조사 체크리스트 §11 참조.
+    # 💰 레이트리밋은 HTTP 429 가 아니라 500 + msg_cd=EGW00201 로 온다.
+    #    상태 코드만 보면 UPSTREAM_ERROR(재시도 불가)로 잘못 매핑된다.
+
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]:
+        raise NotImplementedError("CTCA0903R · BASS_DT")
 
 
 def get_kis_client() -> KisClient:

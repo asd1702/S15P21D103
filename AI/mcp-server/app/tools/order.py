@@ -18,6 +18,7 @@ from app.calculators.pricing import round_to_tick
 from app.clients import get_kis_client
 from app.config import settings
 from app.envelope import ErrorCode, ToolError, tool_envelope
+from app.guards.market import check_market_open
 from app.guards.trading import check_killswitch, check_limits, check_whitelist
 from app.server import mcp
 from app.tools.account import to_holding
@@ -64,6 +65,9 @@ async def create_order_draft(
     # 킬스위치가 켜져 있으면 KIS를 부르기도 전에 막는다.
     check_killswitch()
     check_whitelist(symbol)
+    # 장이 닫혀 있으면 어차피 KIS 가 거절한다. 먼저 걸러야 LLM 이
+    # "일시적 오류"로 얼버무리지 않고 휴장이라고 정확히 말한다.
+    await check_market_open()
 
     if full_sell:
         qty = None
