@@ -61,6 +61,9 @@ cd-access-check:
     name: bitnami/kubectl:latest
     entrypoint: [""]
 
+  variables:
+    KUBE_CONTEXT: "s15-fintech-finance-sub1/S15P21D103:runtime-dev"
+
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       when: manual
@@ -69,5 +72,23 @@ cd-access-check:
     - echo "=== Available Kubernetes contexts ==="
     - kubectl config get-contexts
 
+    - echo "=== Selecting service k3s context ==="
+    - kubectl config use-context "$KUBE_CONTEXT"
+
     - echo "=== Current context ==="
-    - kubectl config current-context || true
+    - kubectl config current-context
+
+    - echo "=== Saddallar deployments ==="
+    - kubectl -n saddallar get deploy
+
+    - echo "=== Saddallar pods ==="
+    - kubectl -n saddallar get pods
+
+    - echo "=== CD permissions ==="
+    - kubectl auth can-i get deployments -n saddallar
+    - kubectl auth can-i create deployments -n saddallar
+    - kubectl auth can-i patch deployments -n saddallar
+    - kubectl auth can-i create services -n saddallar
+    - kubectl auth can-i patch services -n saddallar
+    - kubectl auth can-i create configmaps -n saddallar
+    - kubectl auth can-i patch configmaps -n saddallar
