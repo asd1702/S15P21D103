@@ -51,7 +51,7 @@
     - printf '%s' "$ECR_REGISTRY" | docker-credential-ecr-login get >/dev/null
 
 
-cd-access-check:
+.k8s-deploy:
   stage: deploy
 
   tags:
@@ -64,31 +64,6 @@ cd-access-check:
   variables:
     KUBE_CONTEXT: "s15-fintech-finance-sub1/S15P21D103:runtime-dev"
 
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
-      when: manual
-
-  script:
-    - echo "=== Available Kubernetes contexts ==="
-    - kubectl config get-contexts
-
-    - echo "=== Selecting service k3s context ==="
+  before_script:
     - kubectl config use-context "$KUBE_CONTEXT"
-
-    - echo "=== Current context ==="
-    - kubectl config current-context
-
-    - echo "=== Saddallar deployments ==="
     - kubectl -n saddallar get deploy
-
-    - echo "=== Saddallar pods ==="
-    - kubectl -n saddallar get pods
-
-    - echo "=== CD permissions ==="
-    - kubectl auth can-i get deployments -n saddallar
-    - kubectl auth can-i create deployments -n saddallar
-    - kubectl auth can-i patch deployments -n saddallar
-    - kubectl auth can-i create services -n saddallar
-    - kubectl auth can-i patch services -n saddallar
-    - kubectl auth can-i create configmaps -n saddallar
-    - kubectl auth can-i patch configmaps -n saddallar

@@ -45,3 +45,56 @@ mcp-build:
         --local context=AI \
         --local dockerfile=AI/mcp-server \
         --output type=image,name="${IMAGE}",push=true
+
+mcp-deploy:
+  extends:
+    - .k8s-deploy
+
+  needs:
+    - job: mcp-build
+      optional: true
+
+  variables:
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+    ECR_REPOSITORY: "4dollar/mcp-server"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/mcp-server/**/*
+        - AI/contracts/**/*
+        - k8s/mcp-server/**/*
+
+  script:
+    - |
+      CHANGED_FILES="$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA")"
+
+      echo "=== Changed files ==="
+      echo "$CHANGED_FILES"
+
+      if echo "$CHANGED_FILES" | grep -q '^k8s/mcp-server/'; then
+        echo "=== Applying mcp-server manifests ==="
+        kubectl apply -f k8s/mcp-server/
+      fi
+
+      if echo "$CHANGED_FILES" | grep -qE '^(AI/mcp-server/|AI/contracts/)'; then
+        IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+        echo "=== Updating mcp-server image ==="
+        echo "$IMAGE"
+
+        kubectl -n saddallar set image \
+          deployment/mcp-server \
+          mcp-server="$IMAGE"
+      fi
+
+    - |
+      kubectl -n saddallar rollout status \
+        deployment/mcp-server \
+        --timeout=180s
+
+    - |
+      echo "=== Deployed mcp-server image ==="
+      kubectl -n saddallar get deployment mcp-server \
+        -o jsonpath='{.spec.template.spec.containers[0].image}'
+      echo
