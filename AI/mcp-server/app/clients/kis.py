@@ -21,6 +21,14 @@ class KisClient(Protocol):
     async def inquire_balance(self) -> dict[str, Any]: ...
     async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]: ...
     async def order_history(self, days: int, status: str) -> dict[str, Any]: ...
+    # --- v1.2 시장 tool ---
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]: ...
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]: ...
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]: ...
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]: ...
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]: ...
 
 
 def _master() -> dict[str, dict[str, str]]:
@@ -58,6 +66,46 @@ class MockKisClient:
     async def order_history(self, days: int, status: str) -> dict[str, Any]:
         return load("order_history")
 
+    # --- v1.2 시장 tool -------------------------------------------------
+
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]:
+        # 픽스처는 2026-09-04 기준 24일치다. 날짜 무관하게 같은 표를 돌려준다 —
+        # 장 운영 판정 자체는 `app/guards/market.py` 의 순수 함수가 하고,
+        # 그쪽이 표에 없는 날짜를 어떻게 다루는지 테스트가 못 박고 있다.
+        return load("chk_holiday")
+
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        res = load("inquire_daily_itemchartprice_005930")
+        # 픽스처는 005930 일봉뿐이다. 코드·종목명만 갈아끼운다 —
+        # 시세값 자체는 Mock 단계에서 의미가 없다.
+        res["output1"]["stck_shrn_iscd"] = symbol
+        res["output1"]["hts_kor_isnm"] = _master()[symbol]["name"]
+        return res
+
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]:
+        try:
+            return load(f"inquire_index_price_{index_code}")
+        except FileNotFoundError:
+            # 픽스처가 없는 지수(코스피200 등)는 코스피로 대체한다.
+            return load("inquire_index_price_0001")
+
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]:
+        # 픽스처는 전체 시장 기준 둘뿐이라 market_code 는 Mock 에서 무시된다.
+        return load("fluctuation_down" if sort_code == "1" else "fluctuation_up")
+
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        if symbol != "005930":
+            # 💰 의견이 없는 종목은 에러가 아니라 빈 목록이다. 이 경로를 Mock 에서
+            # 재현해야 LangGraph 가 "의견 없음" 응대를 짤 수 있다.
+            return {"output": [], "rt_cd": "0", "msg1": "조회할 내용이 없습니다."}
+        return load("invest_opbysec_005930")
+
 
 class LiveKisClient:
     """실제 KIS 호출. D+3~D+4에 채운다.
@@ -76,6 +124,28 @@ class LiveKisClient:
 
     async def order_history(self, days: int, status: str) -> dict[str, Any]:
         raise NotImplementedError("inquire-daily-ccld 조사 후")
+
+    # --- v1.2 시장 tool ---
+    # TR_ID·파라미터는 2026-09-04 실호출로 확인됐다. 조사 체크리스트 §11 참조.
+    # 💰 레이트리밋은 HTTP 429 가 아니라 500 + msg_cd=EGW00201 로 온다.
+    #    상태 코드만 보면 UPSTREAM_ERROR(재시도 불가)로 잘못 매핑된다.
+
+    async def chk_holiday(self, base_date: str) -> dict[str, Any]:
+        raise NotImplementedError("CTCA0903R · BASS_DT")
+
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]:
+        raise NotImplementedError("FHKST03010100 · J / 종목 / 시작·종료 / D|W|M|Y / 0")
+
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]:
+        raise NotImplementedError("FHPUP02100000 · U / 0001 코스피 | 1001 코스닥")
+
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]:
+        raise NotImplementedError("FHPST01700000 · 20170 / CNT_1=0 은 누적일수다")
+
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]:
+        raise NotImplementedError("FHKST663400C0 · 16634 / DIV_CLS_CODE=0")
 
 
 def get_kis_client() -> KisClient:
