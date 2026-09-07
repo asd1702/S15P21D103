@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     kis_acnt_prdt_cd: str = "01"  # 뒤 2자리
 
     # --- Redis ---
-    # 토큰은 Java가 쓰고 MCP는 읽기만 한다. 드래프트(order:draft:*)만 MCP가 쓴다.
+    # 🔒 MCP 는 Redis 를 **읽기만 한다** (2026-09-07 확정).
+    # 토큰과 trading:enabled 를 읽을 뿐이고 쓰는 키는 하나도 없다.
+    # 읽기 전용 커넥션으로 열어 쓰기를 구조적으로 차단할 것.
     redis_url: str = "redis://localhost:6379/0"
 
     # --- 거래 안전장치 (AI_MCP_안전장치_런북.md) ---
@@ -45,6 +47,14 @@ class Settings(BaseSettings):
     # 시장가 허용 (2026-09-03 결정). false 면 지정가만.
     # 시장가는 체결가가 확정되지 않으므로 금액·잔고 검증을 상한가 기준으로 한다.
     allow_market_order: bool = True
+
+    # --- 장 운영시간 ---
+    # Mock 모드에서 MARKET_CLOSED 를 강제할지. 기본은 끈다.
+    #
+    # 개발 시간 대부분이 장 마감 후라, 켜면 시세·주문 tool 이 전부 막혀
+    # Mock 의 존재 이유가 사라진다. 이 경로를 테스트할 때만 켠다.
+    # 실연동(MCP_MODE=live)에서는 이 값과 무관하게 항상 판정한다.
+    mock_market_closed: bool = False
 
     @property
     def whitelist(self) -> frozenset[str]:

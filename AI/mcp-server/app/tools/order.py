@@ -18,6 +18,7 @@ from app.calculators.pricing import round_to_tick
 from app.clients import get_kis_client
 from app.config import settings
 from app.envelope import ErrorCode, ToolError, tool_envelope
+from app.guards.market import check_market_open
 from app.guards.trading import check_killswitch, check_limits, check_whitelist
 from app.server import mcp
 from app.tools.account import to_holding
@@ -64,6 +65,9 @@ async def create_order_draft(
     # 킬스위치가 켜져 있으면 KIS를 부르기도 전에 막는다.
     check_killswitch()
     check_whitelist(symbol)
+    # 장이 닫혀 있으면 어차피 KIS 가 거절한다. 먼저 걸러야 LLM 이
+    # "일시적 오류"로 얼버무리지 않고 휴장이라고 정확히 말한다.
+    await check_market_open()
 
     if full_sell:
         qty = None
@@ -184,7 +188,12 @@ async def create_order_draft(
         "expiresAt": (now + DRAFT_TTL).isoformat(timespec="seconds"),
         "warnings": warnings,
     }
-    # TODO(D+5): Redis `order:draft:{approvalId}` 에 TTL 3분으로 저장.
+    # Redis 에 저장하지 않는다 (2026-09-07 결정). Java 가 콜백으로 받은 값을
+    # 그대로 쓰기로 했으므로, 아무도 읽지 않는 키를 쓰는 셈이 된다.
+    # → MCP 는 Redis 를 **읽기만** 한다 (토큰, trading:enabled).
+    #
+    # 💰 대신 `expiresAt` 만료와 `env` 일치 검증은 **Java 가 실행 직전에** 해야 한다.
+    #    여기서 TTL 로 강제하던 것을 넘긴 것이다.
     return draft
 
 
