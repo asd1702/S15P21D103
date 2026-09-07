@@ -49,3 +49,25 @@
       EOF
 
     - printf '%s' "$ECR_REGISTRY" | docker-credential-ecr-login get >/dev/null
+
+
+cd-access-check:
+  stage: deploy
+
+  tags:
+    - k3s-cd
+
+  image:
+    name: bitnami/kubectl:latest
+    entrypoint: [""]
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      when: manual
+
+  script:
+    - echo "=== Available Kubernetes contexts ==="
+    - kubectl config get-contexts
+
+    - echo "=== Current context ==="
+    - kubectl config current-context || true
