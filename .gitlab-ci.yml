@@ -1,75 +1,10 @@
 stages:
+  - test
   - build
+  - deploy
 
-backend-image-build:
-  stage: build
-
-  tags:
-    - k3s-build
-
-  image:
-    name: moby/buildkit:rootless
-    entrypoint: [""]
-
-  id_tokens:
-    AWS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
-
-  variables:
-    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
-
-    AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
-    AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
-    AWS_REGION: "ap-northeast-2"
-    AWS_DEFAULT_REGION: "ap-northeast-2"
-
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
-    ECR_REPOSITORY: "4dollar/backend"
-
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
-
-  before_script:
-    - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
-    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
-
-    - mkdir -p "$HOME/bin"
-
-    - |
-      wget -q \
-        https://amazon-ecr-credential-helper-releases.s3.us-east-2.amazonaws.com/0.12.0/linux-amd64/docker-credential-ecr-login \
-        -O "$HOME/bin/docker-credential-ecr-login"
-
-    - chmod +x "$HOME/bin/docker-credential-ecr-login"
-    - export PATH="$HOME/bin:$PATH"
-
-    - docker-credential-ecr-login version
-
-    - mkdir -p "$HOME/.docker"
-    - |
-      cat > "$HOME/.docker/config.json" <<EOF
-      {
-        "credHelpers": {
-          "${ECR_REGISTRY}": "ecr-login"
-        }
-      }
-      EOF
-
-    - printf '%s' "$ECR_REGISTRY" | docker-credential-ecr-login get > /dev/null
-    - echo "ECR credential helper authentication succeeded"
-
-  script:
-    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
-
-    - echo "=== Building backend image ==="
-    - echo "Image = ${IMAGE}"
-
-    - |
-      buildctl-daemonless.sh build \
-        --frontend dockerfile.v0 \
-        --local context=BE \
-        --local dockerfile=BE \
-        --output type=image,name="${IMAGE}",push=true
-
-    - echo "=== Backend image pushed ==="
-    - echo "${IMAGE}"
+include:
+  - local: '.gitlab/common.yml'
+  - local: '.gitlab/backend.yml'
+  - local: '.gitlab/agent-server.yml'
+  - local: '.gitlab/mcp-server.yml'
