@@ -26,6 +26,9 @@ class KisClient(Protocol):
     async def inquire_daily_chart(
         self, symbol: str, start: str, end: str, period: str
     ) -> dict[str, Any]: ...
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]: ...
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]: ...
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]: ...
 
 
 def _master() -> dict[str, dict[str, str]]:
@@ -83,6 +86,26 @@ class MockKisClient:
         res["output1"]["hts_kor_isnm"] = _master()[symbol]["name"]
         return res
 
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]:
+        try:
+            return load(f"inquire_index_price_{index_code}")
+        except FileNotFoundError:
+            # 픽스처가 없는 지수(코스피200 등)는 코스피로 대체한다.
+            return load("inquire_index_price_0001")
+
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]:
+        # 픽스처는 전체 시장 기준 둘뿐이라 market_code 는 Mock 에서 무시된다.
+        return load("fluctuation_down" if sort_code == "1" else "fluctuation_up")
+
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        if symbol != "005930":
+            # 💰 의견이 없는 종목은 에러가 아니라 빈 목록이다. 이 경로를 Mock 에서
+            # 재현해야 LangGraph 가 "의견 없음" 응대를 짤 수 있다.
+            return {"output": [], "rt_cd": "0", "msg1": "조회할 내용이 없습니다."}
+        return load("invest_opbysec_005930")
+
 
 class LiveKisClient:
     """실제 KIS 호출. D+3~D+4에 채운다.
@@ -114,6 +137,15 @@ class LiveKisClient:
         self, symbol: str, start: str, end: str, period: str
     ) -> dict[str, Any]:
         raise NotImplementedError("FHKST03010100 · J / 종목 / 시작·종료 / D|W|M|Y / 0")
+
+    async def inquire_index_price(self, index_code: str) -> dict[str, Any]:
+        raise NotImplementedError("FHPUP02100000 · U / 0001 코스피 | 1001 코스닥")
+
+    async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]:
+        raise NotImplementedError("FHPST01700000 · 20170 / CNT_1=0 은 누적일수다")
+
+    async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]:
+        raise NotImplementedError("FHKST663400C0 · 16634 / DIV_CLS_CODE=0")
 
 
 def get_kis_client() -> KisClient:
