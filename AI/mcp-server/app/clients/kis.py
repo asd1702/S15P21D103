@@ -23,6 +23,9 @@ class KisClient(Protocol):
     async def order_history(self, days: int, status: str) -> dict[str, Any]: ...
     # --- v1.2 시장 tool ---
     async def chk_holiday(self, base_date: str) -> dict[str, Any]: ...
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]: ...
 
 
 def _master() -> dict[str, dict[str, str]]:
@@ -68,6 +71,18 @@ class MockKisClient:
         # 그쪽이 표에 없는 날짜를 어떻게 다루는지 테스트가 못 박고 있다.
         return load("chk_holiday")
 
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]:
+        if symbol not in _master():
+            raise ToolError(ErrorCode.INVALID_SYMBOL)
+        res = load("inquire_daily_itemchartprice_005930")
+        # 픽스처는 005930 일봉뿐이다. 코드·종목명만 갈아끼운다 —
+        # 시세값 자체는 Mock 단계에서 의미가 없다.
+        res["output1"]["stck_shrn_iscd"] = symbol
+        res["output1"]["hts_kor_isnm"] = _master()[symbol]["name"]
+        return res
+
 
 class LiveKisClient:
     """실제 KIS 호출. D+3~D+4에 채운다.
@@ -94,6 +109,11 @@ class LiveKisClient:
 
     async def chk_holiday(self, base_date: str) -> dict[str, Any]:
         raise NotImplementedError("CTCA0903R · BASS_DT")
+
+    async def inquire_daily_chart(
+        self, symbol: str, start: str, end: str, period: str
+    ) -> dict[str, Any]:
+        raise NotImplementedError("FHKST03010100 · J / 종목 / 시작·종료 / D|W|M|Y / 0")
 
 
 def get_kis_client() -> KisClient:

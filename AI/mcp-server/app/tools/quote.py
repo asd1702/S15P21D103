@@ -5,14 +5,15 @@
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
 from app.auth import extract_context
+from app.calculators.history import period_range, summarize
 from app.clients import get_kis_client, master
 from app.envelope import tool_envelope
-from app.guards.market import check_market_open
+from app.guards.market import KST, check_market_open
 from app.server import mcp
 
 # prdy_vrss_sign — 1 상한 / 2 상승 / 3 보합 / 4 하한 / 5 하락
@@ -100,3 +101,35 @@ async def get_stock_quote(symbol: str, ctx: Context) -> dict[str, Any]:
     res = await get_kis_client().inquire_price(symbol)
     return to_quote(res.get("output") or {}, symbol)
 
+
+@mcp.tool()
+@tool_envelope
+async def get_price_history(
+    symbol: str,
+    ctx: Context,
+    period: Literal["1W", "1M", "3M", "1Y"] = "1M",
+) -> dict[str, Any]:
+    """종목의 기간별 시세 흐름을 조회한다. 추세·고점·저점·변동성을 준다.
+
+    "최근 일주일 어땠어", "한 달 추세가 어때", "많이 떨어진 거야" 류의 질문에 쓴다.
+    지금 가격만 필요하면 get_stock_quote 를 쓴다.
+
+    일별 시세 목록은 주지 않는다. 기간 전체를 요약한 값만 준다.
+    changeRate·trend·volatility 는 서버가 계산해서 주므로 직접 계산하지 말고
+    받은 값을 그대로 쓴다.
+
+    장이 닫혀 있어도 조회된다. 과거 데이터이기 때문이다.
+    """
+    extract_context(ctx)
+    start, end, code = period_range(period, datetime.now(KST).date())
+    res = await get_kis_client().inquire_daily_chart(symbol, start, end, code)
+
+    summary = summarize(res.get("output2") or [], period)
+    head = res.get("output1") or {}
+    return {
+        "symbol": symbol,
+        # 💡 기간별시세 응답에는 종목명이 있다. 현재가 응답과 달리 마스터 조인이
+        # 필요 없지만, 값이 비는 경우를 대비해 마스터를 fallback 으로 둔다.
+        "name": head.get("hts_kor_isnm") or master.name_of(symbol),
+        **summary,
+    }
