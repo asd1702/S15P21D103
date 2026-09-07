@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: mcp-server
+  namespace: saddallar
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: mcp-server
+
+  template:
+    metadata:
+      labels:
+        app: mcp-server
+
+    spec:
+      nodeSelector:
+        saddallar-role: app
+
+      containers:
+        - name: mcp-server
+
+          image: 350402309428.dkr.ecr.ap-northeast-2.amazonaws.com/4dollar/mcp-server:ff1f4d3a7a40920b6c385495b39fbdc254c1d162
+
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8000
+
+          envFrom:
+            - configMapRef:
+                name: mcp-server-config
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
