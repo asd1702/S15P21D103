@@ -1,19 +1,44 @@
-"""agent 노드 — LLM에 대화를 넘겨 응답을 받는다."""
+"""기능별 agent 노드."""
 
-from langchain_core.messages import SystemMessage
+from collections.abc import Sequence
+
+from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.tools import BaseTool
 
 from app.clients.llm import get_llm
-from app.graph.state import GraphState
-from app.prompts.system import SYSTEM_PROMPT
+from app.graph.state import Feature, GraphState
+from app.prompts.system import FEATURE_PROMPTS
+
+ITERATION_LIMIT_REPLY = (
+    "도구 호출 횟수 제한에 도달했습니다. 질문을 조금 더 구체적으로 말씀해 주세요."
+)
 
 
-async def agent_node(state: GraphState) -> dict:
-    """시스템 프롬프트 + 누적 대화를 LLM에 전달하고 응답을 상태에 추가한다."""
-    llm = get_llm()
-    messages = [SystemMessage(content=SYSTEM_PROMPT), *state["messages"]]
-    response = await llm.ainvoke(messages)
+def create_agent_node(feature: Feature, tools: Sequence[BaseTool]):
+    """지정 기능의 Tool만 노출하는 agent 노드를 만든다."""
+    prompt = FEATURE_PROMPTS[feature]
+    feature_tools = list(tools)
 
-    return {
-        "messages": [response],
-        "iteration": state.get("iteration", 0) + 1,
-    }
+    async def agent_node(state: GraphState) -> dict:
+        llm = get_llm()
+        model = llm.bind_tools(feature_tools) if feature_tools else llm
+        messages = [SystemMessage(content=prompt), *state["messages"]]
+        response = await model.ainvoke(messages)
+
+        return {
+            "messages": [response],
+            "iteration": state.get("iteration", 0) + 1,
+            "route": feature,
+        }
+
+    agent_node.__name__ = f"{feature}_agent_node"
+    return agent_node
+
+
+async def iteration_limit_node(state: GraphState) -> dict:
+    """비용과 무한 루프를 막고 사용자에게 재질문을 요청한다."""
+    return {"messages": [AIMessage(content=ITERATION_LIMIT_REPLY)]}
+
+
+# 이전 단일 노드 import를 사용하는 코드와 테스트를 위한 호환 함수.
+agent_node = create_agent_node("general", [])

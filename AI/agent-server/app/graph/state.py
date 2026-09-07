@@ -1,11 +1,27 @@
-"""그래프 공유 상태."""
+"""그래프 상태와 요청별 런타임 컨텍스트."""
 
-from typing import Annotated, TypedDict
+from dataclasses import dataclass
+from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-from app.schemas import Env
+from app.schemas import Env, OrderApproval
+
+Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight"]
+
+
+@dataclass(frozen=True)
+class RequestContext:
+    """한 번의 그래프 실행에만 유효한 MCP 호출 컨텍스트.
+
+    체크포인트에 저장되는 state와 분리해 이전 사용자 정보가 다음 요청에
+    섞이지 않도록 한다.
+    """
+
+    user_id: str
+    env: Env
+    trace_id: str
 
 
 class GraphState(TypedDict, total=False):
@@ -15,14 +31,12 @@ class GraphState(TypedDict, total=False):
     이후 ReAct 루프에서 도구 호출/결과가 이 리스트에 쌓이는 것을 전제로 한다.
     iteration은 루프가 폭주해 크레딧을 소진하는 것을 막기 위한 카운터다.
 
-    user_id / env / trace_id 는 MCP 호출 시 X-User-Id / X-Env / X-Trace-Id
-    헤더로 전달해야 하는 값이다. LLM이 조작할 수 있는 tool 파라미터로 두지
-    않고 상태에 실어 나른다. (AI_MCP_Tool명세_v1.0 §1)
+    user_id / env / trace_id 는 RequestContext에 두어 LLM과 체크포인트에서
+    숨긴다. approval은 create_order_draft의 정상 응답을 프론트 계약으로
+    전달하기 위한 값이다.
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
     iteration: int
-
-    user_id: str
-    env: Env
-    trace_id: str
+    route: Feature
+    approval: OrderApproval | None
