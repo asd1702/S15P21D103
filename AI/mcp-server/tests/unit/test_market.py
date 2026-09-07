@@ -189,6 +189,14 @@ def test_픽스처에_섞인_표기가_실제로_들어있다() -> None:
     assert {normalize_opinion(x) for x in labels} <= {"매수", "중립", "매도"}
 
 
+def test_투자의견은_최신순으로_정렬된다() -> None:
+    """💰 자르는 tool 에서 정렬이 틀리면 오래된 목표주가가 최신처럼 보인다."""
+    rows = load("invest_opbysec_005930")["output"]
+    dates = [str(r.get("stck_bsop_date") or "") for r in rows]
+    ordered = sorted(dates, reverse=True)
+    assert dates == ordered, "KIS 가 최신순으로 주지만 코드는 이걸 믿지 않고 재정렬한다"
+
+
 def test_지수_응답에_상승_하락_종목수가_있다() -> None:
     """지수는 대형주에 끌려간다. 시장 폭은 종목 수로만 보인다."""
     out = load("inquire_index_price_0001")["output"]

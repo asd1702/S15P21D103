@@ -184,6 +184,7 @@ async def get_investment_opinion(
     symbol: str,
     ctx: Context,
     days: int = 90,
+    limit: int = 10,
 ) -> dict[str, Any]:
     """증권사 애널리스트의 투자의견과 목표주가를 조회한다.
 
@@ -193,16 +194,23 @@ async def get_investment_opinion(
     말한다. 의견이 없으면 빈 목록이 오며, 그때는 찾지 못했다고 답한다.
     직접 매수나 매도를 권유하지 않는다.
 
-    consensus 에 의견 분포가 집계되어 있다. 목록을 직접 세지 않는다.
+    opinions 는 최신순 limit 건만 담긴다. consensus 는 기간 전체를 집계한
+    것이므로 둘의 합이 다를 수 있다. 분포를 말할 때는 consensus 를 쓰고
+    목록을 직접 세지 않는다.
+
     opinion 은 증권사 원문 표기이고 opinionLabel 이 정규화된 값이다.
 
     장이 닫혀 있어도 조회된다.
     """
     extract_context(ctx)
     days = max(1, min(days, 365))
+    limit = max(1, min(limit, 30))
 
     res = await get_kis_client().invest_opbysec(symbol, _ymd(days), _ymd())
     rows = res.get("output") or []
+    # KIS 가 최신순으로 주는 것으로 보이지만 기대지 않는다. 잘라내는 tool 에서
+    # 정렬이 틀리면 **오래된 목표주가가 최신인 것처럼** 보인다.
+    rows = sorted(rows, key=lambda r: str(r.get("stck_bsop_date") or ""), reverse=True)
 
     opinions = [
         {
@@ -219,20 +227,29 @@ async def get_investment_opinion(
         for r in rows
     ]
 
+    # 집계는 **자르기 전 전체**로 낸다. 목록만 보고 세면 "최근 10건 중 8건"이
+    # 되는데 사용자가 묻는 건 그게 아니다.
     consensus: dict[str, int] = {}
     for o in opinions:
         label = o["opinionLabel"]
         if label:
             consensus[label] = consensus.get(label, 0) + 1
 
+    # 💰 목록만 자른다. 대형주는 의견이 25건씩 쌓이는데 전부 내려보내면
+    # 그 JSON 이 이후 모든 LLM 라운드에 재전송된다. 반년 전 목표주가는
+    # 이미 의미가 없으므로 최신 것부터 남긴다.
+    shown = opinions[:limit]
+
     first = rows[0] if rows else {}
     return {
         "symbol": symbol,
         "name": first.get("hts_kor_isnm") or master.name_of(symbol),
         "currentPrice": _i(first, "stck_prpr"),
+        # opinionCount 는 기간 전체, returned 는 목록에 담은 수
         "opinionCount": len(opinions),
-        # 의견 분포. LLM 이 목록을 세지 않도록 서버가 집계해서 준다.
+        "returned": len(shown),
+        # 의견 분포(기간 전체). LLM 이 목록을 세지 않도록 서버가 집계해서 준다.
         "consensus": consensus,
-        "opinions": opinions,
+        "opinions": shown,
         "asOf": _now(),
     }
