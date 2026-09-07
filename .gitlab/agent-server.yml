@@ -45,3 +45,58 @@ agent-build:
         --local context=AI \
         --local dockerfile=AI/agent-server \
         --output type=image,name="${IMAGE}",push=true
+
+agent-deploy:
+  extends:
+    - .k8s-deploy
+
+  needs:
+    - job: agent-build
+      optional: true
+
+  variables:
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+    ECR_REPOSITORY: "4dollar/agent-server"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/agent-server/**/*
+        - AI/contracts/**/*
+        - k8s/agent-server/**/*
+
+  script:
+    - |
+      CHANGED_FILES="$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA")"
+
+      echo "=== Changed files ==="
+      echo "$CHANGED_FILES"
+
+      # Kubernetes manifest가 변경된 경우
+      if echo "$CHANGED_FILES" | grep -q '^k8s/agent-server/'; then
+        echo "=== Applying agent-server manifests ==="
+        kubectl apply -f k8s/agent-server/
+      fi
+
+      # 애플리케이션 코드 또는 공용 contract 변경 시
+      if echo "$CHANGED_FILES" | grep -qE '^(AI/agent-server/|AI/contracts/)'; then
+        IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+        echo "=== Updating agent-server image ==="
+        echo "$IMAGE"
+
+        kubectl -n saddallar set image \
+          deployment/agent-server \
+          agent-server="$IMAGE"
+      fi
+
+    - |
+      kubectl -n saddallar rollout status \
+        deployment/agent-server \
+        --timeout=180s
+
+    - |
+      echo "=== Deployed agent-server image ==="
+      kubectl -n saddallar get deployment agent-server \
+        -o jsonpath='{.spec.template.spec.containers[0].image}'
+      echo
