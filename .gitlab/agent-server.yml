@@ -1,0 +1,47 @@
+agent-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: python:3.14-slim
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/agent-server/**/*
+        - AI/contracts/**/*
+
+  before_script:
+    - pip install --no-cache-dir uv
+
+  script:
+    - cd AI/agent-server
+    - uv sync --dev
+    - uv run pytest
+
+
+agent-build:
+  extends: .buildkit-ecr
+
+  variables:
+    ECR_REPOSITORY: "4dollar/agent-server"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/agent-server/**/*
+        - AI/contracts/**/*
+
+  needs:
+    - agent-test
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=AI \
+        --local dockerfile=AI/agent-server \
+        --output type=image,name="${IMAGE}",push=true

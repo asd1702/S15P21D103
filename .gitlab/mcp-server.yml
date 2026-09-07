@@ -1,0 +1,47 @@
+mcp-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: python:3.14-slim
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/mcp-server/**/*
+        - AI/contracts/**/*
+
+  before_script:
+    - pip install --no-cache-dir uv
+
+  script:
+    - cd AI/mcp-server
+    - uv sync --dev
+    - uv run pytest
+
+
+mcp-build:
+  extends: .buildkit-ecr
+
+  variables:
+    ECR_REPOSITORY: "4dollar/mcp-server"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - AI/mcp-server/**/*
+        - AI/contracts/**/*
+
+  needs:
+    - mcp-test
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=AI \
+        --local dockerfile=AI/mcp-server \
+        --output type=image,name="${IMAGE}",push=true

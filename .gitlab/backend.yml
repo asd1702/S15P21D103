@@ -1,0 +1,42 @@
+backend-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+
+  script:
+    - cd BE
+    - chmod +x gradlew
+    - ./gradlew test
+
+
+backend-build:
+  extends: .buildkit-ecr
+
+  variables:
+    ECR_REPOSITORY: "4dollar/backend"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+
+  needs:
+    - backend-test
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=BE \
+        --local dockerfile=BE \
+        --output type=image,name="${IMAGE}",push=true
