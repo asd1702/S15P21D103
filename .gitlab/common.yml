@@ -64,6 +64,10 @@
   variables:
     KUBE_CONTEXT: "s15-fintech-finance-sub1/S15P21D103:runtime-dev"
 
+    # deploy job에서 이전 commit과 diff를 비교해야 하므로
+    # shallow clone을 사용하지 않는다.
+    GIT_DEPTH: "0"
+
   before_script:
     - kubectl config use-context "$KUBE_CONTEXT"
     - kubectl -n saddallar get deploy
