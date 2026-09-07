@@ -40,14 +40,6 @@ export default function Company() {
 
   return (
     <main className={style.page}>
-      <header className={style.header}>
-        <a className={style.brand} href="/" aria-label="사달라 홈">
-          <span className={style.brandMark}>S</span>
-          <span>사달라</span>
-        </a>
-        <span className={style.headerLabel}>첫 설정</span>
-      </header>
-
       <section className={style.setup}>
         <SetupProgress currentStep={credentialsStep ? 3 : 2} />
         {credentialsStep ? (
