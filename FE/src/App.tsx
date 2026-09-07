@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./layout/Layout";
 import Main from "./page/Main/ui/Main";
+import Login from "./page/Login/ui/Login";
+import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
 
 function App() {
   useEffect(() => {
@@ -29,8 +31,12 @@ function App() {
       if (!isNearScrollbar(event.clientX)) hideScrollbar();
     };
 
-    window.addEventListener("pointermove", handlePointerMove, { passive: true });
-    window.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    window.addEventListener("pointermove", handlePointerMove, {
+      passive: true,
+    });
+    window.addEventListener("pointerdown", handlePointerDown, {
+      passive: true,
+    });
     window.addEventListener("pointerup", handlePointerUp, { passive: true });
     window.addEventListener("blur", hideScrollbar);
 
@@ -48,6 +54,8 @@ function App() {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/auth/google/callback" element={<OAuthCallback />} />
         </Route>
       </Routes>
     </>
