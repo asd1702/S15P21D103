@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     kis_acnt_prdt_cd: str = "01"  # 뒤 2자리
 
     # --- Redis ---
-    # 토큰은 Java가 쓰고 MCP는 읽기만 한다. 드래프트(order:draft:*)만 MCP가 쓴다.
+    # 🔒 MCP 는 Redis 를 **읽기만 한다** (2026-09-07 확정).
+    # 토큰과 trading:enabled 를 읽을 뿐이고 쓰는 키는 하나도 없다.
+    # 읽기 전용 커넥션으로 열어 쓰기를 구조적으로 차단할 것.
     redis_url: str = "redis://localhost:6379/0"
 
     # --- 거래 안전장치 (AI_MCP_안전장치_런북.md) ---

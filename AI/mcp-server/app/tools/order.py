@@ -184,7 +184,12 @@ async def create_order_draft(
         "expiresAt": (now + DRAFT_TTL).isoformat(timespec="seconds"),
         "warnings": warnings,
     }
-    # TODO(D+5): Redis `order:draft:{approvalId}` 에 TTL 3분으로 저장.
+    # Redis 에 저장하지 않는다 (2026-09-07 결정). Java 가 콜백으로 받은 값을
+    # 그대로 쓰기로 했으므로, 아무도 읽지 않는 키를 쓰는 셈이 된다.
+    # → MCP 는 Redis 를 **읽기만** 한다 (토큰, trading:enabled).
+    #
+    # 💰 대신 `expiresAt` 만료와 `env` 일치 검증은 **Java 가 실행 직전에** 해야 한다.
+    #    여기서 TTL 로 강제하던 것을 넘긴 것이다.
     return draft
 
 
