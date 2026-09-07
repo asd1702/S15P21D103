@@ -89,3 +89,28 @@ CLAUDE.local.md
 .DS_Store
 Thumbs.db
 desktop.ini
+
+gitignore
+### AI - Python ###
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# 가상환경
+.venv/
+venv/
+ENV/
+
+# 테스트 · 린트 캐시
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pytype/
+.coverage
+.coverage.*
+htmlcov/
+
+# uv / pip
+pip-log.txt
