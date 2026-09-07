@@ -20,7 +20,9 @@ class KisClient(Protocol):
     async def inquire_price(self, symbol: str) -> dict[str, Any]: ...
     async def inquire_balance(self) -> dict[str, Any]: ...
     async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]: ...
-    async def order_history(self, days: int, status: str) -> dict[str, Any]: ...
+    async def inquire_daily_ccld(
+        self, start: str, end: str, ccld_dvsn: str = "00"
+    ) -> dict[str, Any]: ...
     # --- v1.2 시장 tool ---
     async def chk_holiday(self, base_date: str) -> dict[str, Any]: ...
     async def inquire_daily_chart(
@@ -63,8 +65,20 @@ class MockKisClient:
         out["nrcvb_buy_amt"] = str((cash // price) * price if price > 0 else 0)
         return res
 
-    async def order_history(self, days: int, status: str) -> dict[str, Any]:
-        return load("order_history")
+    async def inquire_daily_ccld(
+        self, start: str, end: str, ccld_dvsn: str = "00"
+    ) -> dict[str, Any]:
+        res = load("inquire_daily_ccld")
+        # KIS 는 CCLD_DVSN 을 서버에서 걸러 준다. Mock 도 같게 만들어야
+        # 파라미터가 실제로 동작하는지 확인할 수 있다.
+        if ccld_dvsn in ("01", "02"):
+            filled = ccld_dvsn == "01"
+            res["output1"] = [
+                r
+                for r in res["output1"]
+                if (int(r.get("tot_ccld_qty") or 0) > 0) is filled
+            ]
+        return res
 
     # --- v1.2 시장 tool -------------------------------------------------
 
@@ -122,8 +136,14 @@ class LiveKisClient:
     async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
         raise NotImplementedError("실연동은 D+4에 붙인다")
 
-    async def order_history(self, days: int, status: str) -> dict[str, Any]:
-        raise NotImplementedError("inquire-daily-ccld 조사 후")
+    async def inquire_daily_ccld(
+        self, start: str, end: str, ccld_dvsn: str = "00"
+    ) -> dict[str, Any]:
+        # 💰 조회 기간으로 TR 이 갈린다. 3개월 이내 TTTC0081R / 이전 CTSC9215R.
+        #    분기가 없으면 오래된 내역이 조용히 안 나온다.
+        # 🔒 응답에 ctac_tlno·inqr_ip_addr·ordr_empno 가 들어 있다.
+        #    tool 응답에도 로그에도 싣지 않는다.
+        raise NotImplementedError("TTTC0081R / CTSC9215R · CCLD_DVSN · EXCG_ID_DVSN_CD=KRX")
 
     # --- v1.2 시장 tool ---
     # TR_ID·파라미터는 2026-09-04 실호출로 확인됐다. 조사 체크리스트 §11 참조.
