@@ -20,8 +20,13 @@ HEADER_USER_ID = "x-user-id"
 HEADER_ENV = "x-env"
 HEADER_TRACE_ID = "x-trace-id"
 
-Env = Literal["prod", "vps"]
-VALID_ENVS: frozenset[str] = frozenset({"prod", "vps"})
+# `real`(실전) / `demo`(모의). KIS 공식 표기를 따른다.
+#
+# 2026-09-08 에 `prod`/`vps` 에서 바꿨다. `vps` 는 우리끼리 쓰던 약어라 KIS 문서를
+# 보는 사람에게 의미가 통하지 않았고, 무엇보다 **암복호화 AAD 에 이 값이 들어간다.**
+# 표기가 어긋나면 복호화가 실패하는데 신호가 `InvalidTag` 하나뿐이라 원인을 못 찾는다.
+Env = Literal["real", "demo"]
+VALID_ENVS: frozenset[str] = frozenset({"real", "demo"})
 
 
 @dataclass(frozen=True, slots=True)
