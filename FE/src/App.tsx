@@ -53,12 +53,10 @@ function App() {
   return (
     <>
       <Routes>
-        {/* 헤더가 붙는 화면 */}
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
         </Route>
 
-        {/* 헤더 없이 화면 전체를 쓰는 화면 */}
         <Route path="/login" element={<Login />} />
         <Route path="/auth/google/callback" element={<OAuthCallback />} />
         <Route path="/chat" element={<Chat />} />

@@ -1,5 +1,4 @@
 .page {
-  /* 배포본 리셋은 min-height만 상속시키므로 뷰포트 기준으로 직접 잡습니다. */
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -10,7 +9,6 @@
   background-color: var(--color-background);
 }
 
-/* 1. 인트로 */
 .intro {
   display: flex;
   flex-direction: column;
@@ -19,7 +17,6 @@
 }
 
 .logo {
-  /* 원본 비율 296:334 — 높이만 잡고 폭은 따라가게 둡니다. */
   width: auto;
   height: 44px;
   margin-bottom: var(--space-3);
@@ -43,7 +40,6 @@
   color: var(--color-text-secondary);
 }
 
-/* 2. 로그인 버튼 */
 .actions {
   width: 100%;
   max-width: 366px;
@@ -111,7 +107,6 @@
   text-align: center;
 }
 
-/* 3. 하단 안내 */
 .notice {
   display: flex;
   flex-direction: column;

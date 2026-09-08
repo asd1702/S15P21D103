@@ -5,7 +5,6 @@
   background-color: var(--color-background);
 }
 
-/* 사이드바를 접었을 때만 보이는 여는 버튼 */
 .openButton {
   position: absolute;
   border: none;
