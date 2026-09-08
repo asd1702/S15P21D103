@@ -10,6 +10,7 @@ backend-test:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - BE/**/*
+        - k3s/backend/**/*
 
   script:
     - cd BE
@@ -27,6 +28,7 @@ backend-build:
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - BE/**/*
+        - k3s/backend/**/*
 
   needs:
     - backend-test
@@ -40,3 +42,59 @@ backend-build:
         --local context=BE \
         --local dockerfile=BE \
         --output type=image,name="${IMAGE}",push=true
+
+backend-deploy:
+  extends:
+    - .k8s-deploy
+
+  needs:
+    - backend-build
+
+  resource_group: backend
+
+  variables:
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+    ECR_REPOSITORY: "4dollar/backend"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+    - export KUSTOMIZE_DIR=".kustomize-ci/backend"
+
+    - echo "=== Deploying backend ==="
+    - echo "$IMAGE"
+
+    - mkdir -p .kustomize-ci
+    - cp -R k3s/backend "$KUSTOMIZE_DIR"
+
+    - cd "$KUSTOMIZE_DIR"
+    - kustomize edit set image "backend=${IMAGE}"
+    - cd "$CI_PROJECT_DIR"
+
+    - |
+      echo "=== Rendering backend manifests ==="
+      kustomize build "$KUSTOMIZE_DIR" > /tmp/backend-rendered.yaml
+
+    - kubectl apply -f /tmp/backend-rendered.yaml
+
+    - |
+      kubectl -n "$KUBE_NAMESPACE" rollout status \
+        deployment/backend \
+        --timeout=180s
+
+    - |
+      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment backend \
+        -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+      echo "Expected image: $IMAGE"
+      echo "Actual image:   $ACTUAL_IMAGE"
+
+      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
+        echo "backend image verification failed" >&2
+        exit 1
+      fi
