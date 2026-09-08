@@ -1,0 +1,93 @@
+import {
+  ChevronRight,
+  Clock,
+  LineChart,
+  PanelLeftClose,
+  Plus,
+  Search,
+  User,
+} from "lucide-react";
+import logo from "../../../../assets/logo.svg";
+import { useAuthStore } from "../../../../store/authStore";
+import style from "./ChatSidebar.module.css";
+
+// 빠른 시작은 서버 데이터가 아니라 고정 항목입니다.
+const QUICK_START = [
+  { icon: LineChart, label: "오늘의 시장" },
+  { icon: Clock, label: "내 투자 현황" },
+];
+
+interface ChatSidebarProps {
+  onCollapse: () => void;
+}
+
+export default function ChatSidebar({ onCollapse }: ChatSidebarProps) {
+  const user = useAuthStore((state) => state.user);
+
+  return (
+    <aside className={style.sidebar}>
+      <div className={style.header}>
+        <div className={style.brand}>
+          <img className={style.logo} src={logo} alt="" />
+          <span className={style.brandName}>사달라</span>
+        </div>
+
+        <div className={style.headerActions}>
+          {/* TODO: 대화 검색은 별도 일감으로 분리되어 있어 아이콘만 두었습니다. */}
+          <button type="button" className={style.iconButton} aria-label="대화 검색">
+            <Search size={18} />
+          </button>
+          <button
+            type="button"
+            className={style.iconButton}
+            aria-label="사이드바 접기"
+            onClick={onCollapse}
+          >
+            <PanelLeftClose size={18} />
+          </button>
+        </div>
+      </div>
+
+      <button type="button" className={style.newChat}>
+        <Plus size={18} />
+        새 대화
+      </button>
+
+      <nav className={style.section} aria-label="빠른 시작">
+        <p className={style.sectionLabel}>빠른 시작</p>
+        <ul className={style.list}>
+          {QUICK_START.map(({ icon: Icon, label }) => (
+            <li key={label}>
+              <button type="button" className={style.item}>
+                <Icon className={style.itemIcon} size={16} />
+                <span className={style.itemLabel}>{label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className={style.divider} />
+
+      <section className={style.recentSection} aria-label="최근 대화">
+        <p className={style.sectionLabel}>최근 대화</p>
+        {/* TODO: S15P21D103-124 채팅방 목록 UI가 이 자리에 들어갑니다. */}
+        <p className={style.emptyState}>아직 대화가 없어요.</p>
+      </section>
+
+      <div className={style.divider} />
+
+      <button type="button" className={style.user}>
+        <span className={style.avatar}>
+          <User size={18} />
+        </span>
+        <span className={style.userText}>
+          <span className={style.userName}>{user?.name ?? "게스트"}</span>
+          {/* TODO: 계좌 연동 여부는 S15P21D103-35 연동 후 실제 상태로 교체 */}
+          <span className={style.userStatus}>계좌 연결됨</span>
+        </span>
+        <ChevronRight className={style.userChevron} size={16} />
+      </button>
+    </aside>
+  );
+}
