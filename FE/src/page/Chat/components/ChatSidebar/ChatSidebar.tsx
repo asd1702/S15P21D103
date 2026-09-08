@@ -22,6 +22,7 @@ interface ChatSidebarProps {
   rooms: ChatRoom[];
   activeChatId: number | null;
   onSelectRoom: (chatId: number) => void;
+  onNewChat: () => void;
   onCollapse: () => void;
 }
 
@@ -29,6 +30,7 @@ export default function ChatSidebar({
   rooms,
   activeChatId,
   onSelectRoom,
+  onNewChat,
   onCollapse,
 }: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
@@ -56,7 +58,7 @@ export default function ChatSidebar({
         </div>
       </div>
 
-      <button type="button" className={style.newChat}>
+      <button type="button" className={style.newChat} onClick={onNewChat}>
         <Plus size={18} />
         새 대화
       </button>
