@@ -11,6 +11,7 @@ agent-test:
       changes:
         - AI/agent-server/**/*
         - AI/contracts/**/*
+        - k3s/agent-server/**/*
 
   before_script:
     - pip install --no-cache-dir uv
@@ -32,6 +33,7 @@ agent-build:
       changes:
         - AI/agent-server/**/*
         - AI/contracts/**/*
+        - k3s/agent-server/**/*
 
   needs:
     - agent-test
@@ -51,8 +53,9 @@ agent-deploy:
     - .k8s-deploy
 
   needs:
-    - job: agent-build
-      optional: true
+    - agent-build
+
+  resource_group: agent-server
 
   variables:
     ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
@@ -63,40 +66,40 @@ agent-deploy:
       changes:
         - AI/agent-server/**/*
         - AI/contracts/**/*
-        - k8s/agent-server/**/*
+        - k3s/agent-server/**/*
 
   script:
-    - |
-      CHANGED_FILES="$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA")"
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+    - export KUSTOMIZE_DIR=".kustomize-ci/agent-server"
 
-      echo "=== Changed files ==="
-      echo "$CHANGED_FILES"
+    - echo "=== Deploying agent-server ==="
+    - echo "$IMAGE"
 
-      # Kubernetes manifest가 변경된 경우
-      if echo "$CHANGED_FILES" | grep -q '^k8s/agent-server/'; then
-        echo "=== Applying agent-server manifests ==="
-        kubectl apply -f k8s/agent-server/
-      fi
-
-      # 애플리케이션 코드 또는 공용 contract 변경 시
-      if echo "$CHANGED_FILES" | grep -qE '^(AI/agent-server/|AI/contracts/)'; then
-        IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
-
-        echo "=== Updating agent-server image ==="
-        echo "$IMAGE"
-
-        kubectl -n saddallar set image \
-          deployment/agent-server \
-          agent-server="$IMAGE"
-      fi
+    - mkdir -p .kustomize-ci
+    - cp -R k3s/agent-server "$KUSTOMIZE_DIR"
+    - cd "$KUSTOMIZE_DIR"
+    - kustomize edit set image "agent-server=${IMAGE}"
+    - cd "$CI_PROJECT_DIR"
 
     - |
-      kubectl -n saddallar rollout status \
+      echo "=== Rendering agent-server manifests ==="
+      kustomize build "$KUSTOMIZE_DIR" > /tmp/agent-server-rendered.yaml
+
+    - kubectl apply -f /tmp/agent-server-rendered.yaml
+
+    - |
+      kubectl -n "$KUBE_NAMESPACE" rollout status \
         deployment/agent-server \
         --timeout=180s
 
     - |
-      echo "=== Deployed agent-server image ==="
-      kubectl -n saddallar get deployment agent-server \
-        -o jsonpath='{.spec.template.spec.containers[0].image}'
-      echo
+      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment agent-server \
+        -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+      echo "Expected image: $IMAGE"
+      echo "Actual image:   $ACTUAL_IMAGE"
+
+      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
+        echo "agent-server image verification failed" >&2
+        exit 1
+      fi

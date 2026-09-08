@@ -11,6 +11,7 @@ mcp-test:
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
+        - k3s/mcp-server/**/*
 
   before_script:
     - pip install --no-cache-dir uv
@@ -32,6 +33,7 @@ mcp-build:
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
+        - k3s/mcp-server/**/*
 
   needs:
     - mcp-test
@@ -51,8 +53,9 @@ mcp-deploy:
     - .k8s-deploy
 
   needs:
-    - job: mcp-build
-      optional: true
+    - mcp-build
+
+  resource_group: mcp-server
 
   variables:
     ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
@@ -63,38 +66,40 @@ mcp-deploy:
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
-        - k8s/mcp-server/**/*
+        - k3s/mcp-server/**/*
 
   script:
-    - |
-      CHANGED_FILES="$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA")"
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+    - export KUSTOMIZE_DIR=".kustomize-ci/mcp-server"
 
-      echo "=== Changed files ==="
-      echo "$CHANGED_FILES"
+    - echo "=== Deploying mcp-server ==="
+    - echo "$IMAGE"
 
-      if echo "$CHANGED_FILES" | grep -q '^k8s/mcp-server/'; then
-        echo "=== Applying mcp-server manifests ==="
-        kubectl apply -f k8s/mcp-server/
-      fi
-
-      if echo "$CHANGED_FILES" | grep -qE '^(AI/mcp-server/|AI/contracts/)'; then
-        IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
-
-        echo "=== Updating mcp-server image ==="
-        echo "$IMAGE"
-
-        kubectl -n saddallar set image \
-          deployment/mcp-server \
-          mcp-server="$IMAGE"
-      fi
+    - mkdir -p .kustomize-ci
+    - cp -R k3s/mcp-server "$KUSTOMIZE_DIR"
+    - cd "$KUSTOMIZE_DIR"
+    - kustomize edit set image "mcp-server=${IMAGE}"
+    - cd "$CI_PROJECT_DIR"
 
     - |
-      kubectl -n saddallar rollout status \
+      echo "=== Rendering mcp-server manifests ==="
+      kustomize build "$KUSTOMIZE_DIR" > /tmp/mcp-server-rendered.yaml
+
+    - kubectl apply -f /tmp/mcp-server-rendered.yaml
+
+    - |
+      kubectl -n "$KUBE_NAMESPACE" rollout status \
         deployment/mcp-server \
         --timeout=180s
 
     - |
-      echo "=== Deployed mcp-server image ==="
-      kubectl -n saddallar get deployment mcp-server \
-        -o jsonpath='{.spec.template.spec.containers[0].image}'
-      echo
+      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment mcp-server \
+        -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+      echo "Expected image: $IMAGE"
+      echo "Actual image:   $ACTUAL_IMAGE"
+
+      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
+        echo "mcp-server image verification failed" >&2
+        exit 1
+      fi

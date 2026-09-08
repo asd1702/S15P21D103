@@ -24,7 +24,7 @@ spec:
       containers:
         - name: mcp-server
 
-          image: 350402309428.dkr.ecr.ap-northeast-2.amazonaws.com/4dollar/mcp-server:ff1f4d3a7a40920b6c385495b39fbdc254c1d162
+          image: mcp-server
 
           imagePullPolicy: IfNotPresent
 
