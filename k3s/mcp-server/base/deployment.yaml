@@ -1,40 +1,30 @@
 apiVersion: apps/v1
 kind: Deployment
+
 metadata:
-  name: agent-server
+  name: mcp-server
   namespace: saddallar
 
 spec:
-  replicas: 3
+  replicas: 1
 
   selector:
     matchLabels:
-      app: agent-server
+      app: mcp-server
 
   template:
     metadata:
       labels:
-        app: agent-server
+        app: mcp-server
 
     spec:
       nodeSelector:
         saddallar-role: app
 
-      topologySpreadConstraints:
-        - maxSkew: 1
-          minDomains: 3
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
-          labelSelector:
-            matchLabels:
-              app: agent-server
-          matchLabelKeys:
-            - pod-template-hash
-
       containers:
-        - name: agent-server
+        - name: mcp-server
 
-          image: agent-server
+          image: mcp-server
 
           imagePullPolicy: IfNotPresent
 
@@ -44,15 +34,15 @@ spec:
 
           envFrom:
             - configMapRef:
-                name: agent-server-config
+                name: mcp-server-config
 
           resources:
             requests:
               cpu: "100m"
-              memory: "256Mi"
+              memory: "128Mi"
             limits:
               cpu: "500m"
-              memory: "768Mi"
+              memory: "512Mi"
 
           startupProbe:
             httpGet:

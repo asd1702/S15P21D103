@@ -14,4 +14,3 @@ data:
   DEV_MODE: "true"
 
   KIS_TIMEOUT: "2.5"
-
