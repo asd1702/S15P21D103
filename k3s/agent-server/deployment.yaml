@@ -28,6 +28,8 @@ spec:
           labelSelector:
             matchLabels:
               app: agent-server
+          matchLabelKeys:
+            - pod-template-hash
 
       containers:
         - name: agent-server

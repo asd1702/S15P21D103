@@ -29,6 +29,8 @@ spec:
           labelSelector:
             matchLabels:
               app: mcp-server
+          matchLabelKeys:
+            - pod-template-hash
 
       containers:
         - name: mcp-server

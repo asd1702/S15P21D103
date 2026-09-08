@@ -27,6 +27,8 @@ spec:
           labelSelector:
             matchLabels:
               app: backend
+          matchLabelKeys:
+            - pod-template-hash
 
       containers:
         - name: backend
