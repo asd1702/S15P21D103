@@ -30,6 +30,19 @@ class Settings(BaseSettings):
     kis_cano: str = ""  # 앞 8자리
     kis_acnt_prdt_cd: str = "01"  # 뒤 2자리
 
+    # --- 인증정보 암복호화 ---
+    # 🔒 AES 키는 **환경변수로만** 온다. 키 자체는 여기에도 .env.example 에도 없다.
+    #
+    # 이름 규칙: "APPKEY_ENC_KEY_" + key_id 대문자   (key_id "v1" → APPKEY_ENC_KEY_V1)
+    # 값 형식:   32바이트를 Base64 표준 인코딩(패딩 유지)한 문자열
+    #
+    # pydantic-settings 는 동적 이름을 필드로 못 잡으므로 os.environ 에서 직접 읽는다.
+    # → app/auth/crypto.py 의 load_key()
+    #
+    # 아래는 **암호화를 하는 쪽(Java)** 이 쓰는 값이다. MCP 는 복호화만 하므로
+    # 참조하지 않지만, 같은 .env 를 공유하는 로컬 개발 편의를 위해 자리를 둔다.
+    appkey_enc_current_key_id: str = "v1"
+
     # --- Redis ---
     # 🔒 MCP 는 Redis 를 **읽기만 한다** (2026-09-07 확정).
     # 토큰과 trading:enabled 를 읽을 뿐이고 쓰는 키는 하나도 없다.
