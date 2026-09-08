@@ -1,4 +1,4 @@
-import logoUrl from "../../../assets/logo.png";
+import logoUrl from "../../../assets/logo.svg";
 import style from "../css/Login.module.css";
 import { useSocialLogin } from "../hooks/useSocialLogin";
 

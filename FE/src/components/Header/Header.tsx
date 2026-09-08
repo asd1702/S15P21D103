@@ -1,4 +1,4 @@
-import style from "./Hedaer.module.css";
+import style from "./Header.module.css";
 import logo from "../../assets/logo.svg";
 
 export default function Header() {
