@@ -1,15 +1,25 @@
 import { useState } from "react";
 import { PanelLeftOpen } from "lucide-react";
+import { mockChatRooms } from "../../../mocks/ChatMocks";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
 import style from "../css/Chat.module.css";
 
 export default function Chat() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
+  const rooms = mockChatRooms;
+
+  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+
   return (
     <div className={style.page}>
       {isSidebarOpen ? (
-        <ChatSidebar onCollapse={() => setIsSidebarOpen(false)} />
+        <ChatSidebar
+          rooms={rooms}
+          activeChatId={activeChatId}
+          onSelectRoom={setActiveChatId}
+          onCollapse={() => setIsSidebarOpen(false)}
+        />
       ) : (
         <button
           type="button"
@@ -21,7 +31,6 @@ export default function Chat() {
         </button>
       )}
 
-      {/* TODO: S15P21D103-20 채팅 본문이 이 자리에 들어갑니다. */}
       <main className={style.main}>
         <p className={style.placeholder}>무엇을 도와드릴까요?</p>
       </main>

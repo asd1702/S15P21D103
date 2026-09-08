@@ -8,20 +8,29 @@ import {
   User,
 } from "lucide-react";
 import logo from "../../../../assets/logo.svg";
+import type { ChatRoom } from "../../api/chatApi";
+import ChatRoomItem from "../ChatRoomItem/ChatRoomItem";
 import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
-// 빠른 시작은 서버 데이터가 아니라 고정 항목입니다.
 const QUICK_START = [
   { icon: LineChart, label: "오늘의 시장" },
   { icon: Clock, label: "내 투자 현황" },
 ];
 
 interface ChatSidebarProps {
+  rooms: ChatRoom[];
+  activeChatId: number | null;
+  onSelectRoom: (chatId: number) => void;
   onCollapse: () => void;
 }
 
-export default function ChatSidebar({ onCollapse }: ChatSidebarProps) {
+export default function ChatSidebar({
+  rooms,
+  activeChatId,
+  onSelectRoom,
+  onCollapse,
+}: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
 
   return (
@@ -33,7 +42,6 @@ export default function ChatSidebar({ onCollapse }: ChatSidebarProps) {
         </div>
 
         <div className={style.headerActions}>
-          {/* TODO: 대화 검색은 별도 일감으로 분리되어 있어 아이콘만 두었습니다. */}
           <button type="button" className={style.iconButton} aria-label="대화 검색">
             <Search size={18} />
           </button>
@@ -71,8 +79,27 @@ export default function ChatSidebar({ onCollapse }: ChatSidebarProps) {
 
       <section className={style.recentSection} aria-label="최근 대화">
         <p className={style.sectionLabel}>최근 대화</p>
-        {/* TODO: S15P21D103-124 채팅방 목록 UI가 이 자리에 들어갑니다. */}
-        <p className={style.emptyState}>아직 대화가 없어요.</p>
+
+        {rooms.length === 0 ? (
+          <p className={style.emptyState}>아직 대화가 없어요.</p>
+        ) : (
+          <>
+            <ul className={style.list}>
+              {rooms.map((room) => (
+                <ChatRoomItem
+                  key={room.chatId}
+                  room={room}
+                  isActive={room.chatId === activeChatId}
+                  onSelect={onSelectRoom}
+                />
+              ))}
+            </ul>
+
+            <button type="button" className={style.moreButton}>
+              더 보기
+            </button>
+          </>
+        )}
       </section>
 
       <div className={style.divider} />
@@ -83,7 +110,6 @@ export default function ChatSidebar({ onCollapse }: ChatSidebarProps) {
         </span>
         <span className={style.userText}>
           <span className={style.userName}>{user?.name ?? "게스트"}</span>
-          {/* TODO: 계좌 연동 여부는 S15P21D103-35 연동 후 실제 상태로 교체 */}
           <span className={style.userStatus}>계좌 연결됨</span>
         </span>
         <ChevronRight className={style.userChevron} size={16} />

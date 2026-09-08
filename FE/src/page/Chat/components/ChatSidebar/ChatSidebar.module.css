@@ -8,7 +8,6 @@
   background-color: var(--color-background);
 }
 
-/* 로고 · 검색 · 접기 */
 .header {
   display: flex;
   align-items: center;
@@ -60,7 +59,6 @@
   color: var(--color-text-primary);
 }
 
-/* 새 대화 */
 .newChat {
   display: flex;
   align-items: center;
@@ -86,7 +84,6 @@
   border-color: var(--color-text-secondary);
 }
 
-/* 섹션 공통 */
 .section {
   padding-bottom: var(--space-2);
 }
@@ -147,7 +144,6 @@
   background-color: var(--color-border);
 }
 
-/* 최근 대화 — 목록이 길어지면 이 영역만 스크롤합니다. */
 .recentSection {
   flex: 1;
   min-height: 0;
@@ -162,7 +158,6 @@
   color: var(--color-text-secondary);
 }
 
-/* 하단 사용자 */
 .user {
   display: flex;
   border: none;
@@ -216,4 +211,25 @@
 .userChevron {
   flex-shrink: 0;
   color: var(--color-text-secondary);
+}
+
+.moreButton {
+  width: 100%;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.moreButton:hover {
+  background-color: var(--color-surface);
+  color: var(--color-text-primary);
 }
