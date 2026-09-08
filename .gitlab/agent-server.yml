@@ -64,14 +64,43 @@ agent-deploy:
     ECR_REPOSITORY: "4dollar/agent-server"
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - AI/agent-server/**/*
         - AI/contracts/**/*
         - k3s/agent-server/**/*
         - k3s/ACTIVE_PROFILE
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+      changes:
+        - AI/agent-server/**/*
+        - AI/contracts/**/*
+        - k3s/agent-server/**/*
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: true
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE != "auto" && $RUNTIME_DEPLOY_MODE != "manual"'
+      changes:
+        - AI/agent-server/**/*
+        - AI/contracts/**/*
+        - k3s/agent-server/**/*
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: true
 
   script:
+    - |
+      case "$RUNTIME_DEPLOY_MODE" in
+        manual|auto)
+          ;;
+        *)
+          echo "Invalid RUNTIME_DEPLOY_MODE: $RUNTIME_DEPLOY_MODE" >&2
+          exit 1
+          ;;
+      esac
+
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
     - export DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
 
