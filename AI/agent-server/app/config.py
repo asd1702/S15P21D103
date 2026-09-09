@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     gms_base_url: str = ""
     gms_api_key: str = ""
 
+    # MCP Streamable HTTP endpoint. 로컬에서는 MCP 서버를 8000번 포트에 띄운다.
+    mcp_server_url: str = "http://127.0.0.1:8000/mcp"
+
     # 노드별 모델. 크레딧 제약으로 mini/nano에서 시작하며, 승급은 이 값만 바꾸면 된다.
     llm_model_agent: str = "5.4-mini"
     llm_model_utility: str = "5.4-nano"
@@ -29,7 +32,8 @@ class Settings(BaseSettings):
 
     # 루프 폭주로 크레딧이 소진되는 것을 막는 상한.
     max_iterations: int = 5
-    recursion_limit: int = 8
+    # router + (agent -> tool -> 선택적 후처리) 반복 + 최종 응답을 수용한다.
+    recursion_limit: int = 18
 
     # 타임아웃 예산: Java 20s > agent 15s > MCP 8s > KIS 2.5s
     # (AI_MCP_Tool명세_v1.0 §8 미결 3 - 09-03 확정)

@@ -1,13 +1,12 @@
-"""orchestrator 계약 테스트.
-
-실제 LLM은 호출하지 않는다.
-"""
+"""orchestrator 계약 테스트."""
 
 import asyncio
 
 import pytest
+from langchain_core.messages import AIMessage
 
-from app.schemas import AgentRequest
+from app.clients.mcp import MCPUnavailableError
+from app.schemas import AgentRequest, OrderApproval
 from app.services import orchestrator
 
 
@@ -22,60 +21,94 @@ def make_request(**overrides) -> AgentRequest:
     return AgentRequest(**payload)
 
 
-async def test_run_returns_reply_and_generates_thread_id(monkeypatch):
-    async def fake_ainvoke(graph_input, config):
-        # 컨텍스트가 그래프 상태로 전달되어야 한다.
-        assert graph_input["user_id"] == "u1"
-        assert graph_input["env"] == "vps"
-        assert graph_input["trace_id"] == "trace-1"
-        return {"messages": [_FakeMessage("253,500원입니다.")]}
+async def test_run_returns_reply_and_passes_runtime_context(monkeypatch):
+    async def fake_ainvoke(graph_input, config, context):
+        assert "user_id" not in graph_input
+        assert context.user_id == "u1"
+        assert context.env == "vps"
+        assert context.trace_id == "trace-1"
+        return {"messages": [AIMessage(content="253,500원입니다.")], "approval": None}
 
     _patch_graph(monkeypatch, fake_ainvoke)
-
     result = await orchestrator.run(make_request())
 
     assert result.reply == "253,500원입니다."
-    assert result.thread_id  # 미지정이면 새로 발급
+    assert result.thread_id
     assert result.approval is None
 
 
 async def test_run_keeps_given_thread_id(monkeypatch):
-    async def fake_ainvoke(graph_input, config):
+    async def fake_ainvoke(graph_input, config, context):
         assert config["configurable"]["thread_id"] == "t-42"
-        return {"messages": [_FakeMessage("ok")]}
+        return {"messages": [AIMessage(content="ok")], "approval": None}
 
     _patch_graph(monkeypatch, fake_ainvoke)
-
     result = await orchestrator.run(make_request(thread_id="t-42"))
 
     assert result.thread_id == "t-42"
 
 
+async def test_run_returns_order_approval(monkeypatch):
+    approval = OrderApproval.model_validate(
+        {
+            "approvalId": "approval-1",
+            "env": "vps",
+            "symbol": "005930",
+            "name": "삼성전자",
+            "side": "BUY",
+            "qty": 1,
+            "orderType": "MARKET",
+            "price": None,
+            "estimatedAmount": 1000,
+            "isEstimate": True,
+            "referencePrice": 1000,
+            "worstCaseAmount": 1300,
+            "expiresAt": "2026-09-07T12:03:00+09:00",
+        }
+    )
+
+    async def fake_ainvoke(graph_input, config, context):
+        return {"messages": [AIMessage(content="승인안을 만들었습니다.")], "approval": approval}
+
+    _patch_graph(monkeypatch, fake_ainvoke)
+    result = await orchestrator.run(make_request())
+
+    assert result.approval is not None
+    assert result.approval.order_type == "MARKET"
+    assert result.approval.worst_case_amount == 1300
+
+
 async def test_run_returns_message_instead_of_hanging_on_timeout(monkeypatch):
-    async def slow_ainvoke(graph_input, config):
+    async def slow_ainvoke(graph_input, config, context):
         await asyncio.sleep(1)
         raise AssertionError("타임아웃으로 중단되어야 한다")
 
     _patch_graph(monkeypatch, slow_ainvoke)
-    # 상위(Java 20s)보다 먼저 끊는지만 확인하면 되므로 짧게 줄인다.
     monkeypatch.setattr(orchestrator.get_settings(), "agent_timeout_seconds", 0.05)
 
     result = await orchestrator.run(make_request())
-
     assert result.reply == orchestrator.TIMEOUT_REPLY
 
 
-class _FakeMessage:
-    def __init__(self, text: str):
-        self.text = text
+async def test_run_returns_message_when_mcp_is_unavailable(monkeypatch):
+    async def fail_to_build_graph():
+        raise MCPUnavailableError("offline")
+
+    monkeypatch.setattr(orchestrator, "get_compiled_graph", fail_to_build_graph)
+    result = await orchestrator.run(make_request())
+
+    assert result.reply == orchestrator.MCP_UNAVAILABLE_REPLY
 
 
 def _patch_graph(monkeypatch, ainvoke):
     class FakeGraph:
-        async def ainvoke(self, graph_input, config):
-            return await ainvoke(graph_input, config)
+        async def ainvoke(self, graph_input, config, context):
+            return await ainvoke(graph_input, config, context)
 
-    monkeypatch.setattr(orchestrator, "get_compiled_graph", lambda: FakeGraph())
+    async def fake_get_compiled_graph():
+        return FakeGraph()
+
+    monkeypatch.setattr(orchestrator, "get_compiled_graph", fake_get_compiled_graph)
 
 
 @pytest.mark.parametrize("bad_env", ["dev", "PROD", ""])

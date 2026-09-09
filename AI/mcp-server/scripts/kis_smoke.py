@@ -44,6 +44,10 @@ TR_HISTORY = "FHKST03010100"  # 기간별시세(일/주/월/년)
 TR_INDEX = "FHPUP02100000"  # 국내업종 현재지수
 TR_MOVERS = "FHPST01700000"  # 등락률 순위
 TR_OPINION = "FHKST663400C0"  # 증권사별 투자의견
+# 💰 주문체결조회는 TR 이 조회 기간으로 갈린다. 3개월을 넘으면 뒤쪽이다.
+#    이 분기가 없으면 오래된 내역이 조용히 안 나온다.
+TR_CCLD_RECENT = "TTTC0081R"  # 주식일별주문체결 · 3개월 이내 (모의 VTTC0081R)
+TR_CCLD_OLD = "CTSC9215R"  # 주식일별주문체결 · 3개월 이전 (모의 VTSC9215R)
 
 QUOTATIONS = "/uapi/domestic-stock/v1/quotations"
 TRADING = "/uapi/domestic-stock/v1/trading"
@@ -134,6 +138,12 @@ MASK_KEYS = frozenset(
         "ctx_area_nk200",
         "ctx_area_fk",
         "ctx_area_nk",
+        # 🔒 주문체결조회(inquire-daily-ccld) 응답에 개인정보가 섞여 온다.
+        # .env 의 비밀값과 무관한 값이라 키 이름으로만 걸러낼 수 있다.
+        "ctac_tlno",  # 연락전화번호
+        "inqr_ip_addr",  # 조회 IP
+        "ordr_empno",  # 주문자 사번
+        "ord_gno_brno",  # 주문채번지점번호
     }
 )
 
@@ -452,6 +462,52 @@ def check_opinion(token: str, symbol: str = "005930", days: int = 90) -> None:
     save_fixture(f"invest_opbysec_{symbol}.json", res)
 
 
+def check_order_history(token: str, days: int = 7) -> None:
+    """주식일별주문체결조회.
+
+    💰 TR 이 조회 기간으로 갈린다. 3개월을 넘으면 CTSC9215R 이다.
+    🔒 응답에 전화번호·IP·사번이 들어 있다. MASK_KEYS 가 지운다.
+    """
+    _head(f"주문체결조회 · 최근 {days}일")
+    if not settings.kis_cano:
+        print("KIS_CANO 가 비어 있다.")
+        return
+
+    today = dt.date.today()
+    tr = TR_CCLD_RECENT if days <= 90 else TR_CCLD_OLD
+    res = _request(
+        "GET",
+        f"{TRADING}/inquire-daily-ccld",
+        params={
+            "CANO": settings.kis_cano,
+            "ACNT_PRDT_CD": settings.kis_acnt_prdt_cd,
+            "INQR_STRT_DT": _ymd(today - dt.timedelta(days=days)),
+            "INQR_END_DT": _ymd(today),
+            "SLL_BUY_DVSN_CD": "00",  # 전체
+            "CCLD_DVSN": "00",  # 전체 (01 체결 / 02 미체결)
+            "INQR_DVSN": "00",  # 역순 — 최신부터
+            "INQR_DVSN_3": "00",
+            "PDNO": "",
+            "ORD_GNO_BRNO": "",
+            "ODNO": "",
+            "INQR_DVSN_1": "",
+            "EXCG_ID_DVSN_CD": "KRX",
+            "CTX_AREA_FK100": "",
+            "CTX_AREA_NK100": "",
+        },
+        headers=auth_headers(token, tr),
+    )
+    print(f"rt_cd={res.get('rt_cd')} {res.get('msg1', '').strip()}  (TR={tr})")
+    for row in _summary(res, "output1")[:10]:
+        print(
+            f"    {row.get('odno')} {row.get('pdno')} {row.get('prdt_name', ''):10} "
+            f"{row.get('sll_buy_dvsn_cd_name', ''):6} {row.get('ord_dvsn_name', ''):5} "
+            f"주문 {row.get('ord_qty')} / 체결 {row.get('tot_ccld_qty')} "
+            f"/ 잔여 {row.get('rmn_qty')}"
+        )
+    save_fixture("inquire_daily_ccld.json", res)
+
+
 # --- main ---------------------------------------------------------------
 
 
@@ -482,6 +538,8 @@ def main() -> int:
             check_movers(token)
         if v12 or what == "opinion":
             check_opinion(token)
+        if v12 or what == "ccld":
+            check_order_history(token)
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
         if "EGW00201" in body:

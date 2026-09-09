@@ -14,9 +14,6 @@
 *.p12
 *.jks
 *.keystore
-application-local.yml
-application-local.yaml
-application-local.properties
 
 ### IDE - IntelliJ IDEA ###
 .idea/
@@ -82,6 +79,7 @@ pnpm-debug.log*
 .claude/
 CLAUDE.md
 CLAUDE.local.md
+/AGENTS.md
 .cursor/
 .aider*
 

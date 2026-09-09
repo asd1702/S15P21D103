@@ -18,6 +18,7 @@ from app.calculators.pricing import round_to_tick
 from app.clients import get_kis_client
 from app.config import settings
 from app.envelope import ErrorCode, ToolError, tool_envelope
+from app.guards.market import KST, check_market_open
 from app.guards.trading import check_killswitch, check_limits, check_whitelist
 from app.server import mcp
 from app.tools.account import to_holding
@@ -64,6 +65,9 @@ async def create_order_draft(
     # 킬스위치가 켜져 있으면 KIS를 부르기도 전에 막는다.
     check_killswitch()
     check_whitelist(symbol)
+    # 장이 닫혀 있으면 어차피 KIS 가 거절한다. 먼저 걸러야 LLM 이
+    # "일시적 오류"로 얼버무리지 않고 휴장이라고 정확히 말한다.
+    await check_market_open()
 
     if full_sell:
         qty = None
@@ -184,8 +188,86 @@ async def create_order_draft(
         "expiresAt": (now + DRAFT_TTL).isoformat(timespec="seconds"),
         "warnings": warnings,
     }
-    # TODO(D+5): Redis `order:draft:{approvalId}` 에 TTL 3분으로 저장.
+    # Redis 에 저장하지 않는다 (2026-09-07 결정). Java 가 콜백으로 받은 값을
+    # 그대로 쓰기로 했으므로, 아무도 읽지 않는 키를 쓰는 셈이 된다.
+    # → MCP 는 Redis 를 **읽기만** 한다 (토큰, trading:enabled).
+    #
+    # 💰 대신 `expiresAt` 만료와 `env` 일치 검증은 **Java 가 실행 직전에** 해야 한다.
+    #    여기서 TTL 로 강제하던 것을 넘긴 것이다.
     return draft
+
+
+# 🔒 KIS 주문체결조회 응답에는 개인정보가 들어 있다 — 전화번호·조회 IP·주문자
+# 사번·지점번호. 우리가 다루는 API 중 유일하다. **tool 응답에 절대 싣지 않는다.**
+# LLM 컨텍스트에 들어가면 그대로 채팅에 노출된다. 아래 to_order() 는 필요한
+# 필드만 골라 담는 화이트리스트 방식이라 새 필드가 생겨도 새지 않는다.
+
+# ord_dvsn_cd — 00 지정가 / 01 시장가. 그 밖의 코드값은 미확인이라 원문을 쓴다.
+_ORDER_TYPE = {"00": "LIMIT", "01": "MARKET"}
+# sll_buy_dvsn_cd — 01 매도 / 02 매수
+_SIDE = {"01": "SELL", "02": "BUY"}
+
+
+def _n(raw: dict[str, Any], key: str) -> int:
+    try:
+        return int(float(raw.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def derive_status(row: dict[str, Any]) -> str:
+    """💰 KIS 는 주문 상태를 단일 필드로 주지 않는다. 조합해서 파생한다.
+
+    **판정 순서가 중요하다.** 취소된 주문도 부분체결이 있을 수 있어서, 체결
+    수량부터 보면 취소를 PARTIAL 로 오판한다.
+
+    `cncl_yn` 은 "N" 이 아니라 **빈 문자열**로 온다(실측). "N" 을 기대하면 틀린다.
+    """
+    if (row.get("cncl_yn") or "").strip() == "Y":
+        return "CANCELLED"
+    if _n(row, "rjct_qty") > 0:
+        return "REJECTED"
+
+    filled, ordered = _n(row, "tot_ccld_qty"), _n(row, "ord_qty")
+    if filled <= 0:
+        return "PENDING"
+    if filled < ordered:
+        return "PARTIAL"
+    return "FILLED"
+
+
+def to_order(row: dict[str, Any]) -> dict[str, Any]:
+    """KIS inquire-daily-ccld output1 한 줄 → 우리 응답 형태."""
+    order_type = _ORDER_TYPE.get(row.get("ord_dvsn_cd") or "", row.get("ord_dvsn_name") or "")
+    price = _n(row, "ord_unpr")
+    avg = _n(row, "avg_prvs")
+
+    ord_dt, ord_tmd = str(row.get("ord_dt") or ""), str(row.get("ord_tmd") or "")
+    ordered_at = None
+    if len(ord_dt) == 8:
+        hms = ord_tmd.zfill(6)
+        d = f"{ord_dt[:4]}-{ord_dt[4:6]}-{ord_dt[6:8]}"
+        ordered_at = f"{d}T{hms[:2]}:{hms[2:4]}:{hms[4:6]}+09:00"
+
+    return {
+        "orderNo": row.get("odno"),
+        # 정정·취소로 갈라진 주문의 원주문. 없으면 빈 문자열로 온다.
+        "originalOrderNo": (row.get("orgn_odno") or "").strip() or None,
+        "symbol": row.get("pdno"),
+        "name": row.get("prdt_name"),
+        "side": _SIDE.get(row.get("sll_buy_dvsn_cd") or "", row.get("sll_buy_dvsn_cd_name") or ""),
+        "orderType": order_type,
+        "orderQty": _n(row, "ord_qty"),
+        "filledQty": _n(row, "tot_ccld_qty"),
+        "remainQty": _n(row, "rmn_qty"),
+        # 💰 시장가 주문은 ord_unpr 이 0 으로 온다. 그대로 내려보내면 LLM 이
+        # "0원에 주문하셨네요"라고 말한다.
+        "orderPrice": None if order_type == "MARKET" or price <= 0 else price,
+        "avgFillPrice": avg or None,
+        "filledAmount": _n(row, "tot_ccld_amt"),
+        "status": derive_status(row),
+        "orderedAt": ordered_at,
+    }
 
 
 @mcp.tool()
@@ -198,18 +280,29 @@ async def get_order_history(
     """주문 내역과 체결 상태를 조회한다.
 
     "아까 주문한 거 체결됐어", "오늘 뭐 샀지", "미체결 주문 있어" 류의 질문에 쓴다.
-    status="PENDING" 이면 아직 체결되지 않은 주문만 준다.
+    status="PENDING" 이면 아직 체결되지 않은 주문과 일부만 체결된 주문을 준다.
 
     주문 취소는 이 서비스에서 할 수 없다. 사용자가 증권사 앱에서 직접 취소해야
     한다고 안내한다. 취소했다고 말하지 않는다.
+
+    장이 닫혀 있어도 조회된다.
     """
     extract_context(ctx)
-    res = await get_kis_client().order_history(days, status)
-    orders = res.get("orders") or []
+    days = max(1, min(days, 365))
+    today = datetime.now(KST).date()
+    start = (today - timedelta(days=days - 1)).strftime("%Y%m%d")
+
+    # CCLD_DVSN 으로 KIS 에 필터를 넘길 수 있지만 "00"(전체)로 받아 우리가 거른다.
+    # 부분체결 주문을 KIS 가 체결·미체결 중 어느 쪽에 넣는지 확인하지 못했다.
+    # 우리 PENDING 은 잔여 수량이 있는 주문(PARTIAL 포함)이므로, 위임했다가
+    # 정의가 다르면 **미체결이 조용히 누락된다.** 주문 건수는 많지 않아
+    # 전체를 받아 거르는 비용이 작다.
+    res = await get_kis_client().inquire_daily_ccld(start, today.strftime("%Y%m%d"), "00")
+    orders = [to_order(r) for r in (res.get("output1") or [])]
 
     if status == "FILLED":
-        orders = [o for o in orders if o.get("status") == "FILLED"]
+        orders = [o for o in orders if o["status"] == "FILLED"]
     elif status == "PENDING":
-        orders = [o for o in orders if o.get("status") in ("PENDING", "PARTIAL")]
+        orders = [o for o in orders if o["status"] in ("PENDING", "PARTIAL")]
 
     return {"orders": orders}

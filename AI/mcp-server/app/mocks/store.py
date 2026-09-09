@@ -32,10 +32,13 @@ def _read(name: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def load(name: str) -> Any:
+def load(name: str) -> dict[str, Any]:
     """픽스처를 읽어 **매번 새 객체로** 돌려준다.
 
     호출부가 응답을 손대도 캐시가 오염되지 않도록 문자열만 캐시하고
     파싱은 매번 한다.
     """
-    return json.loads(_read(name))
+    # 반환형을 명시해 둔다. Any 로 두면 이 값을 그대로 돌려주는 KIS 클라이언트
+    # 메서드가 전부 no-any-return 으로 잡힌다.
+    data: dict[str, Any] = json.loads(_read(name))
+    return data
