@@ -36,10 +36,14 @@ spec:
             failureThreshold: 3
             successThreshold: 1
 
-          env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://saddallar-db-rw:5432/saddallar
+          envFrom:
+            - configMapRef:
+                name: saddallar-backend-config
 
+            - secretRef:
+                name: saddallar-backend-secret
+
+          env:
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -51,12 +55,6 @@ spec:
                 secretKeyRef:
                   name: saddallar-db-app
                   key: password
-
-            - name: JWT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: saddallar-backend-auth
-                  key: jwt-secret
 
           resources:
             requests:
