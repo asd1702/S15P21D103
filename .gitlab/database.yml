@@ -5,7 +5,7 @@
         - database/migrations/**/*
         - database/Dockerfile
         - database/scripts/**/*
-        - k3s/database/**/*
+        - k3s/database/flyway/**/*
 
         - .gitlab/database.yml
         - .gitlab/common.yml
@@ -135,7 +135,7 @@ database-migrate:
         - database/migrations/**/*
         - database/Dockerfile
         - database/scripts/**/*
-        - k3s/database/**/*
+        - k3s/database/flyway/**/*
         - .gitlab/database.yml
         - .gitlab/common.yml
         - .gitlab/backend.yml
@@ -157,7 +157,7 @@ database-migrate:
         - database/migrations/**/*
         - database/Dockerfile
         - database/scripts/**/*
-        - k3s/database/**/*
+        - k3s/database/flyway/**/*
         - .gitlab/database.yml
         - .gitlab/common.yml
         - .gitlab/backend.yml

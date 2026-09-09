@@ -12,6 +12,7 @@ mcp-test:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
         - k3s/mcp-server/**/*
+        - .gitlab/mcp-server.yml
         - k3s/ACTIVE_PROFILE
 
   before_script:
@@ -35,6 +36,7 @@ mcp-build:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
         - k3s/mcp-server/**/*
+        - .gitlab/mcp-server.yml
         - k3s/ACTIVE_PROFILE
 
   needs:
@@ -57,6 +59,7 @@ mcp-deploy:
 
   needs:
     - mcp-build
+    - database-migrate
 
   resource_group: mcp-server
 
@@ -70,6 +73,7 @@ mcp-deploy:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
         - k3s/mcp-server/**/*
+        - .gitlab/mcp-server.yml
         - k3s/ACTIVE_PROFILE
       when: on_success
 
@@ -78,18 +82,9 @@ mcp-deploy:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
         - k3s/mcp-server/**/*
+        - .gitlab/mcp-server.yml
         - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE != "auto" && $RUNTIME_DEPLOY_MODE != "manual"'
-      changes:
-        - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
+      when: on_success
 
   script:
     - |
