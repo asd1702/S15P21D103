@@ -52,6 +52,12 @@ spec:
                   name: saddallar-db-app
                   key: password
 
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: saddallar-backend-auth
+                  key: jwt-secret
+
           resources:
             requests:
               cpu: 250m

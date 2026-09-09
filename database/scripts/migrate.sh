@@ -5,7 +5,6 @@ database_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 if [[ -f "${database_dir}/.env" ]]; then
     set -a
-    # shellcheck source=/dev/null
     source "${database_dir}/.env"
     set +a
 fi
@@ -17,8 +16,6 @@ for name in DB_URL DB_USER DB_PASSWORD; do
     fi
 done
 
-# Flyway runs inside a container, so its localhost is not the developer host.
-# Accept familiar host URLs and translate them to Docker's host gateway name.
 flyway_db_url="$DB_URL"
 case "$DB_URL" in
     jdbc:postgresql://localhost:*)
@@ -29,7 +26,6 @@ case "$DB_URL" in
         ;;
 esac
 
-# This command is intended for local development. Remote targets need an explicit acknowledgement.
 if [[ "$flyway_db_url" != jdbc:postgresql://host.docker.internal:* ]] && [[ "${ALLOW_NON_LOCAL_DB:-}" != "1" ]]; then
     echo "Refusing a non-local DB_URL. Set ALLOW_NON_LOCAL_DB=1 only after an approved environment-specific migration plan." >&2
     exit 1
