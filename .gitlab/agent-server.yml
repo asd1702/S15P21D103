@@ -64,7 +64,6 @@ agent-deploy:
   resource_group: agent-server
 
   variables:
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
     ECR_REPOSITORY: "4dollar/agent-server"
 
   rules:
