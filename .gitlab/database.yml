@@ -5,6 +5,7 @@
         - database/migrations/**/*
         - database/Dockerfile
         - database/scripts/**/*
+        - k3s/database/**/*
 
         - .gitlab/database.yml
         - .gitlab/common.yml
@@ -108,3 +109,71 @@ flyway-build:
         --local context=database \
         --local dockerfile=database \
         --output type=image,name="${IMAGE}",push=true
+
+database-migrate:
+  extends: .k8s-deploy
+
+  stage: migrate
+
+  needs:
+    - database-verify
+    - flyway-build
+    - job: backend-build
+      optional: true
+    - job: agent-build
+      optional: true
+    - job: mcp-build
+      optional: true
+
+  resource_group: saddallar-db-migration
+
+  allow_failure: false
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+      changes:
+        - database/migrations/**/*
+        - database/Dockerfile
+        - database/scripts/**/*
+        - k3s/database/**/*
+        - .gitlab/database.yml
+        - .gitlab/common.yml
+        - .gitlab/backend.yml
+        - .gitlab/agent-server.yml
+        - .gitlab/mcp-server.yml
+        - .gitlab-ci.yml
+        - BE/**/*
+        - k3s/backend/**/*
+        - AI/agent-server/**/*
+        - k3s/agent-server/**/*
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/**/*
+        - AI/contracts/**/*
+        - k3s/ACTIVE_PROFILE
+      when: manual
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+      changes:
+        - database/migrations/**/*
+        - database/Dockerfile
+        - database/scripts/**/*
+        - k3s/database/**/*
+        - .gitlab/database.yml
+        - .gitlab/common.yml
+        - .gitlab/backend.yml
+        - .gitlab/agent-server.yml
+        - .gitlab/mcp-server.yml
+        - .gitlab-ci.yml
+        - BE/**/*
+        - k3s/backend/**/*
+        - AI/agent-server/**/*
+        - k3s/agent-server/**/*
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/**/*
+        - AI/contracts/**/*
+        - k3s/ACTIVE_PROFILE
+      when: on_success
+
+  script:
+    - chmod +x database/scripts/run-k8s-migration.sh
+    - ./database/scripts/run-k8s-migration.sh
