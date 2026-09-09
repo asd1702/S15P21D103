@@ -57,14 +57,14 @@ async def test_runtime_context_is_injected_as_headers():
         args={},
         server_name="sadalla",
         runtime=SimpleNamespace(
-            context=RequestContext(user_id="u-1", env="vps", trace_id="trace-1")
+            context=RequestContext(user_id="u-1", env="demo", trace_id="trace-1")
         ),
     )
     await inject_context_headers(request, handler)
 
     assert captured.headers == {
         "X-User-Id": "u-1",
-        "X-Env": "vps",
+        "X-Env": "demo",
         "X-Trace-Id": "trace-1",
     }
     assert captured.args == {}
@@ -93,7 +93,7 @@ async def test_transport_failure_is_normalized():
         args={},
         server_name="sadalla",
         runtime=SimpleNamespace(
-            context=RequestContext(user_id="u-1", env="vps", trace_id="trace-1")
+            context=RequestContext(user_id="u-1", env="demo", trace_id="trace-1")
         ),
     )
     with pytest.raises(MCPUnavailableError):

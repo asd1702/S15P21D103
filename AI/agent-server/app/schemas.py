@@ -11,8 +11,13 @@ from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 
-# MCP가 X-Env 헤더로 받는 값.
-Env = Literal["prod", "vps"]
+# MCP가 X-Env 헤더로 받는 값. `real`(실전) / `demo`(모의) — KIS 공식 표기.
+#
+# mcp-server/app/auth/context.py 의 VALID_ENVS 와 반드시 같아야 한다. 이 값은
+# 인증정보 암복호화 AAD 에 그대로 들어가므로, 표기가 어긋나면 전 tool 이
+# MISSING_CONTEXT 로 떨어지거나 복호화가 InvalidTag 로만 실패한다.
+# (2026-09-08 mcp-server 가 prod/vps → real/demo 로 바꿨다. 별칭은 두지 않는다.)
+Env = Literal["real", "demo"]
 
 
 class AgentRequest(BaseModel):
