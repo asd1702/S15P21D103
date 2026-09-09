@@ -14,7 +14,7 @@ def make_request(**overrides) -> AgentRequest:
     payload = {
         "message": "삼성전자 얼마야?",
         "user_id": "u1",
-        "env": "vps",
+        "env": "demo",
         "trace_id": "trace-1",
     }
     payload.update(overrides)
@@ -25,7 +25,7 @@ async def test_run_returns_reply_and_passes_runtime_context(monkeypatch):
     async def fake_ainvoke(graph_input, config, context):
         assert "user_id" not in graph_input
         assert context.user_id == "u1"
-        assert context.env == "vps"
+        assert context.env == "demo"
         assert context.trace_id == "trace-1"
         return {"messages": [AIMessage(content="253,500원입니다.")], "approval": None}
 
@@ -52,7 +52,7 @@ async def test_run_returns_order_approval(monkeypatch):
     approval = OrderApproval.model_validate(
         {
             "approvalId": "approval-1",
-            "env": "vps",
+            "env": "real",
             "symbol": "005930",
             "name": "삼성전자",
             "side": "BUY",
@@ -111,7 +111,13 @@ def _patch_graph(monkeypatch, ainvoke):
     monkeypatch.setattr(orchestrator, "get_compiled_graph", fake_get_compiled_graph)
 
 
-@pytest.mark.parametrize("bad_env", ["dev", "PROD", ""])
-def test_env_is_restricted_to_prod_or_vps(bad_env):
+@pytest.mark.parametrize("good_env", ["real", "demo"])
+def test_env_accepts_kis_notation(good_env):
+    assert make_request(env=good_env).env == good_env
+
+
+# 구 표기 prod/vps 는 mcp-server 가 2026-09-08 에 버렸다. 별칭으로도 받지 않는다.
+@pytest.mark.parametrize("bad_env", ["prod", "vps", "dev", "REAL", "Demo", ""])
+def test_env_rejects_legacy_and_unknown_notation(bad_env):
     with pytest.raises(ValueError):
         make_request(env=bad_env)

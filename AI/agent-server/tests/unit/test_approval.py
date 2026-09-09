@@ -10,7 +10,7 @@ def approval_payload(ok: bool = True):
         "ok": ok,
         "data": {
             "approvalId": "approval-1",
-            "env": "vps",
+            "env": "demo",
             "symbol": "005930",
             "name": "삼성전자",
             "side": "BUY",

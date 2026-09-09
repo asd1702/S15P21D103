@@ -36,7 +36,7 @@ async def order_router(state):
 
 
 def request_context():
-    return RequestContext(user_id="u1", env="vps", trace_id="trace-1")
+    return RequestContext(user_id="u1", env="demo", trace_id="trace-1")
 
 
 def test_graph_compiles_with_feature_nodes():
@@ -118,7 +118,7 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
             "ok": True,
             "data": {
                 "approvalId": "approval-1",
-                "env": "vps",
+                "env": "demo",
                 "symbol": symbol,
                 "name": "삼성전자",
                 "side": "BUY",
