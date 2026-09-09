@@ -9,7 +9,7 @@ orchestrator 시그니처는 바뀌지 않아야 한다.
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 # MCP가 X-Env 헤더로 받는 값.
 Env = Literal["prod", "vps"]
@@ -37,20 +37,53 @@ class OrderApproval(BaseModel):
     expires_at 은 발급 +3분이며, 만료되면 재발급이 필요하다.
     """
 
-    approval_id: str
+    approval_id: str = Field(validation_alias=AliasChoices("approval_id", "approvalId"))
     env: Env
     symbol: str
     name: str
     side: Literal["BUY", "SELL"]
     qty: int
-    order_type: Literal["LIMIT"]
-    price: int
-    estimated_amount: int
-    is_full_sell: bool = False
-    profit_loss: int | None = None
-    profit_loss_rate: float | None = None
-    expires_at: str
+    order_type: Literal["LIMIT", "MARKET"] = Field(
+        validation_alias=AliasChoices("order_type", "orderType")
+    )
+    price: int | None = None
+    estimated_amount: int = Field(
+        validation_alias=AliasChoices("estimated_amount", "estimatedAmount")
+    )
+    is_estimate: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("is_estimate", "isEstimate"),
+    )
+    reference_price: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("reference_price", "referencePrice"),
+    )
+    worst_case_amount: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("worst_case_amount", "worstCaseAmount"),
+    )
+    is_full_sell: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("is_full_sell", "isFullSell"),
+    )
+    profit_loss: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("profit_loss", "profitLoss"),
+    )
+    profit_loss_rate: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("profit_loss_rate", "profitLossRate"),
+    )
+    expires_at: str = Field(validation_alias=AliasChoices("expires_at", "expiresAt"))
     warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_order_price(self) -> OrderApproval:
+        if self.order_type == "LIMIT" and self.price is None:
+            raise ValueError("지정가 승인안에는 price가 필요합니다.")
+        if self.order_type == "MARKET" and self.price is not None:
+            raise ValueError("시장가 승인안의 price는 null이어야 합니다.")
+        return self
 
 
 class AgentResult(BaseModel):

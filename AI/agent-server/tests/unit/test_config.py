@@ -10,6 +10,7 @@ def test_settings_instantiates_without_env():
 
     assert settings.llm_model_agent == "5.4-mini"
     assert settings.llm_model_utility == "5.4-nano"
+    assert settings.mcp_server_url.endswith("/mcp")
     assert settings.recursion_limit > 0
 
 
