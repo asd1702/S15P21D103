@@ -34,6 +34,7 @@ backend-build:
 
   needs:
     - backend-test
+    - database-verify
 
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
