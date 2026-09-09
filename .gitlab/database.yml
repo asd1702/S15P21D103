@@ -86,13 +86,15 @@ database-verify:
     - chmod +x gradlew
     - ./gradlew test --tests com.ssafy._dollars.PostgresSchemaValidationSmokeTest
 
+.flyway-image-vars:
+  variables:
+    ECR_REPOSITORY: "4dollar/flyway"
+
 flyway-build:
   extends:
     - .buildkit-ecr
     - .runtime-release-rules
-
-  variables:
-    ECR_REPOSITORY: "4dollar/flyway"
+    - .flyway-image-vars
 
   needs:
     - database-verify
@@ -111,7 +113,9 @@ flyway-build:
         --output type=image,name="${IMAGE}",push=true
 
 database-migrate:
-  extends: .k8s-deploy
+  extends:
+    - .k8s-deploy
+    - .flyway-image-vars
 
   stage: migrate
 

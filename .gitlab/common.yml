@@ -1,3 +1,9 @@
+variables:
+  AWS_REGION: "ap-northeast-2"
+  AWS_DEFAULT_REGION: "$AWS_REGION"
+  ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+  KUBE_NAMESPACE: "saddallar"
+
 .buildkit-ecr:
   stage: build
 
@@ -17,11 +23,6 @@
 
     AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
     AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
-
-    AWS_REGION: "ap-northeast-2"
-    AWS_DEFAULT_REGION: "ap-northeast-2"
-
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
 
   before_script:
     - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
@@ -63,7 +64,6 @@
 
   variables:
     KUBE_CONTEXT: "s15-fintech-finance-sub1/S15P21D103:runtime-dev"
-    KUBE_NAMESPACE: "saddallar"
 
   before_script:
     - kubectl config use-context "$KUBE_CONTEXT"
