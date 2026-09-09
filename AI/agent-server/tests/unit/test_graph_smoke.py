@@ -5,7 +5,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.builder import build_graph
-from app.graph.state import RequestContext
+from app.graph.state import OrderIntent, RequestContext
 
 
 class FakeLLM:
@@ -161,6 +161,36 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
     assert result["approval"].approval_id == "approval-1"
     assert result["approval"].order_type == "LIMIT"
     assert result["messages"][-1].text == "주문 승인안을 만들었습니다."
+
+
+async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):
+    @tool
+    def create_order_draft(symbol: str) -> dict:
+        """주문 승인안을 만든다."""
+        return {"ok": True, "data": {"symbol": symbol}}
+
+    @tool
+    def get_order_history() -> dict:
+        """주문 내역을 조회한다."""
+        return {"ok": True, "data": {"orders": []}}
+
+    fake = FakeLLM([AIMessage(content="주문 내역이 없습니다.")])
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+
+    graph = build_graph([create_order_draft, get_order_history], router=order_router)
+    await graph.ainvoke(
+        {
+            "messages": [HumanMessage(content="오늘 주문 내역 보여줘")],
+            "iteration": 0,
+            "order_intent": OrderIntent(
+                kind="HISTORY",
+                origin_utterance="오늘 주문 내역 보여줘",
+            ),
+        },
+        context=request_context(),
+    )
+
+    assert fake.bound_tool_names == ["get_order_history"]
 
 
 async def test_checkpointer_keeps_thread_history(monkeypatch):
