@@ -1,0 +1,110 @@
+.runtime-release-rules:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - database/migrations/**/*
+        - database/Dockerfile
+        - database/scripts/**/*
+
+        - .gitlab/database.yml
+        - .gitlab/common.yml
+        - .gitlab/backend.yml
+        - .gitlab/agent-server.yml
+        - .gitlab/mcp-server.yml
+        - .gitlab-ci.yml
+
+        - BE/**/*
+        - k3s/backend/**/*
+
+        - AI/agent-server/**/*
+        - k3s/agent-server/**/*
+
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/**/*
+
+        - AI/contracts/**/*
+
+        - k3s/ACTIVE_PROFILE
+
+database-verify:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  services:
+    - name: postgres:16
+      alias: postgres
+
+  variables:
+    POSTGRES_DB: flyway_verify
+    POSTGRES_USER: flyway
+    POSTGRES_PASSWORD: flyway
+    FLYWAY_VERSION: "11.15.0"
+    TEST_POSTGRES_URL: "jdbc:postgresql://postgres:5432/flyway_verify"
+    TEST_POSTGRES_USER: "flyway"
+    TEST_POSTGRES_PASSWORD: "flyway"
+
+  extends:
+    - .runtime-release-rules
+
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends wget ca-certificates
+    - mkdir -p "$CI_PROJECT_DIR/.ci-tools"
+    - |
+      if [ ! -x "$CI_PROJECT_DIR/.ci-tools/flyway-${FLYWAY_VERSION}/flyway" ]; then
+        wget -q \
+          "https://github.com/flyway/flyway/releases/download/flyway-${FLYWAY_VERSION}/flyway-commandline-${FLYWAY_VERSION}-linux-x64.tar.gz" \
+          -O /tmp/flyway.tar.gz
+        tar -xzf /tmp/flyway.tar.gz -C "$CI_PROJECT_DIR/.ci-tools"
+      fi
+
+  script:
+    - export FLYWAY_BIN="$CI_PROJECT_DIR/.ci-tools/flyway-${FLYWAY_VERSION}/flyway"
+    - |
+      "$FLYWAY_BIN" \
+        -url="$TEST_POSTGRES_URL" \
+        -user="$TEST_POSTGRES_USER" \
+        -password="$TEST_POSTGRES_PASSWORD" \
+        -locations="filesystem:$CI_PROJECT_DIR/database/migrations" \
+        -validateMigrationNaming=true \
+        -connectRetries=30 \
+        migrate
+    - |
+      "$FLYWAY_BIN" \
+        -url="$TEST_POSTGRES_URL" \
+        -user="$TEST_POSTGRES_USER" \
+        -password="$TEST_POSTGRES_PASSWORD" \
+        -locations="filesystem:$CI_PROJECT_DIR/database/migrations" \
+        -validateMigrationNaming=true \
+        validate
+    - cd "$CI_PROJECT_DIR/BE"
+    - chmod +x gradlew
+    - ./gradlew test --tests com.ssafy._dollars.PostgresSchemaValidationSmokeTest
+
+flyway-build:
+  extends:
+    - .buildkit-ecr
+    - .runtime-release-rules
+
+  variables:
+    ECR_REPOSITORY: "4dollar/flyway"
+
+  needs:
+    - database-verify
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - echo "=== Building Flyway migration image ==="
+    - echo "$IMAGE"
+
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=database \
+        --local dockerfile=database \
+        --output type=image,name="${IMAGE}",push=true
