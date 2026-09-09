@@ -4,13 +4,26 @@ import com.ssafy._dollars.domain.auth.client.GoogleOAuthClient;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleTokenResponse;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleUserInfo;
 import com.ssafy._dollars.domain.auth.dto.response.LoginResult;
+import com.ssafy._dollars.domain.auth.dto.response.RefreshResult;
+import com.ssafy._dollars.domain.auth.entity.RefreshToken;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
+import com.ssafy._dollars.domain.auth.repository.RefreshTokenRepository;
 import com.ssafy._dollars.domain.user.entity.Provider;
 import com.ssafy._dollars.domain.user.entity.User;
 import com.ssafy._dollars.domain.user.repository.UserRepository;
+import io.jsonwebtoken.Claims;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
 
 @Service
 @RequiredArgsConstructor
@@ -18,6 +31,7 @@ public class AuthService {
 
     private final GoogleOAuthClient googleOAuthClient;
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final JwtProvider jwtProvider;
 
     @Transactional
@@ -27,8 +41,7 @@ public class AuthService {
 
         User user = userRepository.findByProviderAndProviderUserId(Provider.GOOGLE, info.sub())
                 .orElse(null);
-//        DB에 사용자가 없으면
-        if(user == null){
+        if (user == null) {
             user = userRepository.save(
                     User.builder()
                             .name(resolveName(info))
@@ -41,9 +54,77 @@ public class AuthService {
         }
 
         String accessToken = jwtProvider.createAccessToken(user.getId(), user.getRole());
-        String refreshToken = jwtProvider.createRefreshToken(user.getId());
+        String refreshToken = issueRefreshToken(user.getId());
 
         return new LoginResult(accessToken, refreshToken, user);
+    }
+
+    @Transactional
+    public RefreshResult refresh(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank() || !jwtProvider.validRefresh(refreshToken)) {
+            throw unauthorized("유효하지 않은 리프레시 토큰입니다.");
+        }
+
+        Claims claims = jwtProvider.parse(refreshToken);
+        Long userId = jwtProvider.getUserId(claims);
+        String tokenHash = hash(refreshToken);
+
+        RefreshToken storedToken = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
+                .orElseThrow(() -> unauthorized("서버에 등록되지 않은 리프레시 토큰입니다."));
+
+        LocalDateTime now = LocalDateTime.now();
+        if (!storedToken.getUserId().equals(userId)
+                || storedToken.isRevoked()
+                || storedToken.isExpired(now)) {
+            throw unauthorized("만료되었거나 폐기된 리프레시 토큰입니다.");
+        }
+
+        User user = userRepository.findById(userId)
+                .filter(found -> !found.isDeleted())
+                .orElseThrow(() -> unauthorized("사용자를 찾을 수 없습니다."));
+
+        storedToken.revoke(now);
+
+        String newAccessToken = jwtProvider.createAccessToken(user.getId(), user.getRole());
+        String newRefreshToken = issueRefreshToken(user.getId());
+
+        return new RefreshResult(newAccessToken, newRefreshToken);
+    }
+
+    @Transactional
+    public void logout(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
+
+        refreshTokenRepository.findByTokenHash(hash(refreshToken))
+                .ifPresent(token -> token.revoke(LocalDateTime.now()));
+    }
+
+    private String issueRefreshToken(Long userId) {
+        String refreshToken = jwtProvider.createRefreshToken(userId);
+        refreshTokenRepository.save(
+                RefreshToken.builder()
+                        .userId(userId)
+                        .tokenHash(hash(refreshToken))
+                        .expiresAt(LocalDateTime.now().plus(Duration.ofMillis(jwtProvider.getRefreshExpMs())))
+                        .build()
+        );
+        return refreshToken;
+    }
+
+    private String hash(String token) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hashed = digest.digest(token.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hashed);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 알고리즘을 사용할 수 없습니다.", e);
+        }
+    }
+
+    private ResponseStatusException unauthorized(String message) {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, message);
     }
 
     private String resolveName(GoogleUserInfo info) {
