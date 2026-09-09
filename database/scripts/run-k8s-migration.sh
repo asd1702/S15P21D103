@@ -11,7 +11,7 @@ done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH= cd -- "$script_dir/../.." && pwd)
-template="$project_dir/k3s/database/flyway-job.yaml"
+template="$project_dir/k3s/database/flyway/flyway-job.yaml"
 job_name="flyway-${CI_PIPELINE_ID}-${CI_JOB_ID}"
 flyway_image="${ECR_REGISTRY}/4dollar/flyway:${CI_COMMIT_SHA}"
 timeout_seconds="${FLYWAY_JOB_TIMEOUT_SECONDS:-240}"
@@ -33,8 +33,11 @@ print_logs() {
 }
 
 print_failure_details() {
-    pod_name=$(kubectl --context "$KUBE_CONTEXT" -n "$KUBE_NAMESPACE" \
-        get pods -l "job-name=$job_name" -o jsonpath='{.items[0].metadata.name}')
+    pod_name=$( \
+        kubectl --context "$KUBE_CONTEXT" -n "$KUBE_NAMESPACE" \
+            get pods -l "job-name=$job_name" \
+            -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+    )
 
     echo "=== Job description ==="
     kubectl --context "$KUBE_CONTEXT" -n "$KUBE_NAMESPACE" describe job "$job_name" || true
