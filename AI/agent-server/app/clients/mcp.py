@@ -9,7 +9,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest, MCPToolCallResult
 
 from app.config import Settings, get_settings
-from app.graph.state import Feature, RequestContext
+from app.graph.state import Feature, OrderIntentKind, RequestContext
 from app.schemas import Env
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,31 @@ FEATURE_TOOL_NAMES: dict[Feature, frozenset[str]] = {
             "get_market_index",
             "get_market_movers",
             "get_investment_opinion",
+            "search_stock",
+        }
+    ),
+}
+
+# 주문 Intent가 명시된 뒤에는 해당 요청에 필요한 최소 Tool만 LLM에 노출한다.
+# UNKNOWN과 지원하지 않는 취소·정정 요청에는 주문 승인안 생성 Tool을 주지 않는다.
+ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
+    "CREATE": frozenset(
+        {
+            "create_order_draft",
+            "get_orderable_qty",
+            "get_stock_quote",
+            "search_stock",
+        }
+    ),
+    "HISTORY": frozenset({"get_order_history"}),
+    "ORDERABLE": frozenset({"get_orderable_qty", "search_stock"}),
+    "CANCEL": frozenset({"get_order_history"}),
+    "MODIFY": frozenset({"get_order_history"}),
+    "UNKNOWN": frozenset(
+        {
+            "get_order_history",
+            "get_orderable_qty",
+            "get_stock_quote",
             "search_stock",
         }
     ),
@@ -131,6 +156,22 @@ def tools_by_feature(tools: Sequence[BaseTool]) -> dict[Feature, list[BaseTool]]
         feature: [tool for tool in tools if tool.name in allowed]
         for feature, allowed in FEATURE_TOOL_NAMES.items()
     }
+
+
+def tools_for_order_intent(
+    tools: Sequence[BaseTool],
+    intent_kind: OrderIntentKind | None,
+) -> list[BaseTool]:
+    """주문 Intent에 필요한 Tool만 반환한다.
+
+    기존 대화나 Intent 추출 전 상태에는 기능 단위 주문 Tool을 그대로 제공한다.
+    Intent가 생긴 뒤부터는 승인안 생성 Tool을 CREATE 요청에만 바인딩한다.
+    """
+    if intent_kind is None:
+        allowed = FEATURE_TOOL_NAMES["order"]
+    else:
+        allowed = ORDER_INTENT_TOOL_NAMES[intent_kind]
+    return [tool for tool in tools if tool.name in allowed]
 
 
 async def load_mcp_tools(settings: Settings | None = None) -> list[BaseTool]:

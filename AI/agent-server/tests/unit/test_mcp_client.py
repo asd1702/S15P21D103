@@ -9,12 +9,14 @@ from mcp.types import CallToolResult, TextContent
 
 from app.clients.mcp import (
     FEATURE_TOOL_NAMES,
+    ORDER_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
     inject_context_headers,
     tools_by_feature,
+    tools_for_order_intent,
     validate_tool_contract,
 )
 from app.graph.state import RequestContext
@@ -42,6 +44,28 @@ def test_required_tool_contract_and_feature_allowlists():
 def test_missing_required_tool_fails_fast():
     with pytest.raises(MCPToolContractError, match="search_stock"):
         validate_tool_contract([])
+
+
+@pytest.mark.parametrize(
+    ("intent_kind", "expected_names"),
+    [
+        ("CREATE", ORDER_INTENT_TOOL_NAMES["CREATE"]),
+        ("HISTORY", frozenset({"get_order_history"})),
+        ("ORDERABLE", frozenset({"get_orderable_qty", "search_stock"})),
+        ("CANCEL", frozenset({"get_order_history"})),
+        ("MODIFY", frozenset({"get_order_history"})),
+        ("UNKNOWN", ORDER_INTENT_TOOL_NAMES["UNKNOWN"]),
+        (None, FEATURE_TOOL_NAMES["order"]),
+    ],
+)
+def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_order_intent(tools, intent_kind)
+
+    assert {tool.name for tool in selected} == expected_names
+    if intent_kind != "CREATE" and intent_kind is not None:
+        assert "create_order_draft" not in {tool.name for tool in selected}
 
 
 async def test_runtime_context_is_injected_as_headers():

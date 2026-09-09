@@ -12,7 +12,7 @@ from langgraph.prebuilt import ToolNode
 
 from app.clients.mcp import tools_by_feature
 from app.config import get_settings
-from app.graph.nodes.agent import create_agent_node, iteration_limit_node
+from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
 from app.graph.nodes.approval import capture_order_approval
 from app.graph.nodes.router import route_node
 from app.graph.state import Feature, GraphState, RequestContext
@@ -50,7 +50,10 @@ def build_graph(
     graph.add_node("general_agent", create_agent_node("general", []))
     graph.add_node("iteration_limit", iteration_limit_node)
 
-    for feature in FEATURES:
+    graph.add_node("order_agent", create_order_agent_node(grouped_tools["order"]))
+    graph.add_node("order_tools", ToolNode(grouped_tools["order"]))
+
+    for feature in ("stock_analysis", "portfolio", "insight"):
         graph.add_node(
             f"{feature}_agent",
             create_agent_node(feature, grouped_tools[feature]),
