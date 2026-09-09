@@ -64,7 +64,6 @@ mcp-deploy:
   resource_group: mcp-server
 
   variables:
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
     ECR_REPOSITORY: "4dollar/mcp-server"
 
   rules:

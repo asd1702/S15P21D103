@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-for name in CI_PIPELINE_ID CI_JOB_ID CI_COMMIT_SHA ECR_REGISTRY KUBE_CONTEXT KUBE_NAMESPACE; do
+for name in CI_PIPELINE_ID CI_JOB_ID CI_COMMIT_SHA ECR_REGISTRY ECR_REPOSITORY KUBE_CONTEXT KUBE_NAMESPACE; do
     eval "value=\${$name:-}"
     if [ -z "$value" ]; then
         echo "$name must be set." >&2
@@ -13,7 +13,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 template="$project_dir/k3s/database/flyway/flyway-job.yaml"
 job_name="flyway-${CI_PIPELINE_ID}-${CI_JOB_ID}"
-flyway_image="${ECR_REGISTRY}/4dollar/flyway:${CI_COMMIT_SHA}"
+flyway_image="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
 timeout_seconds="${FLYWAY_JOB_TIMEOUT_SECONDS:-240}"
 rendered_manifest=$(mktemp)
 
