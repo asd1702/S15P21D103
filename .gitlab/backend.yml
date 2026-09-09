@@ -1,0 +1,144 @@
+backend-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/ACTIVE_PROFILE
+
+  script:
+    - cd BE
+    - chmod +x gradlew
+    - ./gradlew test
+
+
+backend-build:
+  extends: .buildkit-ecr
+
+  variables:
+    ECR_REPOSITORY: "4dollar/backend"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/ACTIVE_PROFILE
+
+  needs:
+    - backend-test
+
+  script:
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+
+    - |
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=BE \
+        --local dockerfile=BE \
+        --output type=image,name="${IMAGE}",push=true
+
+backend-deploy:
+  extends:
+    - .k8s-deploy
+
+  needs:
+    - backend-build
+
+  resource_group: backend
+
+  variables:
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+    ECR_REPOSITORY: "4dollar/backend"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/ACTIVE_PROFILE
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: true
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE != "auto" && $RUNTIME_DEPLOY_MODE != "manual"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: true
+
+  script:
+    - |
+      case "$RUNTIME_DEPLOY_MODE" in
+        manual|auto)
+          ;;
+        *)
+          echo "Invalid RUNTIME_DEPLOY_MODE: $RUNTIME_DEPLOY_MODE" >&2
+          exit 1
+          ;;
+      esac
+
+    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
+    - export DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
+
+    - |
+      case "$DEPLOY_PROFILE" in
+        low-cost|ha)
+          ;;
+        *)
+          echo "Invalid deploy profile: $DEPLOY_PROFILE" >&2
+          exit 1
+          ;;
+      esac
+
+    - export KUSTOMIZE_WORK_DIR=".kustomize-ci/backend"
+    - export KUSTOMIZE_DIR="${KUSTOMIZE_WORK_DIR}/overlays/${DEPLOY_PROFILE}"
+
+    - echo "=== Deploying backend ==="
+    - 'echo "Profile: $DEPLOY_PROFILE"'
+    - echo "$IMAGE"
+
+    - mkdir -p .kustomize-ci
+    - cp -R k3s/backend "$KUSTOMIZE_WORK_DIR"
+
+    - cd "$KUSTOMIZE_DIR"
+    - kustomize edit set image "backend=${IMAGE}"
+    - cd "$CI_PROJECT_DIR"
+
+    - |
+      echo "=== Rendering backend manifests ==="
+      kustomize build "$KUSTOMIZE_DIR" > /tmp/backend-rendered.yaml
+
+    - kubectl apply -f /tmp/backend-rendered.yaml
+
+    - |
+      kubectl -n "$KUBE_NAMESPACE" rollout status \
+        deployment/backend \
+        --timeout=180s
+
+    - |
+      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment backend \
+        -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+      echo "Expected image: $IMAGE"
+      echo "Actual image:   $ACTUAL_IMAGE"
+
+      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
+        echo "backend image verification failed" >&2
+        exit 1
+      fi

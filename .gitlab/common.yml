@@ -1,0 +1,69 @@
+.buildkit-ecr:
+  stage: build
+
+  tags:
+    - k3s-build
+
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+
+    AWS_ROLE_ARN: "arn:aws:iam::350402309428:role/4dollar-ci-ecr-push"
+    AWS_ROLE_SESSION_NAME: "gitlab-${CI_PIPELINE_ID}"
+
+    AWS_REGION: "ap-northeast-2"
+    AWS_DEFAULT_REGION: "ap-northeast-2"
+
+    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
+
+  before_script:
+    - printf '%s' "$AWS_OIDC_TOKEN" > /tmp/gitlab-oidc-token
+    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/gitlab-oidc-token
+
+    - mkdir -p "$HOME/bin"
+
+    - |
+      wget -q \
+        https://amazon-ecr-credential-helper-releases.s3.us-east-2.amazonaws.com/0.12.0/linux-amd64/docker-credential-ecr-login \
+        -O "$HOME/bin/docker-credential-ecr-login"
+
+    - chmod +x "$HOME/bin/docker-credential-ecr-login"
+    - export PATH="$HOME/bin:$PATH"
+
+    - mkdir -p "$HOME/.docker"
+
+    - |
+      cat > "$HOME/.docker/config.json" <<EOF
+      {
+        "credHelpers": {
+          "${ECR_REGISTRY}": "ecr-login"
+        }
+      }
+      EOF
+
+    - printf '%s' "$ECR_REGISTRY" | docker-credential-ecr-login get >/dev/null
+
+
+.k8s-deploy:
+  stage: deploy
+
+  tags:
+    - k3s-cd
+
+  image:
+    name: line/kubectl-kustomize:1.36.1-5.8.1
+    entrypoint: [""]
+
+  variables:
+    KUBE_CONTEXT: "s15-fintech-finance-sub1/S15P21D103:runtime-dev"
+    KUBE_NAMESPACE: "saddallar"
+
+  before_script:
+    - kubectl config use-context "$KUBE_CONTEXT"
