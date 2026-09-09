@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: ${TEST_POSTGRES_URL}
+    username: ${TEST_POSTGRES_USER}
+    password: ${TEST_POSTGRES_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+oauth:
+  google:
+    client-id: test-client-id
+    client-secret: test-client-secret
+    redirect-uri: http://localhost/test/callback
+
+jwt:
+  secret: test-only-secret-key-with-at-least-32-bytes
+
+cookie:
+  secure: false

@@ -6,6 +6,8 @@ spring:
 
   jpa:
     open-in-view: false
+    hibernate:
+      ddl-auto: validate
     properties:
       hibernate:
         default_batch_fetch_size: 100
@@ -22,3 +24,15 @@ jwt:
   secret: ${JWT_SECRET}
   access-exp-ms: 1800000
   refresh-exp-ms: 1209600000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
