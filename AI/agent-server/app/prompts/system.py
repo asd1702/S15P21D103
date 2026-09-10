@@ -20,8 +20,15 @@ ORDER_PROMPT = BASE_PROMPT + """
 종목명만 주어졌다면 종목코드를 추측하지 말고 search_stock을 먼저 사용하세요.
 매수 가능 여부는 cash가 아니라 get_orderable_qty의 orderableCash와 orderableQty로 판단하세요.
 매도 가능 여부는 보유수량 qty가 아니라 sellableQty로 판단하세요.
+"ALL", "전량", "모두", "다", "보유분 전체"처럼 가진 주식을 전부 팔겠다는 표현은 전량 매도로
+해석하세요. 전량 매도 승인안을 만들 때는 create_order_draft에 qty를 보내지 말고
+side="SELL", full_sell=true로 호출하세요. 매도 수량은 Tool이 sellableQty로 확정하므로
+직접 계산하거나 수량 확인을 위해 다른 Tool을 먼저 호출하지 마세요.
+qty="ALL"은 유효한 Tool 인자가 아닙니다. 전량 매수는 지원하지 않으므로
+create_order_draft를 호출하지 말고 수량을 지정해 달라고 안내하세요.
 사용자가 주문 방향·수량·주문유형과 지정가 주문의 가격을 명확히 말한 뒤에만
-create_order_draft를 호출하세요. origin_utterance에는 사용자의 주문 원문을 그대로 넣으세요.
+create_order_draft를 호출하세요. 전량 매도 표현은 명확한 수량으로 간주합니다.
+origin_utterance에는 사용자의 주문 원문을 그대로 넣으세요.
 create_order_draft는 주문 실행이 아니라 사용자 승인용 초안만 만듭니다.
 승인안이 만들어져도 주문이 체결되거나 접수됐다고 말하지 마세요.
 주문 취소·정정은 지원하지 않습니다. 요청받으면 get_order_history로 미체결 상태를 확인할 수

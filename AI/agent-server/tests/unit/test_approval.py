@@ -44,6 +44,31 @@ async def test_capture_structured_market_order_approval():
     assert result["approval"].is_estimate is True
 
 
+async def test_capture_full_sell_flag_and_server_resolved_qty():
+    payload = approval_payload()
+    payload["data"].update(
+        {
+            "side": "SELL",
+            "qty": 8,
+            "isFullSell": True,
+            "warnings": ["보유 종목 전량(8주)을 매도합니다."],
+        }
+    )
+    message = ToolMessage(
+        content="전량 매도 승인안",
+        tool_call_id="call-full-sell",
+        name="create_order_draft",
+        artifact={"structured_content": payload},
+    )
+
+    result = await capture_order_approval({"messages": [message]})
+
+    assert result["approval"].side == "SELL"
+    assert result["approval"].qty == 8
+    assert result["approval"].is_full_sell is True
+    assert result["approval"].warnings == ["보유 종목 전량(8주)을 매도합니다."]
+
+
 async def test_error_envelope_does_not_create_approval():
     message = ToolMessage(
         content="error",
