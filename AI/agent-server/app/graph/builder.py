@@ -1,0 +1,92 @@
+"""기능별 LangGraph와 MCP Tool ReAct 루프 조립."""
+
+from collections.abc import Callable, Sequence
+from functools import partial
+from typing import Any
+
+from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode
+
+from app.clients.mcp import tools_by_feature
+from app.config import get_settings
+from app.graph.nodes.agent import create_agent_node, iteration_limit_node
+from app.graph.nodes.approval import capture_order_approval
+from app.graph.nodes.router import route_node
+from app.graph.state import Feature, GraphState, RequestContext
+
+FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "portfolio", "insight")
+
+
+def _route_to_agent(state: GraphState) -> str:
+    return f"{state['route']}_agent"
+
+
+def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> str:
+    last_message = state["messages"][-1]
+    has_tool_calls = isinstance(last_message, AIMessage) and bool(last_message.tool_calls)
+    if not has_tool_calls:
+        return END
+    if state.get("iteration", 0) >= max_iterations:
+        return "iteration_limit"
+    return f"{feature}_tools"
+
+
+def build_graph(
+    tools: Sequence[BaseTool] = (),
+    checkpointer: Any = None,
+    *,
+    router: Callable = route_node,
+    max_iterations: int | None = None,
+) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
+    """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
+    max_iterations = max_iterations or get_settings().max_iterations
+    grouped_tools = tools_by_feature(tools)
+    graph = StateGraph(GraphState, context_schema=RequestContext)
+
+    graph.add_node("router", router)
+    graph.add_node("general_agent", create_agent_node("general", []))
+    graph.add_node("iteration_limit", iteration_limit_node)
+
+    for feature in FEATURES:
+        graph.add_node(
+            f"{feature}_agent",
+            create_agent_node(feature, grouped_tools[feature]),
+        )
+        graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
+
+    graph.add_node("capture_order_approval", capture_order_approval)
+
+    graph.add_edge(START, "router")
+    graph.add_conditional_edges(
+        "router",
+        _route_to_agent,
+        {
+            "general_agent": "general_agent",
+            **{f"{feature}_agent": f"{feature}_agent" for feature in FEATURES},
+        },
+    )
+    graph.add_edge("general_agent", END)
+
+    for feature in FEATURES:
+        agent_name = f"{feature}_agent"
+        tool_name = f"{feature}_tools"
+        graph.add_conditional_edges(
+            agent_name,
+            partial(_after_agent, feature, max_iterations),
+            {
+                tool_name: tool_name,
+                "iteration_limit": "iteration_limit",
+                END: END,
+            },
+        )
+
+    graph.add_edge("order_tools", "capture_order_approval")
+    graph.add_edge("capture_order_approval", "order_agent")
+    for feature in ("stock_analysis", "portfolio", "insight"):
+        graph.add_edge(f"{feature}_tools", f"{feature}_agent")
+
+    graph.add_edge("iteration_limit", END)
+    return graph.compile(checkpointer=checkpointer)
