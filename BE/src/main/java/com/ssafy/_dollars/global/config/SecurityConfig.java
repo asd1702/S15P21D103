@@ -1,6 +1,8 @@
 package com.ssafy._dollars.global.config;
 
 import com.ssafy._dollars.domain.auth.jwt.JwtAuthenticationFilter;
+import com.ssafy._dollars.global.security.JwtAccessDeniedHandler;
+import com.ssafy._dollars.global.security.JwtAuthenticationEntryPoint;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,6 +25,8 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
+    private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
     private static final String[] PUBLIC_URLS = {
             "/swagger-ui.html",
             "/swagger-ui/**",
@@ -30,6 +34,9 @@ public class SecurityConfig {
 
             "/api/v1/auth/google",
             "/api/v1/auth/refresh",
+
+            "/api/v1/ibs/**",
+
             "/api/v1/auth/logout",
 
             "/",
@@ -63,6 +70,11 @@ public class SecurityConfig {
                         auth -> auth
                                 .requestMatchers(PUBLIC_URLS).permitAll()
                                 .anyRequest().authenticated()
+                )
+//              필터 단계에서 끊긴 401/403 을 ApiResponse JSON 으로 변환
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint(jwtAuthenticationEntryPoint)
+                        .accessDeniedHandler(jwtAccessDeniedHandler)
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

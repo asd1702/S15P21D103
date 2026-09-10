@@ -7,13 +7,30 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
+
 cookie:
   secure: ${SECURE}
 
 logging:
   level:
-    org.hibernate.orm.jdbc.bind: trace
+    root: INFO
+    com.ssafy._dollars: DEBUG
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+
+---
+spring:
+  config:
+    activate:
+      on-cloud-platform: kubernetes
+
+logging:
+  level:
+    root: INFO
+    com.ssafy._dollars: INFO
+  structured:
+    format:
+      console: logstash

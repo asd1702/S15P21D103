@@ -20,10 +20,18 @@ oauth:
     token-uri: https://oauth2.googleapis.com/token
     user-info-uri: https://www.googleapis.com/oauth2/v3/userinfo
 
+logging:
+  level:
+    root: INFO
+
 jwt:
   secret: ${JWT_SECRET}
   access-exp-ms: 1800000
   refresh-exp-ms: 1209600000
+
+ib:
+  kis:
+    base-url: ${KIS_URL}
 
 management:
   endpoints:
