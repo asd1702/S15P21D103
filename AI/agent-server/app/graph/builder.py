@@ -12,8 +12,14 @@ from langgraph.prebuilt import ToolNode
 
 from app.clients.mcp import tools_by_feature
 from app.config import get_settings
-from app.graph.nodes.agent import create_agent_node, iteration_limit_node
+from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
 from app.graph.nodes.approval import capture_order_approval
+from app.graph.nodes.confirmation import order_confirmation_node
+from app.graph.nodes.guardrail import (
+    order_guardrail_node,
+    order_guardrail_reply_node,
+    should_block_order,
+)
 from app.graph.nodes.router import route_node
 from app.graph.state import Feature, GraphState, RequestContext
 
@@ -21,6 +27,8 @@ FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "portfolio", "insigh
 
 
 def _route_to_agent(state: GraphState) -> str:
+    if state["route"] == "order":
+        return "order_guardrail"
     return f"{state['route']}_agent"
 
 
@@ -34,11 +42,17 @@ def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> st
     return f"{feature}_tools"
 
 
+def _after_order_approval(state: GraphState) -> str:
+    """승인안 생성 성공 시 결정적 확인 응답으로, 그 외에는 Agent로 보낸다."""
+    return "order_confirmation" if state.get("approval") is not None else "order_agent"
+
+
 def build_graph(
     tools: Sequence[BaseTool] = (),
     checkpointer: Any = None,
     *,
     router: Callable = route_node,
+    order_guardrail: Callable = order_guardrail_node,
     max_iterations: int | None = None,
 ) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
     """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
@@ -50,7 +64,12 @@ def build_graph(
     graph.add_node("general_agent", create_agent_node("general", []))
     graph.add_node("iteration_limit", iteration_limit_node)
 
-    for feature in FEATURES:
+    graph.add_node("order_agent", create_order_agent_node(grouped_tools["order"]))
+    graph.add_node("order_tools", ToolNode(grouped_tools["order"]))
+    graph.add_node("order_guardrail", order_guardrail)
+    graph.add_node("order_guardrail_reply", order_guardrail_reply_node)
+
+    for feature in ("stock_analysis", "portfolio", "insight"):
         graph.add_node(
             f"{feature}_agent",
             create_agent_node(feature, grouped_tools[feature]),
@@ -58,6 +77,7 @@ def build_graph(
         graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
 
     graph.add_node("capture_order_approval", capture_order_approval)
+    graph.add_node("order_confirmation", order_confirmation_node)
 
     graph.add_edge(START, "router")
     graph.add_conditional_edges(
@@ -65,10 +85,23 @@ def build_graph(
         _route_to_agent,
         {
             "general_agent": "general_agent",
-            **{f"{feature}_agent": f"{feature}_agent" for feature in FEATURES},
+            "order_guardrail": "order_guardrail",
+            **{
+                f"{feature}_agent": f"{feature}_agent"
+                for feature in ("stock_analysis", "portfolio", "insight")
+            },
         },
     )
     graph.add_edge("general_agent", END)
+    graph.add_conditional_edges(
+        "order_guardrail",
+        should_block_order,
+        {
+            True: "order_guardrail_reply",
+            False: "order_agent",
+        },
+    )
+    graph.add_edge("order_guardrail_reply", END)
 
     for feature in FEATURES:
         agent_name = f"{feature}_agent"
@@ -84,7 +117,15 @@ def build_graph(
         )
 
     graph.add_edge("order_tools", "capture_order_approval")
-    graph.add_edge("capture_order_approval", "order_agent")
+    graph.add_conditional_edges(
+        "capture_order_approval",
+        _after_order_approval,
+        {
+            "order_confirmation": "order_confirmation",
+            "order_agent": "order_agent",
+        },
+    )
+    graph.add_edge("order_confirmation", END)
     for feature in ("stock_analysis", "portfolio", "insight"):
         graph.add_edge(f"{feature}_tools", f"{feature}_agent")
 

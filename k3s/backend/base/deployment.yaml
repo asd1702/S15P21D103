@@ -28,18 +28,22 @@ spec:
               containerPort: 8080
 
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: http
-            initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
             successThreshold: 1
 
-          env:
-            - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://saddallar-db-rw:5432/saddallar
+          envFrom:
+            - configMapRef:
+                name: saddallar-backend-config
 
+            - secretRef:
+                name: saddallar-backend-secret
+
+          env:
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
                 secretKeyRef:

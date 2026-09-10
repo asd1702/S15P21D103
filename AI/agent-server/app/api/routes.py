@@ -33,13 +33,14 @@ async def health() -> dict[str, str]:
 async def chat(
     body: ChatBody,
     x_user_id: Annotated[str, Header()] = "dev-user",
-    x_env: Annotated[Env, Header()] = "vps",
+    x_env: Annotated[Env, Header()] = "demo",
     x_trace_id: Annotated[str, Header()] = "dev-trace",
 ) -> AgentResult:
     """개발용 대화 엔드포인트.
 
     MQ payload에 실려 올 컨텍스트를 헤더로 흉내 낸다. 기본값은 로컬 편의용이며
-    프로덕션 경로에서는 Java가 값을 반드시 채운다.
+    프로덕션 경로에서는 Java가 값을 반드시 채운다. x-env 기본값은 모의투자(demo)로,
+    로컬에서 실수로 실전 계좌를 건드리지 않도록 안전한 쪽을 둔다.
     """
     request = AgentRequest(
         message=body.message,
