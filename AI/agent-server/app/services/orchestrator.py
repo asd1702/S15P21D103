@@ -12,7 +12,6 @@ import uuid
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 
 from app.clients.mcp import (
@@ -25,6 +24,7 @@ from app.config import get_settings
 from app.graph.builder import build_graph
 from app.graph.state import GraphState, RequestContext
 from app.schemas import AgentRequest, AgentResult
+from app.services.sessions import get_session_manager
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,8 @@ _compiled_graph: CompiledStateGraph[GraphState, RequestContext, GraphState, Grap
     None
 )
 _graph_lock = asyncio.Lock()
-_checkpointer = InMemorySaver()
+_session_manager = get_session_manager()
+_checkpointer = _session_manager.checkpointer
 
 
 async def get_compiled_graph() -> CompiledStateGraph[
@@ -77,9 +78,10 @@ async def run(request: AgentRequest) -> AgentResult:
     }
 
     try:
-        async with asyncio.timeout(settings.agent_timeout_seconds):
-            graph = await get_compiled_graph()
-            result = await graph.ainvoke(graph_input, config=config, context=context)
+        async with _session_manager.exclusive(thread_id):
+            async with asyncio.timeout(settings.agent_timeout_seconds):
+                graph = await get_compiled_graph()
+                result = await graph.ainvoke(graph_input, config=config, context=context)
     except TimeoutError:
         logger.warning(
             "agent timeout after %ss (trace_id=%s, thread_id=%s)",

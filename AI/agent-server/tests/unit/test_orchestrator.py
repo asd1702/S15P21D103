@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage
 from app.clients.mcp import MCPUnavailableError
 from app.schemas import AgentRequest, OrderApproval
 from app.services import orchestrator
+from app.services.sessions import SessionBusyError
 
 
 def make_request(**overrides) -> AgentRequest:
@@ -98,6 +99,27 @@ async def test_run_returns_message_when_mcp_is_unavailable(monkeypatch):
     result = await orchestrator.run(make_request())
 
     assert result.reply == orchestrator.MCP_UNAVAILABLE_REPLY
+
+
+async def test_same_thread_concurrent_run_is_rejected(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocking_ainvoke(graph_input, config, context):
+        started.set()
+        await release.wait()
+        return {"messages": [AIMessage(content="완료")], "approval": None}
+
+    _patch_graph(monkeypatch, blocking_ainvoke)
+    first = asyncio.create_task(orchestrator.run(make_request(thread_id="busy-thread")))
+    await started.wait()
+
+    try:
+        with pytest.raises(SessionBusyError):
+            await orchestrator.run(make_request(thread_id="busy-thread"))
+    finally:
+        release.set()
+        await first
 
 
 def _patch_graph(monkeypatch, ainvoke):
