@@ -1,9 +1,10 @@
 .sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: 260px;
+  flex-shrink: 0;
   height: 100%;
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-3);
   border-right: 1px solid var(--color-border);
   background-color: var(--color-background);
 }
@@ -12,7 +13,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-1) var(--space-1) var(--space-2);
+  padding: var(--space-1);
+  margin-bottom: var(--space-3);
 }
 
 .brand {
@@ -23,11 +25,11 @@
 
 .logo {
   width: auto;
-  height: 24px;
+  height: 26px;
 }
 
 .brandName {
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
   font-weight: var(--font-bold);
   letter-spacing: -0.02em;
   color: var(--color-text-primary);
@@ -35,18 +37,18 @@
 
 .headerActions {
   display: flex;
-  gap: var(--space-1);
+  gap: 4px;
 }
 
 .iconButton {
   display: flex;
-  border: none;
-  background-color: transparent;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
+  border: none;
   border-radius: var(--radius-sm);
+  background-color: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
   transition:
@@ -65,13 +67,13 @@
   justify-content: center;
   gap: var(--space-1);
   width: 100%;
-  min-height: 44px;
-  margin-bottom: var(--space-3);
+  min-height: 48px;
+  margin-bottom: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: var(--color-background);
   color: var(--color-text-primary);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   font-weight: var(--font-medium);
   cursor: pointer;
   transition:
@@ -89,9 +91,10 @@
 }
 
 .sectionLabel {
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
   padding: 0 var(--space-1);
   font-size: var(--text-caption);
+  letter-spacing: 0.02em;
   color: var(--color-text-secondary);
 }
 
@@ -106,14 +109,15 @@
 
 .item {
   display: flex;
-  background-color: transparent;
   align-items: center;
   gap: var(--space-1);
   width: 100%;
-  padding: var(--space-1);
+  min-height: 34px;
+  padding: 6px var(--space-1);
   border: none;
   border-left: 2px solid transparent;
   border-radius: var(--radius-sm);
+  background-color: transparent;
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   text-align: left;
@@ -140,7 +144,7 @@
 
 .divider {
   height: 1px;
-  margin: 0 var(--space-1) var(--space-2);
+  margin: var(--space-1) var(--space-1) var(--space-3);
   background-color: var(--color-border);
 }
 
@@ -160,13 +164,13 @@
 
 .user {
   display: flex;
-  border: none;
-  background-color: transparent;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   width: 100%;
   padding: var(--space-1);
+  border: none;
   border-radius: var(--radius-sm);
+  background-color: transparent;
   cursor: pointer;
   transition: background-color var(--transition-fast);
 }
@@ -180,8 +184,8 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--color-border);
   border-radius: 50%;
   color: var(--color-text-secondary);
@@ -190,6 +194,7 @@
 .userText {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   flex: 1;
   min-width: 0;
   text-align: left;
@@ -215,7 +220,7 @@
 
 .moreButton {
   width: 100%;
-  margin-top: var(--space-1);
+  margin-top: var(--space-2);
   padding: var(--space-1);
   border: none;
   border-radius: var(--radius-sm);
@@ -234,9 +239,8 @@
   color: var(--color-text-primary);
 }
 
-
 .skeleton {
-  height: 32px;
+  height: 40px;
   border-radius: var(--radius-sm);
   background-color: var(--color-surface);
   animation: pulse 1.4s ease-in-out infinite;
@@ -273,7 +277,7 @@
 }
 
 .retryButton {
-  padding: 4px var(--space-1);
+  padding: 6px var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background-color: transparent;
@@ -290,12 +294,33 @@
   border-color: var(--color-text-secondary);
 }
 
+/* 마우스로 끌어 폭을 조절하는 손잡이 */
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  background-color: transparent;
+  transition: background-color var(--transition-fast);
+}
+
+.resizeHandle:hover,
+.resizeHandle:focus-visible {
+  background-color: var(--color-primary);
+}
+
 @media (max-width: 768px) {
   .sidebar {
     position: fixed;
     inset: 0;
     z-index: 10;
-    width: 100%;
+    width: 100% !important;
+  }
+
+  .resizeHandle {
+    display: none;
   }
 }
 
