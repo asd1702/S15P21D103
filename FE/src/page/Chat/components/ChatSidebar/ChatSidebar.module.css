@@ -234,3 +234,73 @@
   color: var(--color-text-primary);
 }
 
+
+.skeleton {
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton:nth-child(2) { animation-delay: 0.1s; }
+.skeleton:nth-child(3) { animation-delay: 0.2s; }
+.skeleton:nth-child(4) { animation-delay: 0.3s; }
+.skeleton:nth-child(5) { animation-delay: 0.4s; }
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.errorBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.errorText {
+  margin: 0;
+  font-size: var(--text-caption);
+  word-break: keep-all;
+  color: var(--color-error);
+}
+
+.retryButton {
+  padding: 4px var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.retryButton:hover {
+  background-color: var(--color-surface);
+  border-color: var(--color-text-secondary);
+}
+
+@media (max-width: 768px) {
+  .sidebar {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

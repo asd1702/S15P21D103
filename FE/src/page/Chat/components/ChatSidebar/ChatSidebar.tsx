@@ -13,6 +13,8 @@ import ChatRoomItem from "../ChatRoomItem/ChatRoomItem";
 import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
+const SKELETON_ROWS = [1, 2, 3, 4, 5];
+
 const QUICK_START = [
   { icon: LineChart, label: "오늘의 시장" },
   { icon: Clock, label: "내 투자 현황" },
@@ -20,6 +22,9 @@ const QUICK_START = [
 
 interface ChatSidebarProps {
   rooms: ChatRoom[];
+  isLoading: boolean;
+  error: string;
+  onRetry: () => void;
   activeChatId: number | null;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
@@ -28,6 +33,9 @@ interface ChatSidebarProps {
 
 export default function ChatSidebar({
   rooms,
+  isLoading,
+  error,
+  onRetry,
   activeChatId,
   onSelectRoom,
   onNewChat,
@@ -82,7 +90,20 @@ export default function ChatSidebar({
       <section className={style.recentSection} aria-label="최근 대화">
         <p className={style.sectionLabel}>최근 대화</p>
 
-        {rooms.length === 0 ? (
+        {isLoading ? (
+          <ul className={style.list} aria-label="불러오는 중">
+            {SKELETON_ROWS.map((row) => (
+              <li key={row} className={style.skeleton} />
+            ))}
+          </ul>
+        ) : error ? (
+          <div className={style.errorBox}>
+            <p className={style.errorText}>{error}</p>
+            <button type="button" className={style.retryButton} onClick={onRetry}>
+              다시 시도
+            </button>
+          </div>
+        ) : rooms.length === 0 ? (
           <p className={style.emptyState}>아직 대화가 없어요.</p>
         ) : (
           <>

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { ArrowRight, Mic, PanelLeftOpen, Plus, SendHorizontal } from "lucide-react";
 import logo from "../../../assets/logo.svg";
-import { mockChatRooms } from "../../../mocks/ChatMocks";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
+import { useChatRooms } from "../hooks/useChatRooms";
 import style from "../css/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -13,11 +13,13 @@ const SUGGESTIONS = [
 ];
 
 export default function Chat() {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(
+    () => !window.matchMedia("(max-width: 768px)").matches,
+  );
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
 
-  const rooms = mockChatRooms;
+  const { rooms, isLoading, error, retry } = useChatRooms();
 
   const startNewChat = () => {
     setActiveChatId(null);
@@ -29,6 +31,9 @@ export default function Chat() {
       {isSidebarOpen ? (
         <ChatSidebar
           rooms={rooms}
+          isLoading={isLoading}
+          error={error}
+          onRetry={retry}
           activeChatId={activeChatId}
           onSelectRoom={setActiveChatId}
           onNewChat={startNewChat}
