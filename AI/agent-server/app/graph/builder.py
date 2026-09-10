@@ -14,6 +14,7 @@ from app.clients.mcp import tools_by_feature
 from app.config import get_settings
 from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
 from app.graph.nodes.approval import capture_order_approval
+from app.graph.nodes.confirmation import order_confirmation_node
 from app.graph.nodes.router import route_node
 from app.graph.state import Feature, GraphState, RequestContext
 
@@ -32,6 +33,11 @@ def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> st
     if state.get("iteration", 0) >= max_iterations:
         return "iteration_limit"
     return f"{feature}_tools"
+
+
+def _after_order_approval(state: GraphState) -> str:
+    """승인안 생성 성공 시 결정적 확인 응답으로, 그 외에는 Agent로 보낸다."""
+    return "order_confirmation" if state.get("approval") is not None else "order_agent"
 
 
 def build_graph(
@@ -61,6 +67,7 @@ def build_graph(
         graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
 
     graph.add_node("capture_order_approval", capture_order_approval)
+    graph.add_node("order_confirmation", order_confirmation_node)
 
     graph.add_edge(START, "router")
     graph.add_conditional_edges(
@@ -87,7 +94,15 @@ def build_graph(
         )
 
     graph.add_edge("order_tools", "capture_order_approval")
-    graph.add_edge("capture_order_approval", "order_agent")
+    graph.add_conditional_edges(
+        "capture_order_approval",
+        _after_order_approval,
+        {
+            "order_confirmation": "order_confirmation",
+            "order_agent": "order_agent",
+        },
+    )
+    graph.add_edge("order_confirmation", END)
     for feature in ("stock_analysis", "portfolio", "insight"):
         graph.add_edge(f"{feature}_tools", f"{feature}_agent")
 
