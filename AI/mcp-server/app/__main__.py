@@ -3,8 +3,14 @@
 uv run python -m app
 """
 
-from app.config import settings
-from app.server import mcp
+from app import runtime
+
+# 💰 루프가 만들어지기 전에 정책을 고정해야 한다. import 순서가 의미를 갖는
+# 유일한 지점이라 맨 위에 둔다 — 아래로 내리면 조용히 효과가 사라진다.
+runtime.configure()
+
+from app.config import settings  # noqa: E402
+from app.server import mcp  # noqa: E402
 
 # tool 등록 — import 부수효과로 @mcp.tool() 이 실행된다.
 import app.tools  # noqa: E402,F401  isort:skip
