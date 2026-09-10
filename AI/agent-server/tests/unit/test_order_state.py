@@ -56,3 +56,18 @@ def test_unsupported_order_request_has_distinct_intent() -> None:
 
     assert cancel.kind == "CANCEL"
     assert modify.kind == "MODIFY"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "CREATE", "origin_utterance": ""},
+        {"kind": "DELETE", "origin_utterance": "주문 삭제해줘"},
+        {"kind": "CREATE", "origin_utterance": "주문", "side": "HOLD"},
+        {"kind": "CREATE", "origin_utterance": "주문", "quantity": "MAX"},
+        {"kind": "CREATE", "origin_utterance": "주문", "unexpected": True},
+    ],
+)
+def test_order_intent_rejects_invalid_contract_values(payload) -> None:
+    with pytest.raises(ValidationError):
+        OrderIntent.model_validate(payload)

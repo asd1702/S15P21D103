@@ -72,6 +72,19 @@ def test_full_buy_is_blocked_before_tool_call():
     assert render_order_guardrail_reply(state) == UNSUPPORTED_FULL_BUY_REPLY
 
 
+def test_full_sell_with_complete_slots_is_allowed():
+    intent = create_intent(side="SELL", quantity="ALL")
+    state = {"order_intent": intent, "order_missing_slots": ()}
+
+    assert should_block_order(state) is False
+
+
+def test_symbol_satisfies_stock_slot():
+    intent = create_intent(stock=None, symbol="005930")
+
+    assert missing_order_slots(intent) == ()
+
+
 @pytest.mark.parametrize(
     ("kind", "reply"),
     [("CANCEL", UNSUPPORTED_CANCEL_REPLY), ("MODIFY", UNSUPPORTED_MODIFY_REPLY)],

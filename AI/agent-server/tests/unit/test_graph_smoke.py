@@ -405,7 +405,22 @@ async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):
         """주문 내역을 조회한다."""
         return {"ok": True, "data": {"orders": []}}
 
-    fake = FakeLLM([AIMessage(content="주문 내역이 없습니다.")])
+    fake = FakeLLM(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "get_order_history",
+                        "args": {},
+                        "id": "call-history",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content="주문 내역이 없습니다."),
+        ]
+    )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
     graph = build_graph(
@@ -418,7 +433,7 @@ async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):
             )
         ),
     )
-    await graph.ainvoke(
+    result = await graph.ainvoke(
         {
             "messages": [HumanMessage(content="오늘 주문 내역 보여줘")],
             "iteration": 0,
@@ -431,6 +446,8 @@ async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):
     )
 
     assert fake.bound_tool_names == ["get_order_history"]
+    assert result["messages"][-1].text == "주문 내역이 없습니다."
+    assert len(fake.calls) == 2
 
 
 async def test_checkpointer_keeps_thread_history(monkeypatch):
