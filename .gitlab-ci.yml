@@ -1,10 +1,12 @@
 stages:
   - test
   - build
+  - migrate
   - deploy
 
 include:
   - local: '.gitlab/common.yml'
+  - local: '.gitlab/database.yml'
   - local: '.gitlab/backend.yml'
   - local: '.gitlab/agent-server.yml'
   - local: '.gitlab/mcp-server.yml'

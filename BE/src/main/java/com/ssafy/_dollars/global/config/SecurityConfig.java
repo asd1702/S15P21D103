@@ -27,9 +27,14 @@ public class SecurityConfig {
             "/swagger-ui.html",
             "/swagger-ui/**",
             "/v3/api-docs/**",
+
             "/api/v1/auth/google",
             "/api/v1/auth/refresh",
-            "/api/v1/auth/logout"
+            "/api/v1/auth/logout",
+
+            "/",
+            "/actuator/health",
+            "/actuator/health/**"
     };
 //    Cors Bean등록
     @Bean

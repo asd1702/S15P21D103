@@ -12,6 +12,7 @@ agent-test:
         - AI/agent-server/**/*
         - AI/contracts/**/*
         - k3s/agent-server/**/*
+        - .gitlab/agent-server.yml
         - k3s/ACTIVE_PROFILE
 
   before_script:
@@ -35,10 +36,12 @@ agent-build:
         - AI/agent-server/**/*
         - AI/contracts/**/*
         - k3s/agent-server/**/*
+        - .gitlab/agent-server.yml
         - k3s/ACTIVE_PROFILE
 
   needs:
     - agent-test
+    - database-verify
 
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
@@ -56,11 +59,11 @@ agent-deploy:
 
   needs:
     - agent-build
+    - database-migrate
 
   resource_group: agent-server
 
   variables:
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
     ECR_REPOSITORY: "4dollar/agent-server"
 
   rules:
@@ -69,6 +72,7 @@ agent-deploy:
         - AI/agent-server/**/*
         - AI/contracts/**/*
         - k3s/agent-server/**/*
+        - .gitlab/agent-server.yml
         - k3s/ACTIVE_PROFILE
       when: on_success
 
@@ -77,18 +81,9 @@ agent-deploy:
         - AI/agent-server/**/*
         - AI/contracts/**/*
         - k3s/agent-server/**/*
+        - .gitlab/agent-server.yml
         - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE != "auto" && $RUNTIME_DEPLOY_MODE != "manual"'
-      changes:
-        - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
+      when: on_success
 
   script:
     - |

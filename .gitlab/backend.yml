@@ -11,6 +11,7 @@ backend-test:
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
 
   script:
@@ -30,10 +31,12 @@ backend-build:
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
 
   needs:
     - backend-test
+    - database-verify
 
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
@@ -51,11 +54,11 @@ backend-deploy:
 
   needs:
     - backend-build
+    - database-migrate
 
   resource_group: backend
 
   variables:
-    ECR_REGISTRY: "350402309428.dkr.ecr.ap-northeast-2.amazonaws.com"
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:
@@ -63,6 +66,7 @@ backend-deploy:
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
       when: on_success
 
@@ -70,17 +74,9 @@ backend-deploy:
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE != "auto" && $RUNTIME_DEPLOY_MODE != "manual"'
-      changes:
-        - BE/**/*
-        - k3s/backend/**/*
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: true
+      when: on_success
 
   script:
     - |

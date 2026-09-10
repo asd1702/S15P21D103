@@ -49,21 +49,26 @@ spec:
               path: /health
               port: http
             periodSeconds: 5
+            timeoutSeconds: 2
             failureThreshold: 12
 
           readinessProbe:
             httpGet:
               path: /health
               port: http
-            periodSeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
             failureThreshold: 3
+            successThreshold: 1
 
           livenessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 2
             failureThreshold: 3
+
 
           securityContext:
             allowPrivilegeEscalation: false

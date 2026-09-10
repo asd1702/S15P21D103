@@ -102,7 +102,7 @@ checks mappings but does not own schema changes. The test profile intentionally
 uses `create-drop` with its in-memory H2 database and is isolated from shared
 PostgreSQL.
 
-Future CI/CD order:
+CI/CD 실행 순서:
 
 ```text
 Test
@@ -116,5 +116,15 @@ Flyway validate
 Application Deploy
 ```
 
-If migration fails, application deployment must not continue. This repository
-does not apply migrations to CloudNativePG or any production database.
+Migration이 실패하면 애플리케이션 배포를 진행하지 않는다.
+
+## 배포 시 migration
+
+공용/runtime DB는 GitLab의 `database-migrate` job을 통해 migration한다.
+해당 job은 k3s 클러스터 내부에서 Flyway Kubernetes Job을 실행한다. 수동 배포
+모드에서는 migration 실행 전에 명시적인 승인이 필요하다.
+
+로컬 `migrate.sh`와 `validate.sh`는 로컬 DB 전용이다. 명시적으로 허용하지 않는
+한 non-local DB URL을 거부한다.
+
+CloudNativePG 인프라는 `k3s/database/cloudnative-pg/`에서 별도로 관리한다.

@@ -7,19 +7,19 @@
 
 | 상황 | `ACTIVE_PROFILE` | `RUNTIME_DEPLOY_MODE` | Runtime EC2 | CI | Deploy |
 |---|---|---|---|---|---|
-| 평소 로컬 개발 | `low-cost` | `manual` | OFF | test/build/ECR push 자동 | 선택 사항인 manual job |
-| 통합 테스트 | `low-cost` | `auto` 또는 `manual` | 필요한 CP/worker ON | test/build/ECR push 자동 | auto 또는 운영자 실행 |
+| 평소 로컬 개발 | `low-cost` | `manual` | OFF | test/build/ECR push 자동 | migration 수동 승인 대기 |
+| 통합 테스트 | `low-cost` | `auto` 또는 `manual` | 필요한 CP/worker ON | test/build/ECR push 자동 | auto 또는 migration 승인 후 변경 서비스 배포 |
 | HA 테스트 | `ha` | `auto` 또는 `manual` | CP/app-01/app-02/app-03 ON | test/build/ECR push 자동 | 서비스별 3 replicas와 topology spread 적용 |
 | 테스트 종료 후 비용 절감 | `low-cost` | 보통 `manual` | 축소 배포 확인 후 app-02/app-03 또는 전체 runtime OFF | test/build/ECR push 자동 | 세 서비스 1 replica 적용 확인 |
 
 개발 기간의 기본 추천값은 GitLab CI/CD Variable
 `RUNTIME_DEPLOY_MODE=manual`이다. 통합 테스트나 상시 runtime 운영 기간에는
 `RUNTIME_DEPLOY_MODE=auto`로 변경할 수 있다. 허용값은 `manual`, `auto`뿐이다.
-변수가 비어 있거나 다른 값이면 자동 배포하지 않으며, 표시된 deploy job을
-실행하면 잘못된 값이라는 오류로 적용 전에 실패한다.
+변수가 비어 있거나 다른 값이면 migration 및 deploy job을 생성하지 않는다.
 
-`manual`에서도 test와 image build/ECR push는 자동 실행된다. Deploy job은
-pipeline을 막지 않는 선택 사항으로 남으며, runtime을 켠 뒤 실행할 수 있다.
+`manual`에서도 test와 image build/ECR push는 자동 실행된다. 이때
+`database-migrate`가 유일한 blocking manual job으로 생성된다. runtime을 켠 뒤
+migration을 승인하면, 성공 후 변경된 서비스의 deploy job이 자동 실행된다.
 
 ## Profile 변경 명령
 
@@ -82,7 +82,7 @@ job이 자동 job으로 바뀌거나, 자동 job이 manual job으로 바뀌지�
 
 | 전환 | 먼저 확인할 것 | 명령/변경 | 결과 |
 |---|---|---|---|
-| 로컬 개발 시작 | `ACTIVE_PROFILE=low-cost` 배포 완료 | `glab variable update RUNTIME_DEPLOY_MODE manual` | test/build만 자동, deploy 선택 실행 |
+| 로컬 개발 시작 | `ACTIVE_PROFILE=low-cost` 배포 완료 | `glab variable update RUNTIME_DEPLOY_MODE manual` | test/build 자동, migration 승인 대기 |
 | 통합 테스트 시작 | 필요한 runtime node `Ready` | 필요 시 `ACTIVE_PROFILE=low-cost`, 이후 mode를 `auto` 또는 `manual`로 설정 | 실제 cluster 배포 가능 |
 | HA 테스트 시작 | CP와 worker 3대 `Ready` | `ACTIVE_PROFILE=ha`를 MR로 반영 | 서비스별 3 replicas와 topology spread |
 | HA 테스트 종료 | 세 서비스를 먼저 축소해야 함 | `ACTIVE_PROFILE=low-cost` 배포 후 mode를 `manual`로 변경 | worker 종료 준비 완료 |
@@ -92,7 +92,8 @@ job이 자동 job으로 바뀌거나, 자동 job이 manual job으로 바뀌지�
 1. 필요한 EC2를 시작한다. HA profile이면 CP와 app-01/app-02/app-03을 모두 시작한다.
 2. `kubectl get nodes`로 필요한 node가 `Ready`인지 확인한다.
 3. `k3s/ACTIVE_PROFILE`이 원하는 `low-cost` 또는 `ha`인지 확인한다.
-4. `manual` 모드이면 각 서비스의 최신 적절한 deploy job을 실행한다.
+4. `manual` 모드이면 최신 적절한 pipeline의 `database-migrate` job을 실행한다.
+   migration이 성공하면 변경된 서비스의 deploy job이 자동 실행된다.
 5. `auto` 모드이면 이후 Dev merge부터 영향받은 서비스가 자동 배포된다.
 6. 배포 상태를 확인한다.
 
