@@ -16,6 +16,7 @@ from app.auth.context import RequestContext
 from app.auth.crypto import CredentialMeta, CryptoError, decrypt
 from app.clients import db, token_store
 from app.envelope import ErrorCode, ToolError
+from app.observability import register_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,9 @@ async def load_credentials(rc: RequestContext) -> KisCredentials:
         app_key = decrypt(row.app_key, meta, "app_key")
         app_secret = decrypt(row.secret_key, meta, "secret_key")
         cano = decrypt(row.cano_enc, meta, "cano_enc")
+        # 🔒 평문이 생긴 **즉시** 등록한다. 아래 검증이나 KIS 호출에서 예외가 나면
+        # 트레이스백에 이 값이 딸려 나올 수 있는데, 등록이 늦으면 그 줄을 못 막는다.
+        register_secrets(app_key, app_secret, cano)
     except CryptoError as e:
         # 🔒 code 만 남긴다. 평문·키·AAD 는 CryptoError 가 애초에 담지 않는다.
         logger.error("인증정보 복호화 실패: %s", e.code)
@@ -93,6 +97,8 @@ async def load_credentials(rc: RequestContext) -> KisCredentials:
     if not token:
         # Java 가 갱신 후 1회 재시도한다. MCP 는 토큰을 발급할 수 없다.
         raise ToolError(ErrorCode.AUTH_EXPIRED)
+    # 🔒 토큰도 24시간 유효하고 주문까지 낼 수 있다. 앱키와 같은 취급.
+    register_secrets(token)
 
     return KisCredentials(
         app_key=app_key,
