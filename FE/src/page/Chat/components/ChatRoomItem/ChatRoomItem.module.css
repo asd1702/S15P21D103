@@ -1,9 +1,8 @@
 .item {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
   width: 100%;
-  padding: var(--space-1);
+  padding: 6px var(--space-1);
   border: none;
   border-left: 2px solid transparent;
   border-radius: var(--radius-sm);
@@ -25,15 +24,6 @@
   border-left-color: var(--color-primary);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background-color: var(--color-surface);
-}
-
-.icon {
-  flex-shrink: 0;
-  color: var(--color-text-secondary);
-}
-
-.active .icon {
-  color: var(--color-primary);
 }
 
 .title {

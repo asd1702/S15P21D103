@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ChevronRight,
   Clock,
@@ -13,6 +14,9 @@ import ChatRoomItem from "../ChatRoomItem/ChatRoomItem";
 import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
+const SKELETON_ROWS = [1, 2, 3, 4, 5];
+const VISIBLE_LIMIT = 10;
+
 const QUICK_START = [
   { icon: LineChart, label: "오늘의 시장" },
   { icon: Clock, label: "내 투자 현황" },
@@ -20,21 +24,43 @@ const QUICK_START = [
 
 interface ChatSidebarProps {
   rooms: ChatRoom[];
+  isLoading: boolean;
+  error: string;
+  onRetry: () => void;
   activeChatId: number | null;
   onSelectRoom: (chatId: number) => void;
+  onNewChat: () => void;
   onCollapse: () => void;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  onResizeStart: () => void;
+  onResizeKeyDown: (event: React.KeyboardEvent) => void;
 }
 
 export default function ChatSidebar({
   rooms,
+  isLoading,
+  error,
+  onRetry,
   activeChatId,
   onSelectRoom,
+  onNewChat,
   onCollapse,
+  width,
+  minWidth,
+  maxWidth,
+  onResizeStart,
+  onResizeKeyDown,
 }: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_LIMIT);
+
+  const visibleRooms = rooms.slice(0, visibleCount);
+  const hasMore = rooms.length > visibleCount;
 
   return (
-    <aside className={style.sidebar}>
+    <aside className={style.sidebar} style={{ width }}>
       <div className={style.header}>
         <div className={style.brand}>
           <img className={style.logo} src={logo} alt="" />
@@ -56,7 +82,7 @@ export default function ChatSidebar({
         </div>
       </div>
 
-      <button type="button" className={style.newChat}>
+      <button type="button" className={style.newChat} onClick={onNewChat}>
         <Plus size={18} />
         새 대화
       </button>
@@ -80,12 +106,25 @@ export default function ChatSidebar({
       <section className={style.recentSection} aria-label="최근 대화">
         <p className={style.sectionLabel}>최근 대화</p>
 
-        {rooms.length === 0 ? (
+        {isLoading ? (
+          <ul className={style.list} aria-label="불러오는 중">
+            {SKELETON_ROWS.map((row) => (
+              <li key={row} className={style.skeleton} />
+            ))}
+          </ul>
+        ) : error ? (
+          <div className={style.errorBox}>
+            <p className={style.errorText}>{error}</p>
+            <button type="button" className={style.retryButton} onClick={onRetry}>
+              다시 시도
+            </button>
+          </div>
+        ) : rooms.length === 0 ? (
           <p className={style.emptyState}>아직 대화가 없어요.</p>
         ) : (
           <>
             <ul className={style.list}>
-              {rooms.map((room) => (
+              {visibleRooms.map((room) => (
                 <ChatRoomItem
                   key={room.chatId}
                   room={room}
@@ -95,9 +134,15 @@ export default function ChatSidebar({
               ))}
             </ul>
 
-            <button type="button" className={style.moreButton}>
-              더 보기
-            </button>
+            {hasMore && (
+              <button
+                type="button"
+                className={style.moreButton}
+                onClick={() => setVisibleCount((count) => count + VISIBLE_LIMIT)}
+              >
+                더 보기
+              </button>
+            )}
           </>
         )}
       </section>
@@ -114,6 +159,19 @@ export default function ChatSidebar({
         </span>
         <ChevronRight className={style.userChevron} size={16} />
       </button>
+
+      <div
+        className={style.resizeHandle}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="사이드바 너비 조절"
+        aria-valuenow={width}
+        aria-valuemin={minWidth}
+        aria-valuemax={maxWidth}
+        tabIndex={0}
+        onMouseDown={onResizeStart}
+        onKeyDown={onResizeKeyDown}
+      />
     </aside>
   );
 }
