@@ -25,11 +25,9 @@ public class IbsController {
     }
 
     @PostMapping
-    public ApiResponse<Boolean> validIbs(
-            @RequestBody AccountRegist accountRegist,
-            Authentication authentication
-    ){
+    public ApiResponse<Boolean> validIbs(@RequestBody AccountRegist accountRegist, Authentication authentication){
         Long userId = Long.parseLong(authentication.getName());
 
+        return ApiResponse.ok(true);
     }
 }

@@ -34,15 +34,14 @@ public class SecurityConfig {
 
             "/api/v1/auth/google",
             "/api/v1/auth/refresh",
-<<<<<<< HEAD
-            "/api/v1/ibs/**"
-=======
+
+            "/api/v1/ibs/**",
+
             "/api/v1/auth/logout",
 
             "/",
             "/actuator/health",
             "/actuator/health/**"
->>>>>>> e628e5e2257034b55a4de35f807d2a3586dd412a
     };
 //    Cors Bean등록
     @Bean
