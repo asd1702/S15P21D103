@@ -41,6 +41,13 @@ def request_context():
     return RequestContext(user_id="u1", env="demo", trace_id="trace-1")
 
 
+def guardrail_for(intent: OrderIntent):
+    async def guardrail_node(state):
+        return {"order_intent": intent, "order_missing_slots": ()}
+
+    return guardrail_node
+
+
 def test_graph_compiles_with_feature_nodes():
     graph = build_graph(router=general_router)
     nodes = graph.get_graph().nodes
@@ -49,6 +56,8 @@ def test_graph_compiles_with_feature_nodes():
         "router",
         "general_agent",
         "order_agent",
+        "order_guardrail",
+        "order_guardrail_reply",
         "order_tools",
         "stock_analysis_agent",
         "stock_analysis_tools",
@@ -76,6 +85,35 @@ async def test_general_graph_appends_response(monkeypatch):
     assert result["iteration"] == 1
     assert result["route"] == "general"
     assert fake.calls[0][0].type == "system"
+
+
+async def test_order_guardrail_stops_incomplete_order_before_agent(monkeypatch):
+    intent = OrderIntent(
+        kind="CREATE",
+        origin_utterance="삼성전자 매수해줘",
+        stock="삼성전자",
+        side="BUY",
+    )
+
+    async def incomplete_order_guardrail(state):
+        return {
+            "order_intent": intent,
+            "order_missing_slots": ("quantity", "order_type"),
+        }
+
+    fake = FakeLLM()
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+    graph = build_graph(router=order_router, order_guardrail=incomplete_order_guardrail)
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="삼성전자 매수해줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == (
+        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가)."
+    )
+    assert fake.calls == []
 
 
 async def test_feature_agent_calls_only_bound_tool_and_returns_to_agent(monkeypatch):
@@ -150,7 +188,21 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
     )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([create_order_draft], router=order_router)
+    graph = build_graph(
+        [create_order_draft],
+        router=order_router,
+        order_guardrail=guardrail_for(
+            OrderIntent(
+                kind="CREATE",
+                origin_utterance="삼성전자 1주를 1000원에 매수해줘",
+                stock="삼성전자",
+                side="BUY",
+                quantity=1,
+                order_type="LIMIT",
+                price=1000,
+            )
+        ),
+    )
     result = await graph.ainvoke(
         {
             "messages": [HumanMessage(content="삼성전자 1주를 1000원에 매수해줘")],
@@ -199,7 +251,20 @@ async def test_failed_order_draft_returns_to_agent_without_confirmation(monkeypa
     )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([create_order_draft], router=order_router)
+    graph = build_graph(
+        [create_order_draft],
+        router=order_router,
+        order_guardrail=guardrail_for(
+            OrderIntent(
+                kind="CREATE",
+                origin_utterance="삼성전자 10주 매수해줘",
+                stock="삼성전자",
+                side="BUY",
+                quantity=10,
+                order_type="MARKET",
+            )
+        ),
+    )
     result = await graph.ainvoke(
         {
             "messages": [HumanMessage(content="삼성전자 10주 매수해줘")],
@@ -282,7 +347,21 @@ async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeyp
     )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([create_order_draft], router=order_router)
+    graph = build_graph(
+        [create_order_draft],
+        router=order_router,
+        order_guardrail=guardrail_for(
+            OrderIntent(
+                kind="CREATE",
+                origin_utterance=utterance,
+                stock="삼성전자",
+                side="SELL",
+                quantity="ALL",
+                order_type="LIMIT",
+                price=1000,
+            )
+        ),
+    )
     result = await graph.ainvoke(
         {
             "messages": [HumanMessage(content=utterance)],
@@ -329,7 +408,16 @@ async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):
     fake = FakeLLM([AIMessage(content="주문 내역이 없습니다.")])
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([create_order_draft, get_order_history], router=order_router)
+    graph = build_graph(
+        [create_order_draft, get_order_history],
+        router=order_router,
+        order_guardrail=guardrail_for(
+            OrderIntent(
+                kind="HISTORY",
+                origin_utterance="오늘 주문 내역 보여줘",
+            )
+        ),
+    )
     await graph.ainvoke(
         {
             "messages": [HumanMessage(content="오늘 주문 내역 보여줘")],
