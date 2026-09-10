@@ -1,5 +1,7 @@
 """기능별 그래프 구조와 Tool 루프 테스트."""
 
+from typing import Literal
+
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -161,6 +163,103 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
     assert result["approval"].approval_id == "approval-1"
     assert result["approval"].order_type == "LIMIT"
     assert result["messages"][-1].text == "주문 승인안을 만들었습니다."
+
+
+async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeypatch):
+    captured_args = None
+
+    @tool
+    def create_order_draft(
+        symbol: str,
+        side: Literal["BUY", "SELL"],
+        qty: int | None = None,
+        full_sell: bool = False,
+        order_type: Literal["LIMIT", "MARKET"] = "LIMIT",
+        price: int | None = None,
+        origin_utterance: str = "",
+    ) -> dict:
+        """주문 승인안을 만든다."""
+        nonlocal captured_args
+        captured_args = {
+            "symbol": symbol,
+            "side": side,
+            "qty": qty,
+            "full_sell": full_sell,
+            "order_type": order_type,
+            "price": price,
+            "origin_utterance": origin_utterance,
+        }
+        return {
+            "ok": True,
+            "data": {
+                "approvalId": "approval-full-sell",
+                "env": "demo",
+                "symbol": symbol,
+                "name": "삼성전자",
+                "side": side,
+                # 실제 수량은 MCP가 sellableQty로 확정한다.
+                "qty": 8,
+                "orderType": order_type,
+                "price": price,
+                "estimatedAmount": 8000,
+                "isFullSell": full_sell,
+                "expiresAt": "2026-09-07T12:03:00+09:00",
+                "warnings": ["보유 종목 전량(8주)을 매도합니다."],
+            },
+        }
+
+    utterance = "삼성전자 보유분 다 1000원 지정가로 팔아줘"
+    fake = FakeLLM(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "create_order_draft",
+                        "args": {
+                            "symbol": "005930",
+                            "side": "SELL",
+                            "full_sell": True,
+                            "order_type": "LIMIT",
+                            "price": 1000,
+                            "origin_utterance": utterance,
+                        },
+                        "id": "call-full-sell",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content="전량 매도 승인안을 만들었습니다."),
+        ]
+    )
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+
+    graph = build_graph([create_order_draft], router=order_router)
+    result = await graph.ainvoke(
+        {
+            "messages": [HumanMessage(content=utterance)],
+            "iteration": 0,
+            "approval": None,
+        },
+        context=request_context(),
+    )
+
+    assert captured_args == {
+        "symbol": "005930",
+        "side": "SELL",
+        "qty": None,
+        "full_sell": True,
+        "order_type": "LIMIT",
+        "price": 1000,
+        "origin_utterance": utterance,
+    }
+    assert result["approval"].qty == 8
+    assert result["approval"].is_full_sell is True
+    assert result["approval"].warnings == ["보유 종목 전량(8주)을 매도합니다."]
+    system_prompt = fake.calls[0][0].text
+    assert 'side="SELL", full_sell=true' in system_prompt
+    assert 'qty="ALL"은 유효한 Tool 인자가 아닙니다.' in system_prompt
+    assert "전량 매수는 지원하지 않으므로" in system_prompt
 
 
 async def test_checkpointer_keeps_thread_history(monkeypatch):
