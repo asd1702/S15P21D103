@@ -63,7 +63,7 @@ async def create_order_draft(
 
     # --- 가드가 가장 먼저다 (명세 검증순서 ①②) ---
     # 킬스위치가 켜져 있으면 KIS를 부르기도 전에 막는다.
-    check_killswitch()
+    await check_killswitch()
     check_whitelist(symbol)
     # 장이 닫혀 있으면 어차피 KIS 가 거절한다. 먼저 걸러야 LLM 이
     # "일시적 오류"로 얼버무리지 않고 휴장이라고 정확히 말한다.

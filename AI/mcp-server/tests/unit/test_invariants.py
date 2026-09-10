@@ -74,9 +74,14 @@ def test_모든_에러코드에_기본_메시지가_있다() -> None:
 # --- 가드 ---------------------------------------------------------------
 
 
-def test_킬스위치가_켜지면_주문이_막힌다() -> None:
+async def test_킬스위치가_켜지면_주문이_막힌다() -> None:
+    """환경변수만으로 막힌다. Redis 를 부르기 전에 걸린다.
+
+    💰 Redis 가 없어도 이 테스트가 통과해야 한다 — 환경변수 킬스위치가
+    외부 의존성 없이 동작한다는 뜻이다.
+    """
     with pytest.raises(ToolError) as e:
-        check_killswitch()
+        await check_killswitch()
     assert e.value.code is ErrorCode.TRADING_DISABLED
 
 
