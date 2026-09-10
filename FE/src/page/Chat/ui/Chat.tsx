@@ -1,8 +1,15 @@
 import { useState } from "react";
-import { ArrowRight, Mic, PanelLeftOpen, Plus, SendHorizontal } from "lucide-react";
+import {
+  ArrowRight,
+  Mic,
+  PanelLeftOpen,
+  Plus,
+  SendHorizontal,
+} from "lucide-react";
 import logo from "../../../assets/logo.svg";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
 import { useChatRooms } from "../hooks/useChatRooms";
+import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -20,6 +27,14 @@ export default function Chat() {
   const [draft, setDraft] = useState("");
 
   const { rooms, isLoading, error, retry } = useChatRooms();
+  const {
+    width,
+    isResizing,
+    startResize,
+    handleKeyDown,
+    MIN_WIDTH,
+    MAX_WIDTH,
+  } = useSidebarWidth();
 
   const startNewChat = () => {
     setActiveChatId(null);
@@ -27,7 +42,7 @@ export default function Chat() {
   };
 
   return (
-    <div className={style.page}>
+    <div className={`${style.page} ${isResizing ? style.resizing : ""}`}>
       {isSidebarOpen ? (
         <ChatSidebar
           rooms={rooms}
@@ -38,6 +53,11 @@ export default function Chat() {
           onSelectRoom={setActiveChatId}
           onNewChat={startNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
+          width={width}
+          minWidth={MIN_WIDTH}
+          maxWidth={MAX_WIDTH}
+          onResizeStart={startResize}
+          onResizeKeyDown={handleKeyDown}
         />
       ) : (
         <button
@@ -46,7 +66,7 @@ export default function Chat() {
           aria-label="사이드바 열기"
           onClick={() => setIsSidebarOpen(true)}
         >
-          <PanelLeftOpen size={18} />
+          <PanelLeftOpen size={20} />
         </button>
       )}
 
@@ -60,8 +80,12 @@ export default function Chat() {
             </p>
 
             <div className={style.composer}>
-              <button type="button" className={style.composerIcon} aria-label="첨부">
-                <Plus size={20} />
+              <button
+                type="button"
+                className={style.composerIcon}
+                aria-label="첨부"
+              >
+                <Plus size={22} />
               </button>
               <span className={style.composerDivider} />
               <input
@@ -71,8 +95,12 @@ export default function Chat() {
                 placeholder="사달라에게 투자 관련 요청을 말해보세요"
                 aria-label="투자 관련 요청 입력"
               />
-              <button type="button" className={style.composerIcon} aria-label="음성 입력">
-                <Mic size={20} />
+              <button
+                type="button"
+                className={style.composerIcon}
+                aria-label="음성 입력"
+              >
+                <Mic size={22} />
               </button>
               <button
                 type="button"
@@ -80,11 +108,9 @@ export default function Chat() {
                 aria-label="전송"
                 disabled={draft.trim() === ""}
               >
-                <SendHorizontal size={18} />
+                <SendHorizontal size={20} />
               </button>
             </div>
-
-            <p className={style.notice}>주문은 최종 확인 후 전송돼요.</p>
 
             <ul className={style.suggestions}>
               {SUGGESTIONS.map((suggestion) => (
@@ -95,18 +121,21 @@ export default function Chat() {
                     onClick={() => setDraft(suggestion)}
                   >
                     <span className={style.suggestionText}>{suggestion}</span>
-                    <ArrowRight className={style.suggestionArrow} size={16} />
+                    <ArrowRight className={style.suggestionArrow} size={18} />
                   </button>
                 </li>
               ))}
             </ul>
 
             <p className={style.footerNote}>
-              사달라는 투자 판단을 돕는 정보와 준비를 제공해요.
+              사달라는 투자 정보와 주식 매매를 돕는 서비스입니다.
+              <br />
+              매매를 권유하거나 강요하지 않으며, 투자 판단과 책임은 본인에게
+              있습니다.
             </p>
           </div>
         ) : (
-          <p className={style.placeholder}>대화 화면은 준비 중이에요.</p>
+          <p className={style.placeholder}>대화 화면은 준비 중입니다.</p>
         )}
       </main>
     </div>

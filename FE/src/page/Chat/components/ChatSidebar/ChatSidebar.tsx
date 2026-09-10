@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ChevronRight,
   Clock,
@@ -14,6 +15,7 @@ import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
 const SKELETON_ROWS = [1, 2, 3, 4, 5];
+const VISIBLE_LIMIT = 10;
 
 const QUICK_START = [
   { icon: LineChart, label: "오늘의 시장" },
@@ -29,6 +31,11 @@ interface ChatSidebarProps {
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
   onCollapse: () => void;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  onResizeStart: () => void;
+  onResizeKeyDown: (event: React.KeyboardEvent) => void;
 }
 
 export default function ChatSidebar({
@@ -40,11 +47,20 @@ export default function ChatSidebar({
   onSelectRoom,
   onNewChat,
   onCollapse,
+  width,
+  minWidth,
+  maxWidth,
+  onResizeStart,
+  onResizeKeyDown,
 }: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_LIMIT);
+
+  const visibleRooms = rooms.slice(0, visibleCount);
+  const hasMore = rooms.length > visibleCount;
 
   return (
-    <aside className={style.sidebar}>
+    <aside className={style.sidebar} style={{ width }}>
       <div className={style.header}>
         <div className={style.brand}>
           <img className={style.logo} src={logo} alt="" />
@@ -108,7 +124,7 @@ export default function ChatSidebar({
         ) : (
           <>
             <ul className={style.list}>
-              {rooms.map((room) => (
+              {visibleRooms.map((room) => (
                 <ChatRoomItem
                   key={room.chatId}
                   room={room}
@@ -118,9 +134,15 @@ export default function ChatSidebar({
               ))}
             </ul>
 
-            <button type="button" className={style.moreButton}>
-              더 보기
-            </button>
+            {hasMore && (
+              <button
+                type="button"
+                className={style.moreButton}
+                onClick={() => setVisibleCount((count) => count + VISIBLE_LIMIT)}
+              >
+                더 보기
+              </button>
+            )}
           </>
         )}
       </section>
@@ -137,6 +159,19 @@ export default function ChatSidebar({
         </span>
         <ChevronRight className={style.userChevron} size={16} />
       </button>
+
+      <div
+        className={style.resizeHandle}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="사이드바 너비 조절"
+        aria-valuenow={width}
+        aria-valuemin={minWidth}
+        aria-valuemax={maxWidth}
+        tabIndex={0}
+        onMouseDown={onResizeStart}
+        onKeyDown={onResizeKeyDown}
+      />
     </aside>
   );
 }
