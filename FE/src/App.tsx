@@ -4,6 +4,7 @@ import Layout from "./layout/Layout";
 import Main from "./page/Main/ui/Main";
 import Login from "./page/Login/ui/Login";
 import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
+import Chat from "./page/Chat/ui/Chat";
 
 function App() {
   useEffect(() => {
@@ -54,9 +55,11 @@ function App() {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/auth/google/callback" element={<OAuthCallback />} />
         </Route>
+
+        <Route path="/login" element={<Login />} />
+        <Route path="/auth/google/callback" element={<OAuthCallback />} />
+        <Route path="/chat" element={<Chat />} />
       </Routes>
     </>
   );
