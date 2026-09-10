@@ -57,6 +57,7 @@ def test_graph_compiles_with_feature_nodes():
         "insight_agent",
         "insight_tools",
         "capture_order_approval",
+        "order_confirmation",
         "iteration_limit",
     } <= set(nodes)
 
@@ -145,7 +146,6 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
                     }
                 ],
             ),
-            AIMessage(content="주문 승인안을 만들었습니다."),
         ]
     )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
@@ -162,7 +162,56 @@ async def test_order_tool_result_is_captured_as_approval(monkeypatch):
 
     assert result["approval"].approval_id == "approval-1"
     assert result["approval"].order_type == "LIMIT"
-    assert result["messages"][-1].text == "주문 승인안을 만들었습니다."
+    assert result["messages"][-1].text == (
+        "삼성전자 1주를 1,000원 지정가로 매수하는 주문을 준비했습니다. "
+        "내용을 확인한 뒤 승인해 주세요."
+    )
+    assert len(fake.calls) == 1
+
+
+async def test_failed_order_draft_returns_to_agent_without_confirmation(monkeypatch):
+    @tool
+    def create_order_draft(symbol: str, qty: int) -> dict:
+        """주문 승인안을 만든다."""
+        return {
+            "ok": False,
+            "error": {
+                "code": "INSUFFICIENT_FUNDS",
+                "message": "주문 가능 금액이 부족합니다.",
+            },
+        }
+
+    fake = FakeLLM(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "create_order_draft",
+                        "args": {"symbol": "005930", "qty": 10},
+                        "id": "call-failed-order",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content="주문 가능 금액이 부족합니다."),
+        ]
+    )
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+
+    graph = build_graph([create_order_draft], router=order_router)
+    result = await graph.ainvoke(
+        {
+            "messages": [HumanMessage(content="삼성전자 10주 매수해줘")],
+            "iteration": 0,
+            "approval": None,
+        },
+        context=request_context(),
+    )
+
+    assert result.get("approval") is None
+    assert result["messages"][-1].text == "주문 가능 금액이 부족합니다."
+    assert len(fake.calls) == 2
 
 
 async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeypatch):
@@ -229,7 +278,6 @@ async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeyp
                     }
                 ],
             ),
-            AIMessage(content="전량 매도 승인안을 만들었습니다."),
         ]
     )
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
@@ -256,6 +304,11 @@ async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeyp
     assert result["approval"].qty == 8
     assert result["approval"].is_full_sell is True
     assert result["approval"].warnings == ["보유 종목 전량(8주)을 매도합니다."]
+    assert result["messages"][-1].text == (
+        "보유 중인 삼성전자 8주를 1,000원 지정가로 전량 매도하는 주문을 "
+        "준비했습니다. 내용을 확인한 뒤 승인해 주세요."
+    )
+    assert len(fake.calls) == 1
     system_prompt = fake.calls[0][0].text
     assert 'side="SELL", full_sell=true' in system_prompt
     assert 'qty="ALL"은 유효한 Tool 인자가 아닙니다.' in system_prompt
