@@ -47,6 +47,14 @@ SUPPORTED_CRYPTO_VERSIONS: Final = frozenset({1})
 
 AAD_PREFIX: Final = "kis-credentials"
 AAD_VERSION: Final = "1"
+
+# 💰 AAD 의 마지막 자리(field)는 **DB 컬럼명이 아니라 프로토콜 상수다.** 역할은
+# 도메인 분리 — 앱키 암호문을 시크릿 자리에 바꿔 끼우는 걸 막는다. 셋이 서로
+# 다르기만 하면 되고, 값이 컬럼명과 같았던 건 우연이었다.
+#
+# 2026-09-11 에 BE 가 컬럼을 encrypted_app_key 등으로 바꿨지만 이 라벨은 그대로다.
+# 따라 바꾸면 인터옵 벡터·Java 구현·기존 암호문이 전부 무효가 되고, **다음 rename
+# 때 또 깨진다.** 컬럼명 ↔ 내부 이름 매핑은 app/clients/db.py 의 SELECT 한 곳이다.
 FIELDS: Final = frozenset({"app_key", "secret_key", "cano_enc"})
 
 # key_id 는 v1, v2 … 형식만 허용한다. "V1", "v01", 공백은 거부한다.

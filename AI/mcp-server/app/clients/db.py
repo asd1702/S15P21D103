@@ -25,9 +25,16 @@ logger = logging.getLogger(__name__)
 # LLM 이 제공한 값을 소유권 근거로 삼지 않기 위해서다. user_id 는 헤더에서 온다.
 #
 # LIMIT 2 인 이유는 아래 fetch_account() 주석 참조.
+#
+# 💰 **DB 컬럼명 → 내부 이름 매핑은 이 SELECT 한 곳에서만 한다.** 컬럼명은 BE 가
+# 정하고 바뀔 수 있다(2026-09-11 에 한 번 바뀌었다). 내부 이름(`AccountRow`,
+# `CredentialMeta`)과 **AAD 라벨은 컬럼명과 무관한 우리 상수**라 따라 바뀌지 않는다.
+# 여기서 갈라 두면 다음 rename 때도 이 파일만 고친다.
 _SELECT_ACCOUNT = """
-    SELECT account_id, user_id, ib_id, environment, acnt_prdt_cd,
-           app_key, secret_key, cano_enc, crypto_version, key_id
+    SELECT account_id, user_id, ib_id,
+           trading_environment, account_product_code,
+           encrypted_app_key, encrypted_secret_key, encrypted_account_number,
+           encryption_format_version, encryption_key_id
       FROM accounts
      WHERE user_id = %(user_id)s
      ORDER BY account_id
@@ -138,11 +145,11 @@ async def fetch_account(user_id: int) -> AccountRow | None:
         account_id=r["account_id"],
         user_id=r["user_id"],
         ib_id=r["ib_id"],
-        environment=r["environment"],
-        acnt_prdt_cd=r["acnt_prdt_cd"],
-        app_key=_to_bytes(r["app_key"]),
-        secret_key=_to_bytes(r["secret_key"]),
-        cano_enc=_to_bytes(r["cano_enc"]),
-        crypto_version=r["crypto_version"],
-        key_id=r["key_id"],
+        environment=r["trading_environment"],
+        acnt_prdt_cd=r["account_product_code"],
+        app_key=_to_bytes(r["encrypted_app_key"]),
+        secret_key=_to_bytes(r["encrypted_secret_key"]),
+        cano_enc=_to_bytes(r["encrypted_account_number"]),
+        crypto_version=r["encryption_format_version"],
+        key_id=r["encryption_key_id"],
     )

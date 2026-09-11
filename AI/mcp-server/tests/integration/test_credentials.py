@@ -97,8 +97,9 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
             crypto_version=1,
         )
         await w.execute(
-            "INSERT INTO accounts (user_id, ib_id, environment, acnt_prdt_cd,"
-            " app_key, secret_key, cano_enc, crypto_version, key_id, created_at, updated_at)"
+            "INSERT INTO accounts (user_id, ib_id, trading_environment, account_product_code,"
+            " encrypted_app_key, encrypted_secret_key, encrypted_account_number,"
+            " encryption_format_version, encryption_key_id, created_at, updated_at)"
             " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), now())",
             (
                 user_id,
