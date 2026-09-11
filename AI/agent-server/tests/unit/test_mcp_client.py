@@ -1,6 +1,7 @@
 """MCP Tool 계약과 요청 헤더 테스트."""
 
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from langchain_core.tools import StructuredTool
@@ -10,6 +11,7 @@ from mcp.types import CallToolResult, TextContent
 from app.clients.mcp import (
     FEATURE_TOOL_NAMES,
     ORDER_INTENT_TOOL_NAMES,
+    PORTFOLIO_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
@@ -19,7 +21,7 @@ from app.clients.mcp import (
     tools_for_order_intent,
     validate_tool_contract,
 )
-from app.graph.state import RequestContext
+from app.graph.state import PortfolioIntentKind, RequestContext
 
 
 def fake_tool(name: str) -> StructuredTool:
@@ -66,6 +68,24 @@ def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
     assert {tool.name for tool in selected} == expected_names
     if intent_kind != "CREATE" and intent_kind is not None:
         assert "create_order_draft" not in {tool.name for tool in selected}
+
+
+@pytest.mark.parametrize(
+    ("intent_kind", "expected_names"),
+    [
+        ("BALANCE", frozenset({"get_account_balance"})),
+        ("HOLDINGS", frozenset({"get_holdings"})),
+        ("ANALYSIS", frozenset({"analyze_portfolio"})),
+        ("UNKNOWN", frozenset()),
+    ],
+)
+def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_names):
+    assert PORTFOLIO_INTENT_TOOL_NAMES[intent_kind] == expected_names
+    assert expected_names <= FEATURE_TOOL_NAMES["portfolio"]
+
+
+def test_every_portfolio_intent_kind_has_tool_mapping():
+    assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
 
 
 async def test_runtime_context_is_injected_as_headers():

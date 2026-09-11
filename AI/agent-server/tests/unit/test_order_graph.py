@@ -45,7 +45,7 @@ def make_approval() -> OrderApproval:
     [
         ("order", "order_guardrail"),
         ("general", "general_agent"),
-        ("portfolio", "portfolio_agent"),
+        ("portfolio", "portfolio_guardrail"),
     ],
 )
 def test_feature_route_selects_expected_entry_node(route, expected):

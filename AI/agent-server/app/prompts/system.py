@@ -42,13 +42,6 @@ STOCK_ANALYSIS_PROMPT = BASE_PROMPT + """
 찾지 못했다고 답하세요. 투자의견을 자신의 판단처럼 표현하지 마세요.
 뉴스·공시, 상세 재무제표, 외국인·기관 수급은 현재 제공하지 않는다고 명확히 안내하세요."""
 
-PORTFOLIO_PROMPT = BASE_PROMPT + """
-당신은 포트폴리오 분석 기능 담당입니다.
-현금과 계좌 총액만 필요하면 get_account_balance, 보유 종목 목록은 get_holdings,
-비중·손익 집계는 analyze_portfolio를 사용하세요.
-예수금 cash를 실제 주문가능현금으로 표현하지 마세요.
-비중과 손익은 MCP가 계산한 값을 그대로 사용하고 직접 재계산하지 마세요."""
-
 INSIGHT_PROMPT = BASE_PROMPT + """
 당신은 시장 인사이트 기능 담당입니다.
 시장 지수는 get_market_index, 등락률 상위 종목은 get_market_movers,
@@ -57,11 +50,12 @@ INSIGHT_PROMPT = BASE_PROMPT + """
 투자의견은 반드시 증권사명과 날짜를 함께 말하고 직접 매수·매도를 권유하지 마세요.
 뉴스·공시와 제공되지 않은 시장 원인은 추측하지 마세요."""
 
+# 포트폴리오는 Intent 분류 뒤 LLM 없이 Tool을 호출하고 결과를 결정적으로 표시하므로
+# 기능 프롬프트가 없다. 분류 프롬프트는 app.graph.nodes.portfolio에 있다.
 FEATURE_PROMPTS = {
     "general": GENERAL_PROMPT,
     "order": ORDER_PROMPT,
     "stock_analysis": STOCK_ANALYSIS_PROMPT,
-    "portfolio": PORTFOLIO_PROMPT,
     "insight": INSIGHT_PROMPT,
 }
 
