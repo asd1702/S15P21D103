@@ -3,9 +3,58 @@
 값은 전부 환경변수 또는 `.env` 에서 온다. 키를 소스에 적지 않는다.
 """
 
+import os
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(".env")
+
+# 🔒 `.env` 에서 `os.environ` 으로 옮길 이름의 접두어. **이것만** 옮긴다.
+#
+# 💰 `app/auth/crypto.py` 의 `load_key()` 는 `os.environ` 에서 직접 읽는다 —
+# 이름이 `APPKEY_ENC_KEY_` + key_id 로 **동적이라** pydantic-settings 가 필드로
+# 잡을 수 없기 때문이다. 그런데 pydantic-settings 는 `.env` 를 자기 필드로만
+# 읽고 `os.environ` 에 넣지 않는다. 그래서 `.env.example` 이 안내하는 대로 키를
+# `.env` 에 적어도 `load_key()` 가 못 찾고 `KEY_NOT_FOUND` 가 난다.
+#
+# 운영(k8s Secret)은 진짜 환경변수라 이 경로를 타지 않는다. **로컬 전용 보정이다.**
+_KEY_PREFIX = "APPKEY_ENC_KEY_"
+
+
+def _load_keys_from_env_file(path: Path = ENV_FILE) -> None:
+    """🔒 `.env` 의 암호화 키를 `os.environ` 으로 옮긴다.
+
+    **접두어가 맞는 줄만 옮긴다.** `.env` 를 통째로 넣으면 `KIS_APPKEY` 같은 값이
+    환경변수가 되어 이 프로세스가 띄우는 **모든 자식 프로세스에 상속된다.**
+    노출 면적을 넓힐 이유가 없다.
+
+    **이미 있는 환경변수는 덮지 않는다.** 운영에서 Secret 으로 주입한 값이
+    레포에 남은 `.env` 에 밀리면 안 된다.
+    """
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:  # pragma: no cover - 권한·깨진 파일
+        return
+
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name = name.strip()
+        if not name.startswith(_KEY_PREFIX) or name in os.environ:
+            continue
+        # 따옴표로 감싼 값도 받는다. 🔒 값을 로그에 찍지 않는다.
+        value = value.strip().strip("'\"")
+        if value:
+            os.environ[name] = value
+
+
+_load_keys_from_env_file()
 
 
 class Settings(BaseSettings):

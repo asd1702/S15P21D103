@@ -142,12 +142,26 @@ def test_시세_매핑() -> None:
 
 
 def test_거래정지_판정() -> None:
-    """iscd_stat_cls_code 없이 세 필드로 판정한다."""
+    """임시정지·정리매매만 거래정지다."""
     out = load("inquire_price_005930")["output"]
 
     assert to_quote({**out, "temp_stop_yn": "Y"}, "005930")["isHalted"]
     assert to_quote({**out, "sltr_yn": "Y"}, "005930")["isHalted"]
-    assert to_quote({**out, "mang_issu_cls_code": "Y"}, "005930")["isHalted"]
+
+
+def test_관리종목은_거래정지가_아니다() -> None:
+    """💰 관리종목은 거래된다. 거래정지로 합치면 실제 보유 종목을 팔 수 없다.
+
+    2026-09-11 실측 — CMG제약(058820)이 mang_issu_cls_code='Y' 인데 이 계좌가
+    09-07 에 사고 팔아 둘 다 체결됐다. 이 테스트는 원래 반대로(관리종목→정지)
+    단정하고 있었고, 실연동 첫날 create_order_draft 가 TRADING_HALTED 를 내면서
+    드러났다. **isAdminIssue 로 따로 내려가고 드래프트가 경고를 붙인다.**
+    """
+    out = load("inquire_price_005930")["output"]
+    q = to_quote({**out, "mang_issu_cls_code": "Y"}, "005930")
+
+    assert q["isHalted"] is False
+    assert q["isAdminIssue"] is True
 
 
 def test_매수가능수량은_미수없는수량이다() -> None:

@@ -65,9 +65,12 @@ async def create_order_draft(
     # 킬스위치가 켜져 있으면 KIS를 부르기도 전에 막는다.
     await check_killswitch()
     check_whitelist(symbol)
+    # 💰 클라이언트 생성이 가드보다 **뒤다.** 실연동에서 이게 DB·Redis 를 왕복하므로,
+    # 킬스위치가 켜진 요청은 아무 외부 자원도 건드리지 않고 끝나야 한다.
+    client = await get_kis_client(rc)
     # 장이 닫혀 있으면 어차피 KIS 가 거절한다. 먼저 걸러야 LLM 이
     # "일시적 오류"로 얼버무리지 않고 휴장이라고 정확히 말한다.
-    await check_market_open()
+    await check_market_open(client)
 
     if full_sell:
         qty = None
@@ -76,7 +79,6 @@ async def create_order_draft(
     if not full_sell and (qty is None or qty <= 0):
         raise ToolError(ErrorCode.INVALID_QTY)
 
-    client = get_kis_client()
     quote = to_quote((await client.inquire_price(symbol)).get("output") or {}, symbol)
 
     # --- 종목 상태 ---
@@ -93,6 +95,12 @@ async def create_order_draft(
     # --- 가격 (LIMIT 만) ---
     tick = quote["tickSize"] or fallback_tick_size(quote["price"])
     warnings: list[str] = []
+
+    # 💰 관리종목은 막지 않고 **경고한다.** 거래는 되지만 상장폐지 위험이 있는
+    # 종목이라 사용자가 알고 결정해야 한다. 막아 버리면 실제 보유 종목을 팔 수도
+    # 없게 된다 — 이 계좌가 관리종목(CMG제약)을 실제로 들고 있어서 드러났다.
+    if quote["isAdminIssue"]:
+        warnings.append("관리종목입니다. 상장폐지 위험이 있어 주의가 필요합니다.")
 
     if order_type == "LIMIT":
         if price is None or price <= 0:
@@ -287,7 +295,7 @@ async def get_order_history(
 
     장이 닫혀 있어도 조회된다.
     """
-    extract_context(ctx)
+    rc = extract_context(ctx)
     days = max(1, min(days, 365))
     today = datetime.now(KST).date()
     start = (today - timedelta(days=days - 1)).strftime("%Y%m%d")
@@ -297,7 +305,8 @@ async def get_order_history(
     # 우리 PENDING 은 잔여 수량이 있는 주문(PARTIAL 포함)이므로, 위임했다가
     # 정의가 다르면 **미체결이 조용히 누락된다.** 주문 건수는 많지 않아
     # 전체를 받아 거르는 비용이 작다.
-    res = await get_kis_client().inquire_daily_ccld(start, today.strftime("%Y%m%d"), "00")
+    client = await get_kis_client(rc)
+    res = await client.inquire_daily_ccld(start, today.strftime("%Y%m%d"), "00")
     orders = [to_order(r) for r in (res.get("output1") or [])]
 
     if status == "FILLED":

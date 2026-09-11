@@ -14,6 +14,7 @@ from mcp.server.mcpserver import Context
 
 from app.auth import extract_context
 from app.clients import get_kis_client, master
+from app.clients.kis import KisClient
 from app.envelope import ErrorCode, ToolError, tool_envelope
 from app.server import mcp
 
@@ -49,8 +50,8 @@ def to_holding(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _balance() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    res = await get_kis_client().inquire_balance()
+async def _balance(client: KisClient) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    res = await client.inquire_balance()
     rows = res.get("output1") or []
     summary = (res.get("output2") or [{}])[0]
     return rows, summary
@@ -67,8 +68,8 @@ async def get_account_balance(ctx: Context) -> dict[str, Any]:
     주의: cash(예수금)와 실제 주문 가능 금액은 결제 주기 때문에 다르다.
     매수 가능 금액이 필요하면 get_orderable_qty 를 쓴다.
     """
-    extract_context(ctx)
-    _, s = await _balance()
+    rc = extract_context(ctx)
+    _, s = await _balance(await get_kis_client(rc))
     return {
         "cash": _i(s, "dnca_tot_amt"),
         "settlementD1": _i(s, "nxdy_excc_amt"),
@@ -92,8 +93,8 @@ async def get_holdings(ctx: Context) -> dict[str, Any]:
 
     보유 종목이 없으면 빈 목록을 반환한다. 오류가 아니다.
     """
-    extract_context(ctx)
-    rows, _ = await _balance()
+    rc = extract_context(ctx)
+    rows, _ = await _balance(await get_kis_client(rc))
     return {"holdings": [to_holding(r) for r in rows]}
 
 
@@ -113,11 +114,11 @@ async def get_orderable_qty(
     BUY 일 때 price(주문 단가)를 주면 그 가격 기준으로 수량을 계산한다.
     생략하면 현재가로 계산한다.
     """
-    extract_context(ctx)
-    client = get_kis_client()
+    rc = extract_context(ctx)
+    client = await get_kis_client(rc)
 
     if side == "SELL":
-        rows, _ = await _balance()
+        rows, _ = await _balance(await get_kis_client(rc))
         row = next((r for r in rows if r.get("pdno") == symbol), None)
         if row is None:
             raise ToolError(ErrorCode.INVALID_HOLDING)
@@ -153,8 +154,8 @@ async def analyze_portfolio(ctx: Context) -> dict[str, Any]:
 
     비중과 수익률은 서버가 계산해서 준다. 직접 계산하지 말고 받은 값을 그대로 쓴다.
     """
-    extract_context(ctx)
-    rows, s = await _balance()
+    rc = extract_context(ctx)
+    rows, s = await _balance(await get_kis_client(rc))
     holdings = [to_holding(r) for r in rows]
 
     cash = _i(s, "dnca_tot_amt")

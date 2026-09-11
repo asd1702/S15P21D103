@@ -97,8 +97,9 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
             crypto_version=1,
         )
         await w.execute(
-            "INSERT INTO accounts (user_id, ib_id, environment, acnt_prdt_cd,"
-            " app_key, secret_key, cano_enc, crypto_version, key_id, created_at, updated_at)"
+            "INSERT INTO accounts (user_id, ib_id, trading_environment, account_product_code,"
+            " encrypted_app_key, encrypted_secret_key, encrypted_account_number,"
+            " encryption_format_version, encryption_key_id, created_at, updated_at)"
             " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), now())",
             (
                 user_id,
@@ -115,11 +116,16 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
         await w.commit()
 
     r = token_store._redis()
+    # 💰 두 env 키를 **미리** 지운다. 로컬 개발용 시더(infra/seed_credentials.py)가
+    # 같은 키 공간에 실전 토큰을 심어 두는데, 그게 남아 있으면 아래 테스트가
+    # "real 에는 토큰이 없다"는 전제를 잃는다. 테스트가 환경에 따라 갈리면 안 된다.
+    token_keys = [token_store.token_key(env, user_id) for env in ("real", "demo")]
+    await r.delete(*token_keys, token_store.KILLSWITCH_KEY)
     await r.set(token_store.token_key("demo", user_id), "TEST-ACCESS-TOKEN", ex=60)
 
     yield {"user_id": user_id, "ib_id": ib_id, "meta": meta}
 
-    await r.delete(token_store.token_key("demo", user_id), token_store.KILLSWITCH_KEY)
+    await r.delete(*token_keys, token_store.KILLSWITCH_KEY)
     async with await psycopg.AsyncConnection.connect(settings.database_url) as w:
         await w.execute("TRUNCATE accounts, users, ibs RESTART IDENTITY CASCADE")
         await w.commit()
@@ -215,10 +221,18 @@ async def test_토큰이_없으면_AUTH_EXPIRED(wired: dict) -> None:
 
 
 async def test_토큰_키는_환경별로_갈린다(wired: dict) -> None:
-    """💰 실전 토큰을 모의 요청에 쓰는 사고를 키 레벨에서 막는다."""
+    """💰 실전 토큰을 모의 요청에 쓰는 사고를 키 레벨에서 막는다.
+
+    🔒 **토큰 값을 단정문에 넣지 않는다.** pytest 는 실패 시 비교 대상을 그대로
+    메시지에 찍는다. `assert token is None` 이 실패하면 **실제 토큰이 터미널·CI
+    로그에 통째로 남는다.** 한 번 실제로 그렇게 샜다. bool 로 좁혀서 단정한다.
+    """
     assert token_store.token_key("real", 1) != token_store.token_key("demo", 1)
-    assert await token_store.get_access_token("real", wired["user_id"]) is None
-    assert await token_store.get_access_token("demo", wired["user_id"]) is not None
+
+    has_real = await token_store.get_access_token("real", wired["user_id"]) is not None
+    has_demo = await token_store.get_access_token("demo", wired["user_id"]) is not None
+    assert has_real is False, "real 키에 토큰이 있다. 시더가 심은 게 남아 있는가?"
+    assert has_demo is True
 
 
 # --- 💰 킬스위치 ---------------------------------------------------------

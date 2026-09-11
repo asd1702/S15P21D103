@@ -16,11 +16,13 @@ KIS 가 주는 실패를 **"버그인지 장 마감인지" 구분할 수 없다.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from app.clients import get_kis_client
 from app.config import settings
 from app.envelope import ErrorCode, ToolError
+
+if TYPE_CHECKING:
+    from app.clients.kis import KisClient
 
 KST = timezone(timedelta(hours=9))
 
@@ -63,7 +65,7 @@ def is_market_open(rows: list[dict[str, Any]], now: datetime) -> bool:
     return open_day and MARKET_OPEN <= now.time() <= MARKET_CLOSE
 
 
-async def check_market_open() -> None:
+async def check_market_open(client: KisClient) -> None:
     """장이 닫혀 있으면 `MARKET_CLOSED`.
 
     실시간 시세·주문 경로에만 건다. 과거 시세·투자의견·계좌·주문내역은 장이
@@ -79,7 +81,7 @@ async def check_market_open() -> None:
     now = datetime.now(KST)
     key = now.strftime("%Y%m%d")
     if key not in _open_day_cache:
-        res = await get_kis_client().chk_holiday(key)
+        res = await client.chk_holiday(key)
         open_day = is_open_day(res.get("output") or [], now.date())
         _open_day_cache.clear()  # 날짜가 바뀌면 옛 항목은 필요 없다
         _open_day_cache[key] = now.weekday() < 5 if open_day is None else open_day

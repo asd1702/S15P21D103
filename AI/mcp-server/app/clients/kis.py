@@ -9,11 +9,21 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+import logging
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Protocol
+
+import httpx
 
 from app.config import settings
 from app.envelope import ErrorCode, ToolError
 from app.mocks import load
+
+if TYPE_CHECKING:
+    from app.auth.context import RequestContext
+    from app.auth.credentials import KisCredentials
+
+logger = logging.getLogger(__name__)
 
 
 class KisClient(Protocol):
@@ -74,9 +84,7 @@ class MockKisClient:
         if ccld_dvsn in ("01", "02"):
             filled = ccld_dvsn == "01"
             res["output1"] = [
-                r
-                for r in res["output1"]
-                if (int(r.get("tot_ccld_qty") or 0) > 0) is filled
+                r for r in res["output1"] if (int(r.get("tot_ccld_qty") or 0) > 0) is filled
             ]
         return res
 
@@ -121,52 +129,304 @@ class MockKisClient:
         return load("invest_opbysec_005930")
 
 
-class LiveKisClient:
-    """실제 KIS 호출. D+3~D+4에 채운다.
+# --- 실연동 ---------------------------------------------------------------
 
-    타임아웃 2.5s, 401 → AUTH_EXPIRED, 독립 호출은 asyncio.gather 로 병렬.
+QUOTATIONS = "/uapi/domestic-stock/v1/quotations"
+TRADING = "/uapi/domestic-stock/v1/trading"
+RANKING = "/uapi/domestic-stock/v1/ranking"
+
+# 실전 TR. 모의는 접두어가 다르다(TTTC→VTTC). 상수로 묶어 오타를 막는다.
+TR_PRICE = "FHKST01010100"
+TR_BALANCE = "TTTC8434R"
+TR_PSBL_ORDER = "TTTC8908R"
+TR_HOLIDAY = "CTCA0903R"
+TR_HISTORY = "FHKST03010100"
+TR_INDEX = "FHPUP02100000"
+TR_MOVERS = "FHPST01700000"
+TR_OPINION = "FHKST663400C0"
+# 💰 주문체결조회는 **조회 기간으로 TR 이 갈린다.** 3개월을 넘으면 뒤쪽이다.
+TR_CCLD_RECENT = "TTTC0081R"
+TR_CCLD_OLD = "CTSC9215R"
+CCLD_SPLIT_DAYS = 90
+
+# 💰 레이트리밋은 HTTP 429 가 아니라 **500 + msg_cd=EGW00201** 로 온다.
+# 상태 코드만 보면 UPSTREAM_ERROR(재시도 불가)로 잘못 매핑된다.
+MSG_RATE_LIMITED = "EGW00201"
+
+_http: httpx.AsyncClient | None = None
+
+
+def _http_client() -> httpx.AsyncClient:
+    """커넥션을 재사용한다. 요청마다 새로 만들면 TLS 핸드셰이크가 매번 붙는다."""
+    global _http
+    if _http is None:
+        _http = httpx.AsyncClient(
+            base_url=settings.kis_base_url,
+            timeout=settings.kis_timeout,
+            headers={"content-type": "application/json; charset=utf-8"},
+        )
+    return _http
+
+
+async def close_http() -> None:
+    global _http
+    if _http is not None:
+        await _http.aclose()
+        _http = None
+
+
+def ccld_tr(start: str) -> str:
+    """조회 시작일이 3개월을 넘으면 TR 이 갈린다.
+
+    💰 틀린 TR 을 쓰면 에러가 아니라 **빈 결과**가 온다. 사용자에게는 "주문 내역이
+    없습니다"로 보여서 버그를 알아챌 수 없다.
+    """
+    try:
+        days = (datetime.now().date() - datetime.strptime(start, "%Y%m%d").date()).days
+    except ValueError:
+        return TR_CCLD_RECENT
+    return TR_CCLD_RECENT if days <= CCLD_SPLIT_DAYS else TR_CCLD_OLD
+
+
+class LiveKisClient:
+    """실제 KIS 조회. **주문 API 는 부르지 않는다.**
+
+    🔒 예외에 URL 을 싣지 않는다. 계좌 관련 조회는 `CANO` 가 **쿼리 파라미터**로
+    들어가서, `raise_for_status()` 가 만드는 메시지에 계좌번호가 통째로 딸려
+    나온다. 그래서 상태 코드를 직접 보고 우리 예외로 바꾼다.
     """
 
+    def __init__(self, cred: KisCredentials) -> None:
+        self._cred = cred
+
+    def __repr__(self) -> str:  # pragma: no cover - 방어적
+        """🔒 자격증명을 들고 있으므로 기본 repr 을 쓰지 않는다."""
+        return f"LiveKisClient(environment={self._cred.environment!r})"
+
+    # --- HTTP -----------------------------------------------------------
+
+    def _headers(self, tr_id: str) -> dict[str, str]:
+        """🔒 이 dict 을 로그에 찍지 말 것.
+
+        `authorization` 은 httpx 가 `[secure]` 로 가려 주지만 `appkey`·`appsecret`
+        은 표준 헤더가 아니라 **평문으로 남는다.** 하필 KIS 가 앱키를 커스텀
+        헤더로 받는다.
+        """
+        return {
+            "authorization": f"Bearer {self._cred.access_token}",
+            "appkey": self._cred.app_key,
+            "appsecret": self._cred.app_secret,
+            "tr_id": tr_id,
+            "custtype": "P",
+        }
+
+    def _account(self) -> dict[str, str]:
+        return {"CANO": self._cred.cano, "ACNT_PRDT_CD": self._cred.acnt_prdt_cd}
+
+    async def _get(self, path: str, params: dict[str, str], tr_id: str) -> dict[str, Any]:
+        try:
+            res = await _http_client().get(path, params=params, headers=self._headers(tr_id))
+        except httpx.TimeoutException as e:
+            # 💰 조회는 재시도해도 되지만 RETRYABLE 에 넣지 않는다. 주문 경로가
+            # 같은 코드를 쓰는데, 주문은 접수 여부를 알 수 없어 재시도가 위험하다.
+            raise ToolError(ErrorCode.UPSTREAM_TIMEOUT) from e
+        except httpx.HTTPError as e:
+            # 🔒 예외 객체를 메시지에 넣지 않는다. 타입 이름만 남긴다.
+            logger.warning("KIS 연결 실패", extra={"trId": tr_id, "cause": type(e).__name__})
+            raise ToolError(ErrorCode.UPSTREAM_ERROR) from e
+
+        return self._parse(res, tr_id)
+
+    def _parse(self, res: httpx.Response, tr_id: str) -> dict[str, Any]:
+        """🔒 상태 코드와 tr_id 만 남긴다. URL·헤더·본문은 남기지 않는다."""
+        try:
+            body: dict[str, Any] = res.json()
+        except ValueError:
+            body = {}
+
+        msg_cd = str(body.get("msg_cd") or "")
+        # 💰 레이트리밋 판정이 상태 코드보다 **먼저**다. 500 으로 오기 때문이다.
+        if msg_cd == MSG_RATE_LIMITED:
+            raise ToolError(ErrorCode.RATE_LIMITED)
+        if res.status_code == 401:
+            # 토큰 갱신은 Java 몫이다. MCP 는 발급할 수 없다.
+            raise ToolError(ErrorCode.AUTH_EXPIRED)
+        if res.status_code == 403:
+            raise ToolError(ErrorCode.AUTH_FAILED)
+        if res.status_code >= 400:
+            logger.warning(
+                "KIS 오류 응답",
+                extra={"trId": tr_id, "status": res.status_code, "msgCd": msg_cd},
+            )
+            raise ToolError(ErrorCode.UPSTREAM_ERROR)
+
+        # rt_cd 는 HTTP 200 안에서 갈린다. "0" 만 정상이다.
+        if str(body.get("rt_cd") or "") != "0":
+            logger.warning(
+                "KIS 처리 실패",
+                extra={"trId": tr_id, "rtCd": body.get("rt_cd"), "msgCd": msg_cd},
+            )
+            raise ToolError(ErrorCode.UPSTREAM_ERROR)
+        return body
+
+    # --- 조회 -----------------------------------------------------------
+
     async def inquire_price(self, symbol: str) -> dict[str, Any]:
-        raise NotImplementedError("실연동은 D+3에 붙인다")
+        return await self._get(
+            f"{QUOTATIONS}/inquire-price",
+            {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": symbol},
+            TR_PRICE,
+        )
 
     async def inquire_balance(self) -> dict[str, Any]:
-        raise NotImplementedError("실연동은 D+4에 붙인다")
+        # 💰 연속조회 API 다. 지금은 첫 페이지만 읽는다 — 보유 종목이 많으면
+        # 뒷 페이지가 통째로 빠진다. 개발 계좌에선 재현되지 않는다.
+        return await self._get(
+            f"{TRADING}/inquire-balance",
+            {
+                **self._account(),
+                "AFHR_FLPR_YN": "N",
+                "OFL_YN": "",
+                "INQR_DVSN": "02",
+                "UNPR_DVSN": "01",
+                "FUND_STTL_ICLD_YN": "N",
+                "FNCG_AMT_AUTO_RDPT_YN": "N",
+                "PRCS_DVSN": "01",
+                "CTX_AREA_FK100": "",
+                "CTX_AREA_NK100": "",
+            },
+            TR_BALANCE,
+        )
 
     async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
-        raise NotImplementedError("실연동은 D+4에 붙인다")
+        return await self._get(
+            f"{TRADING}/inquire-psbl-order",
+            {
+                **self._account(),
+                "PDNO": symbol,
+                "ORD_UNPR": str(price),
+                "ORD_DVSN": "00",  # 지정가
+                "CMA_EVLU_AMT_ICLD_YN": "N",
+                "OVRS_ICLD_YN": "N",
+            },
+            TR_PSBL_ORDER,
+        )
 
     async def inquire_daily_ccld(
         self, start: str, end: str, ccld_dvsn: str = "00"
     ) -> dict[str, Any]:
-        # 💰 조회 기간으로 TR 이 갈린다. 3개월 이내 TTTC0081R / 이전 CTSC9215R.
-        #    분기가 없으면 오래된 내역이 조용히 안 나온다.
-        # 🔒 응답에 ctac_tlno·inqr_ip_addr·ordr_empno 가 들어 있다.
-        #    tool 응답에도 로그에도 싣지 않는다.
-        raise NotImplementedError("TTTC0081R / CTSC9215R · CCLD_DVSN · EXCG_ID_DVSN_CD=KRX")
+        """🔒 응답에 개인정보가 있다 — ctac_tlno·inqr_ip_addr·ordr_empno·ord_gno_brno.
 
-    # --- v1.2 시장 tool ---
-    # TR_ID·파라미터는 2026-09-04 실호출로 확인됐다. 조사 체크리스트 §11 참조.
-    # 💰 레이트리밋은 HTTP 429 가 아니라 500 + msg_cd=EGW00201 로 온다.
-    #    상태 코드만 보면 UPSTREAM_ERROR(재시도 불가)로 잘못 매핑된다.
+        **tool 응답에도 로그에도 싣지 않는다.** 매퍼가 화이트리스트라 통과하지
+        못하지만, 이 반환값을 통째로 찍는 코드를 새로 쓰면 그때 샌다.
+        """
+        return await self._get(
+            f"{TRADING}/inquire-daily-ccld",
+            {
+                **self._account(),
+                "INQR_STRT_DT": start,
+                "INQR_END_DT": end,
+                "SLL_BUY_DVSN_CD": "00",  # 전체
+                "CCLD_DVSN": ccld_dvsn,  # 00 전체 / 01 체결 / 02 미체결
+                "INQR_DVSN": "00",  # 역순 — 최신부터
+                "INQR_DVSN_3": "00",
+                "PDNO": "",
+                "ORD_GNO_BRNO": "",
+                "ODNO": "",
+                "INQR_DVSN_1": "",
+                "EXCG_ID_DVSN_CD": "KRX",
+                "CTX_AREA_FK100": "",
+                "CTX_AREA_NK100": "",
+            },
+            ccld_tr(start),
+        )
+
+    # --- v1.2 시장 tool -------------------------------------------------
 
     async def chk_holiday(self, base_date: str) -> dict[str, Any]:
-        raise NotImplementedError("CTCA0903R · BASS_DT")
+        return await self._get(
+            f"{QUOTATIONS}/chk-holiday",
+            {"BASS_DT": base_date, "CTX_AREA_NK": "", "CTX_AREA_FK": ""},
+            TR_HOLIDAY,
+        )
 
     async def inquire_daily_chart(
         self, symbol: str, start: str, end: str, period: str
     ) -> dict[str, Any]:
-        raise NotImplementedError("FHKST03010100 · J / 종목 / 시작·종료 / D|W|M|Y / 0")
+        return await self._get(
+            f"{QUOTATIONS}/inquire-daily-itemchartprice",
+            {
+                "FID_COND_MRKT_DIV_CODE": "J",
+                "FID_INPUT_ISCD": symbol,
+                "FID_INPUT_DATE_1": start,
+                "FID_INPUT_DATE_2": end,
+                "FID_PERIOD_DIV_CODE": period,  # D | W | M | Y
+                "FID_ORG_ADJ_PRC": "0",
+            },
+            TR_HISTORY,
+        )
 
     async def inquire_index_price(self, index_code: str) -> dict[str, Any]:
-        raise NotImplementedError("FHPUP02100000 · U / 0001 코스피 | 1001 코스닥")
+        # 💰 시장구분이 "J" 가 아니라 "U" 다. 지수는 종목이 아니다.
+        return await self._get(
+            f"{QUOTATIONS}/inquire-index-price",
+            {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": index_code},
+            TR_INDEX,
+        )
 
     async def fluctuation(self, market_code: str, sort_code: str) -> dict[str, Any]:
-        raise NotImplementedError("FHPST01700000 · 20170 / CNT_1=0 은 누적일수다")
+        return await self._get(
+            f"{RANKING}/fluctuation",
+            {
+                "FID_COND_MRKT_DIV_CODE": "J",
+                "FID_COND_SCR_DIV_CODE": "20170",
+                "FID_INPUT_ISCD": market_code,
+                "FID_RANK_SORT_CLS_CODE": sort_code,  # 0 상승 / 1 하락
+                # 💰 조회 건수가 아니라 **누적일수**다. 0 이 당일 기준.
+                "FID_INPUT_CNT_1": "0",
+                "FID_PRC_CLS_CODE": "0",
+                "FID_INPUT_PRICE_1": "",
+                "FID_INPUT_PRICE_2": "",
+                # 💰 최소 거래량 하한. 비우면 유동성 없는 종목이 1위로 올라온다.
+                "FID_VOL_CNT": "100000",
+                "FID_TRGT_CLS_CODE": "0" * 9,
+                "FID_TRGT_EXLS_CLS_CODE": "0" * 10,
+                "FID_DIV_CLS_CODE": "0",
+                "FID_RSFL_RATE1": "",
+                "FID_RSFL_RATE2": "",
+            },
+            TR_MOVERS,
+        )
 
     async def invest_opbysec(self, symbol: str, start: str, end: str) -> dict[str, Any]:
-        raise NotImplementedError("FHKST663400C0 · 16634 / DIV_CLS_CODE=0")
+        return await self._get(
+            f"{QUOTATIONS}/invest-opbysec",
+            {
+                "FID_COND_MRKT_DIV_CODE": "J",
+                "FID_COND_SCR_DIV_CODE": "16634",
+                "FID_INPUT_ISCD": symbol,
+                "FID_DIV_CLS_CODE": "0",
+                "FID_INPUT_DATE_1": start,
+                "FID_INPUT_DATE_2": end,
+            },
+            TR_OPINION,
+        )
 
 
-def get_kis_client() -> KisClient:
-    return MockKisClient() if settings.mcp_mode == "mock" else LiveKisClient()
+async def get_kis_client(rc: RequestContext) -> KisClient:
+    """Mock/실연동 분기. **여기 한 곳뿐이다.**
+
+    💰 tool 당 **한 번만** 부르고 결과를 재사용한다. 부를 때마다 DB·Redis 를
+    왕복한다. `create_order_draft` 처럼 KIS 를 여러 번 부르는 tool 은 특히 그렇다.
+
+    Mock 은 인증정보를 만들지 않는다 — 그래야 도커 없이 개발할 수 있다.
+    """
+    if settings.mcp_mode == "mock":
+        return MockKisClient()
+
+    # 지연 import. 최상단에서 하면 app.auth.credentials → app.clients → 이 모듈로
+    # 도는 경로가 생기는데, 지금은 app/clients/__init__.py 의 **줄 순서** 덕분에
+    # 겨우 성립한다. 그런 함정을 남기지 않는다.
+    from app.auth.credentials import load_credentials
+
+    return LiveKisClient(await load_credentials(rc))

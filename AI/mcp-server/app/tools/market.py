@@ -98,10 +98,11 @@ async def get_market_index(
     지수 등락률뿐 아니라 오른 종목 수와 내린 종목 수를 함께 준다.
     지수는 대형주에 끌려가므로 체감과 다를 때가 많고, 그 간극을 종목 수가 메운다.
     """
-    extract_context(ctx)
-    await check_market_open()
+    rc = extract_context(ctx)
+    client = await get_kis_client(rc)
+    await check_market_open(client)
 
-    res = await get_kis_client().inquire_index_price(_INDEX_CODE[index])
+    res = await client.inquire_index_price(_INDEX_CODE[index])
     out = res.get("output") or {}
     if isinstance(out, list):
         out = out[0] if out else {}
@@ -141,12 +142,13 @@ async def get_market_movers(
     등락률이 높다고 좋은 종목이라는 뜻은 아니다. 추천이 아니라 현재 시장에서
     움직임이 큰 종목 목록일 뿐이라고 설명한다.
     """
-    extract_context(ctx)
-    await check_market_open()
+    rc = extract_context(ctx)
+    client = await get_kis_client(rc)
+    await check_market_open(client)
 
     limit = max(1, min(limit, 30))
     sort_code = "1" if direction == "DOWN" else "0"
-    res = await get_kis_client().fluctuation(_MARKET_CODE[market], sort_code)
+    res = await client.fluctuation(_MARKET_CODE[market], sort_code)
 
     movers = [
         {
@@ -202,11 +204,12 @@ async def get_investment_opinion(
 
     장이 닫혀 있어도 조회된다.
     """
-    extract_context(ctx)
+    rc = extract_context(ctx)
     days = max(1, min(days, 365))
     limit = max(1, min(limit, 30))
 
-    res = await get_kis_client().invest_opbysec(symbol, _ymd(days), _ymd())
+    client = await get_kis_client(rc)
+    res = await client.invest_opbysec(symbol, _ymd(days), _ymd())
     rows = res.get("output") or []
     # KIS 가 최신순으로 주는 것으로 보이지만 기대지 않는다. 잘라내는 tool 에서
     # 정렬이 틀리면 **오래된 목표주가가 최신인 것처럼** 보인다.
