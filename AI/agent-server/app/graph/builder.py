@@ -20,15 +20,25 @@ from app.graph.nodes.guardrail import (
     order_guardrail_reply_node,
     should_block_order,
 )
+from app.graph.nodes.portfolio import (
+    portfolio_guardrail_node,
+    portfolio_guardrail_reply_node,
+    portfolio_result_guardrail_node,
+    portfolio_tool_call_node,
+    should_block_portfolio,
+)
 from app.graph.nodes.router import route_node
 from app.graph.state import Feature, GraphState, RequestContext
 
-FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "portfolio", "insight")
+# 포트폴리오는 LLM 없이 Intent별 Tool을 한 번만 호출하므로 ReAct 루프에서 제외한다.
+_REACT_FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "insight")
 
 
 def _route_to_agent(state: GraphState) -> str:
     if state["route"] == "order":
         return "order_guardrail"
+    if state["route"] == "portfolio":
+        return "portfolio_guardrail"
     return f"{state['route']}_agent"
 
 
@@ -53,6 +63,7 @@ def build_graph(
     *,
     router: Callable = route_node,
     order_guardrail: Callable = order_guardrail_node,
+    portfolio_guardrail: Callable = portfolio_guardrail_node,
     max_iterations: int | None = None,
 ) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
     """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
@@ -69,7 +80,13 @@ def build_graph(
     graph.add_node("order_guardrail", order_guardrail)
     graph.add_node("order_guardrail_reply", order_guardrail_reply_node)
 
-    for feature in ("stock_analysis", "portfolio", "insight"):
+    graph.add_node("portfolio_guardrail", portfolio_guardrail)
+    graph.add_node("portfolio_guardrail_reply", portfolio_guardrail_reply_node)
+    graph.add_node("portfolio_tool_call", portfolio_tool_call_node)
+    graph.add_node("portfolio_tools", ToolNode(grouped_tools["portfolio"]))
+    graph.add_node("portfolio_result_guardrail", portfolio_result_guardrail_node)
+
+    for feature in ("stock_analysis", "insight"):
         graph.add_node(
             f"{feature}_agent",
             create_agent_node(feature, grouped_tools[feature]),
@@ -88,8 +105,9 @@ def build_graph(
             "order_guardrail": "order_guardrail",
             **{
                 f"{feature}_agent": f"{feature}_agent"
-                for feature in ("stock_analysis", "portfolio", "insight")
+                for feature in ("stock_analysis", "insight")
             },
+            "portfolio_guardrail": "portfolio_guardrail",
         },
     )
     graph.add_edge("general_agent", END)
@@ -103,7 +121,20 @@ def build_graph(
     )
     graph.add_edge("order_guardrail_reply", END)
 
-    for feature in FEATURES:
+    graph.add_conditional_edges(
+        "portfolio_guardrail",
+        should_block_portfolio,
+        {
+            True: "portfolio_guardrail_reply",
+            False: "portfolio_tool_call",
+        },
+    )
+    graph.add_edge("portfolio_guardrail_reply", END)
+    graph.add_edge("portfolio_tool_call", "portfolio_tools")
+    graph.add_edge("portfolio_tools", "portfolio_result_guardrail")
+    graph.add_edge("portfolio_result_guardrail", END)
+
+    for feature in _REACT_FEATURES:
         agent_name = f"{feature}_agent"
         tool_name = f"{feature}_tools"
         graph.add_conditional_edges(
@@ -126,7 +157,7 @@ def build_graph(
         },
     )
     graph.add_edge("order_confirmation", END)
-    for feature in ("stock_analysis", "portfolio", "insight"):
+    for feature in ("stock_analysis", "insight"):
         graph.add_edge(f"{feature}_tools", f"{feature}_agent")
 
     graph.add_edge("iteration_limit", END)

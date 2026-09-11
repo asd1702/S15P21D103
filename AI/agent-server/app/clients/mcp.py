@@ -9,7 +9,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest, MCPToolCallResult
 
 from app.config import Settings, get_settings
-from app.graph.state import Feature, OrderIntentKind, RequestContext
+from app.graph.state import Feature, OrderIntentKind, PortfolioIntentKind, RequestContext
 from app.schemas import Env
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,15 @@ ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
             "search_stock",
         }
     ),
+}
+
+# 포트폴리오 수치는 서로 다른 의미를 가지므로 Intent마다 한 Tool만 호출한다.
+# UNKNOWN은 계좌 전체를 불필요하게 조회하지 않도록 Tool을 두지 않는다.
+PORTFOLIO_INTENT_TOOL_NAMES: dict[PortfolioIntentKind, frozenset[str]] = {
+    "BALANCE": frozenset({"get_account_balance"}),
+    "HOLDINGS": frozenset({"get_holdings"}),
+    "ANALYSIS": frozenset({"analyze_portfolio"}),
+    "UNKNOWN": frozenset(),
 }
 
 

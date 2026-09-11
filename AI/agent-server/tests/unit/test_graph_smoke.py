@@ -1,13 +1,19 @@
 """기능별 그래프 구조와 Tool 루프 테스트."""
 
+import json
 from typing import Literal
 
-from langchain_core.messages import AIMessage, HumanMessage
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
+from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
 from langgraph.checkpoint.memory import InMemorySaver
+from mcp.types import CallToolResult, TextContent
+from mcp.types import Tool as MCPTool
 
 from app.graph.builder import build_graph
-from app.graph.state import OrderIntent, RequestContext
+from app.graph.nodes.portfolio import PORTFOLIO_TOOL_REQUIRED_REPLY
+from app.graph.state import OrderIntent, PortfolioIntent, RequestContext
 
 
 class FakeLLM:
@@ -37,6 +43,10 @@ async def order_router(state):
     return {"route": "order"}
 
 
+async def portfolio_router(state):
+    return {"route": "portfolio"}
+
+
 def request_context():
     return RequestContext(user_id="u1", env="demo", trace_id="trace-1")
 
@@ -44,6 +54,13 @@ def request_context():
 def guardrail_for(intent: OrderIntent):
     async def guardrail_node(state):
         return {"order_intent": intent, "order_missing_slots": ()}
+
+    return guardrail_node
+
+
+def portfolio_guardrail_for(intent: PortfolioIntent):
+    async def guardrail_node(state):
+        return {"portfolio_intent": intent}
 
     return guardrail_node
 
@@ -61,14 +78,19 @@ def test_graph_compiles_with_feature_nodes():
         "order_tools",
         "stock_analysis_agent",
         "stock_analysis_tools",
-        "portfolio_agent",
+        "portfolio_guardrail",
+        "portfolio_guardrail_reply",
+        "portfolio_tool_call",
         "portfolio_tools",
+        "portfolio_result_guardrail",
         "insight_agent",
         "insight_tools",
         "capture_order_approval",
         "order_confirmation",
         "iteration_limit",
     } <= set(nodes)
+    # 포트폴리오는 LLM agent 없이 Intent에 대응하는 Tool을 결정적으로 호출한다.
+    assert "portfolio_agent" not in nodes
 
 
 async def test_general_graph_appends_response(monkeypatch):
@@ -149,6 +171,277 @@ async def test_feature_agent_calls_only_bound_tool_and_returns_to_agent(monkeypa
     assert result["messages"][-1].text == "현재가는 1,000원입니다."
     assert fake.bound_tool_names == ["get_stock_quote"]
     assert result["iteration"] == 2
+
+
+PORTFOLIO_BALANCE_DATA = {
+    "cash": 1000000,
+    "settlementD1": 1000000,
+    "settlementD2": 1000000,
+    "totalEvalAmount": 5000000,
+    "totalPurchaseAmount": 3800000,
+    "totalProfitLoss": 200000,
+    "netAssetAmount": 5000000,
+}
+PORTFOLIO_HOLDING = {
+    "symbol": "005930",
+    "name": "삼성전자",
+    "qty": 3,
+    "sellableQty": 2,
+    "avgPrice": 70000,
+    "currentPrice": 71000,
+    "evalAmount": 213000,
+    "profitLoss": 3000,
+    "profitLossRate": 1.43,
+}
+PORTFOLIO_ANALYSIS_DATA = {
+    "totalEvalAmount": 1000000,
+    "cash": 200000,
+    "cashRatio": 20.0,
+    "totalProfitLoss": 50000,
+    "totalProfitLossRate": 5.26,
+    "positions": [],
+    "topGainer": None,
+    "topLoser": None,
+    "positionCount": 0,
+}
+
+
+def forbid_agent_llm(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("포트폴리오 흐름은 agent LLM을 호출하면 안 된다")
+
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", fail)
+
+
+def portfolio_tools(calls: list[str]):
+    @tool
+    def get_account_balance() -> dict:
+        """계좌 잔고를 조회한다."""
+        calls.append("get_account_balance")
+        return {"ok": True, "data": PORTFOLIO_BALANCE_DATA}
+
+    @tool
+    def get_holdings() -> dict:
+        """보유 종목을 조회한다."""
+        calls.append("get_holdings")
+        return {"ok": True, "data": {"holdings": [PORTFOLIO_HOLDING]}}
+
+    @tool
+    def analyze_portfolio() -> dict:
+        """서버에서 계산한 포트폴리오 집계를 조회한다."""
+        calls.append("analyze_portfolio")
+        return {"ok": True, "data": PORTFOLIO_ANALYSIS_DATA}
+
+    return [get_account_balance, get_holdings, analyze_portfolio]
+
+
+class FakeMCPSession:
+    """langchain-mcp-adapters가 사용하는 ClientSession.call_tool만 흉내 낸다."""
+
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.calls: list[tuple[str, dict]] = []
+
+    async def call_tool(self, name, arguments, **kwargs):
+        self.calls.append((name, arguments))
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(self.payload, ensure_ascii=False))],
+            structuredContent=self.payload,
+        )
+
+
+def assert_tool_calls_are_answered(messages):
+    """tool_calls 바로 뒤에 각 호출의 ToolMessage가 이어지는지 확인한다."""
+    for index, message in enumerate(messages):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            call_ids = {call["id"] for call in message.tool_calls}
+            answers = messages[index + 1 : index + 1 + len(call_ids)]
+            assert all(isinstance(answer, ToolMessage) for answer in answers)
+            assert {answer.tool_call_id for answer in answers} == call_ids
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected_tool", "expected_text"),
+    [
+        (
+            PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘"),
+            "get_account_balance",
+            "예수금: 1,000,000원",
+        ),
+        (
+            PortfolioIntent(
+                kind="HOLDINGS", origin_utterance="삼성전자 몇 주야?", stock="삼성전자"
+            ),
+            "get_holdings",
+            "보유 3주 · 매도 가능 2주",
+        ),
+        (
+            PortfolioIntent(kind="ANALYSIS", origin_utterance="포트폴리오 분석해줘"),
+            "analyze_portfolio",
+            "현금 비중 20.0%",
+        ),
+    ],
+    ids=["balance", "holdings", "analysis"],
+)
+async def test_portfolio_graph_calls_intent_tool_once_without_agent_llm(
+    monkeypatch, intent, expected_tool, expected_text
+):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+    graph = build_graph(
+        portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content=intent.origin_utterance)], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert calls == [expected_tool]
+    assert expected_text in result["messages"][-1].text
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_portfolio_turns_keep_history_valid_for_next_llm_call(monkeypatch):
+    fake = FakeLLM([AIMessage(content="무엇을 더 도와드릴까요?")])
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+    routes = iter(["portfolio", "portfolio", "general"])
+    intents = iter(
+        [
+            PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘"),
+            PortfolioIntent(kind="ANALYSIS", origin_utterance="분석도 해줘"),
+        ]
+    )
+
+    async def scripted_router(state):
+        return {"route": next(routes)}
+
+    async def scripted_guardrail(state):
+        return {"portfolio_intent": next(intents)}
+
+    calls: list[str] = []
+    graph = build_graph(
+        portfolio_tools(calls),
+        InMemorySaver(),
+        router=scripted_router,
+        portfolio_guardrail=scripted_guardrail,
+    )
+    config = {"configurable": {"thread_id": "portfolio-thread"}}
+
+    replies = []
+    for utterance in ("잔고 알려줘", "분석도 해줘", "고마워"):
+        result = await graph.ainvoke(
+            {"messages": [HumanMessage(content=utterance)], "iteration": 0},
+            config=config,
+            context=request_context(),
+        )
+        replies.append(result["messages"][-1].text)
+
+    assert calls == ["get_account_balance", "analyze_portfolio"]
+    assert "예수금: 1,000,000원" in replies[0]
+    assert "현금 비중 20.0%" in replies[1]
+    assert replies[2] == "무엇을 더 도와드릴까요?"
+    # 이후 턴의 agent LLM이 받는 대화 기록이 메시지 순서 제약을 지켜야 한다.
+    [general_input] = fake.calls
+    history = general_input[1:]
+    assert_tool_calls_are_answered(history)
+    call_ids = [
+        call["id"]
+        for message in history
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
+    assert len(set(call_ids)) == 2
+
+
+async def test_unknown_portfolio_intent_stops_before_account_tool(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+    intent = PortfolioIntent(kind="UNKNOWN", origin_utterance="내 계좌 괜찮아?")
+    graph = build_graph(
+        portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="내 계좌 괜찮아?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert "계좌 잔고, 보유 종목 또는 포트폴리오 분석" in result["messages"][-1].text
+    assert calls == []
+    assert not any(
+        isinstance(message, AIMessage) and message.tool_calls for message in result["messages"]
+    )
+
+
+async def test_portfolio_graph_fails_closed_when_intent_tool_is_not_loaded(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    intent = PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘")
+    graph = build_graph(
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="잔고 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == PORTFOLIO_TOOL_REQUIRED_REPLY
+    assert_tool_calls_are_answered(result["messages"])
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_text"),
+    [
+        ({"ok": True, "data": {"holdings": [PORTFOLIO_HOLDING]}}, "삼성전자(005930)"),
+        (
+            {
+                "ok": False,
+                "error": {
+                    "code": "AUTH_EXPIRED",
+                    "message": "인증이 만료되었습니다. 잠시 후 다시 시도해 주세요.",
+                    "retryable": True,
+                },
+            },
+            "인증이 만료되었습니다. 잠시 후 다시 시도해 주세요.",
+        ),
+    ],
+    ids=["success", "error-envelope"],
+)
+async def test_portfolio_graph_renders_mcp_adapter_tool_result(
+    monkeypatch, payload, expected_text
+):
+    forbid_agent_llm(monkeypatch)
+    session = FakeMCPSession(payload)
+    holdings_tool = convert_mcp_tool_to_langchain_tool(
+        session,
+        MCPTool(
+            name="get_holdings",
+            description="보유 종목을 조회한다.",
+            inputSchema={"type": "object", "properties": {}},
+        ),
+    )
+    intent = PortfolioIntent(kind="HOLDINGS", origin_utterance="보유 종목 알려줘")
+    graph = build_graph(
+        [holdings_tool],
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="보유 종목 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert session.calls == [("get_holdings", {})]
+    # adapter는 MCP TextContent를 문자열이 아닌 텍스트 블록 목록으로 전달한다.
+    assert isinstance(result["messages"][-2].content, list)
+    assert expected_text in result["messages"][-1].text
 
 
 async def test_order_tool_result_is_captured_as_approval(monkeypatch):
