@@ -35,7 +35,6 @@ CREATE UNIQUE INDEX uk_users_email_active
 CREATE TABLE ibs (
                      ib_id   INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                      ib_name VARCHAR(20) NOT NULL,
-                     ib_name VARCHAR(20) NOT NULL,
                      CONSTRAINT uk_ibs_code UNIQUE (ib_code)
 );
 
