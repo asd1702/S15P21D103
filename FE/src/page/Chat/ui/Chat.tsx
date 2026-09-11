@@ -1,14 +1,12 @@
 import { useState } from "react";
-import {
-  ArrowRight,
-  Mic,
-  PanelLeftOpen,
-  Plus,
-  SendHorizontal,
-} from "lucide-react";
+import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
+import ChatComposer from "../components/ChatComposer/ChatComposer";
+import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
+import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
+import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
 
@@ -19,6 +17,16 @@ const SUGGESTIONS = [
   "삼성전자 5주 매수 준비해줘",
 ];
 
+const formatDateLabel = (isoString: string) => {
+  const date = new Date(isoString);
+
+  if (date.toDateString() === new Date().toDateString()) {
+    return "오늘";
+  }
+
+  return date.toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
+};
+
 export default function Chat() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(
     () => !window.matchMedia("(max-width: 768px)").matches,
@@ -26,7 +34,14 @@ export default function Chat() {
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
 
-  const { rooms, isLoading, error, retry } = useChatRooms();
+  const { rooms, isLoading, error, retry, addRoom } = useChatRooms();
+  const {
+    createRoom,
+    isCreating,
+    error: createError,
+    clearError,
+  } = useCreateChatRoom();
+  const { messages, addMessage } = useChatMessages(activeChatId);
   const {
     width,
     isResizing,
@@ -36,13 +51,39 @@ export default function Chat() {
     MAX_WIDTH,
   } = useSidebarWidth();
 
+  const activeRoom = rooms.find((room) => room.chatId === activeChatId);
+  const isAwaitingReply = messages[messages.length - 1]?.role === "user";
+
   const startNewChat = () => {
     setActiveChatId(null);
+    setDraft("");
+    clearError();
+  };
+
+  const submitNewChat = async () => {
+    const message = draft.trim();
+    const room = await createRoom(message);
+
+    if (!room) {
+      return;
+    }
+
+    addRoom({ chatId: room.chatId, chatTitle: room.chatTitle });
+    addMessage(room.chatId, {
+      role: "user",
+      content: message,
+      createdAt: new Date().toISOString(),
+    });
+    setActiveChatId(room.chatId);
     setDraft("");
   };
 
   return (
-    <div className={`${style.page} ${isResizing ? style.resizing : ""}`}>
+    <div
+      className={`${style.page} ${isResizing ? style.resizing : ""} ${
+        isSidebarOpen ? "" : style.sidebarClosed
+      }`}
+    >
       {isSidebarOpen ? (
         <ChatSidebar
           rooms={rooms}
@@ -70,7 +111,11 @@ export default function Chat() {
         </button>
       )}
 
-      <main className={style.main}>
+      <main
+        className={`${style.main} ${
+          activeChatId === null ? "" : style.mainConversation
+        }`}
+      >
         {activeChatId === null ? (
           <div className={style.newChat}>
             <img className={style.logo} src={logo} alt="" />
@@ -79,38 +124,20 @@ export default function Chat() {
               궁금한 시장 이야기부터 주문 준비까지, 편하게 말해보세요.
             </p>
 
-            <div className={style.composer}>
-              <button
-                type="button"
-                className={style.composerIcon}
-                aria-label="첨부"
-              >
-                <Plus size={22} />
-              </button>
-              <span className={style.composerDivider} />
-              <input
-                className={style.composerInput}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="사달라에게 투자 관련 요청을 말해보세요"
-                aria-label="투자 관련 요청 입력"
-              />
-              <button
-                type="button"
-                className={style.composerIcon}
-                aria-label="음성 입력"
-              >
-                <Mic size={22} />
-              </button>
-              <button
-                type="button"
-                className={style.sendButton}
-                aria-label="전송"
-                disabled={draft.trim() === ""}
-              >
-                <SendHorizontal size={20} />
-              </button>
-            </div>
+            <ChatComposer
+              className={style.newChatComposer}
+              value={draft}
+              onChange={setDraft}
+              onSubmit={submitNewChat}
+              placeholder="사달라에게 투자 관련 요청을 말해보세요"
+              isSubmitting={isCreating}
+            />
+
+            {createError && (
+              <p className={style.errorText} role="alert">
+                {createError}
+              </p>
+            )}
 
             <ul className={style.suggestions}>
               {SUGGESTIONS.map((suggestion) => (
@@ -119,6 +146,7 @@ export default function Chat() {
                     type="button"
                     className={style.suggestion}
                     onClick={() => setDraft(suggestion)}
+                    disabled={isCreating}
                   >
                     <span className={style.suggestionText}>{suggestion}</span>
                     <ArrowRight className={style.suggestionArrow} size={18} />
@@ -135,7 +163,77 @@ export default function Chat() {
             </p>
           </div>
         ) : (
-          <p className={style.placeholder}>대화 화면은 준비 중입니다.</p>
+          <section className={style.conversation}>
+            <header className={style.conversationHeader}>
+              <h1 className={style.conversationTitle}>
+                {activeRoom?.chatTitle}
+              </h1>
+              <div className={style.conversationActions}>
+                <button type="button" className={style.shareButton}>
+                  <Share size={18} />
+                  공유
+                </button>
+                <button
+                  type="button"
+                  className={style.moreButton}
+                  aria-label="더보기"
+                >
+                  <Ellipsis size={20} />
+                </button>
+              </div>
+            </header>
+
+            <div className={style.messages}>
+              <div className={style.messagesInner}>
+                {messages.length === 0 ? (
+                  <p className={style.emptyConversation}>
+                    아직 대화 내용이 없어요.
+                  </p>
+                ) : (
+                  <>
+                    <p className={style.dateDivider}>
+                      {formatDateLabel(messages[0].createdAt)}
+                    </p>
+                    <ul className={style.messageList}>
+                      {messages.map((message) => (
+                        <ChatMessageItem key={message.id} message={message} />
+                      ))}
+                    </ul>
+                    {isAwaitingReply && (
+                      <div className={style.pending} role="status">
+                        <img className={style.pendingLogo} src={logo} alt="" />
+                        <span className={style.pendingDots} aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span className={style.pendingText}>
+                          답변을 준비하고 있어요
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className={style.conversationFooter}>
+              <div className={style.conversationFooterInner}>
+                <ChatComposer
+                  value=""
+                  onChange={() => {}}
+                  onSubmit={() => {}}
+                  placeholder="추가로 궁금한 점을 말해보세요"
+                  disabled
+                />
+                <p className={style.conversationNote}>
+                  사달라는 투자 정보와 주식 매매를 돕는 서비스입니다. 매매를
+                  권유하거나 강요하지 않으며, 투자 판단과 책임은 본인에게
+                  있습니다.
+                </p>
+              </div>
+            </div>
+          </section>
         )}
       </main>
     </div>
