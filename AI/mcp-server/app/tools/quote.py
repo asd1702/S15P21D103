@@ -43,11 +43,16 @@ def to_quote(out: dict[str, Any], symbol: str) -> dict[str, Any]:
     if str(out.get("prdy_vrss_sign", "")) in _FALLING:
         change = -change
 
-    halted = (
-        out.get("temp_stop_yn") == "Y"
-        or out.get("sltr_yn") == "Y"
-        or (out.get("mang_issu_cls_code") or "N") != "N"
-    )
+    # 💰 관리종목(mang_issu_cls_code)은 **거래정지가 아니다.** 여기 넣으면 안 된다.
+    #
+    # 2026-09-11 실측 — CMG제약(058820)이 mang_issu_cls_code='Y', temp_stop_yn='N',
+    # iscd_stat_cls_code='51'(관리종목) 이었고, 이 계좌가 09-07 에 그 종목을 사고
+    # 팔아 **둘 다 체결**됐다. 합쳐 판정하면 실제로 거래되는 종목을 "거래가 정지된
+    # 종목입니다"로 막고, LLM 이 사용자에게 그렇게 말한다.
+    #
+    # 관리종목은 isAdminIssue 로 따로 내려가고 create_order_draft 가 경고를 붙인다.
+    # 막는 건 임시정지(temp_stop_yn)와 정리매매(sltr_yn)뿐이다.
+    halted = out.get("temp_stop_yn") == "Y" or out.get("sltr_yn") == "Y"
 
     return {
         "symbol": symbol,

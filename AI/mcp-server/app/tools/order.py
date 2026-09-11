@@ -96,6 +96,12 @@ async def create_order_draft(
     tick = quote["tickSize"] or fallback_tick_size(quote["price"])
     warnings: list[str] = []
 
+    # 💰 관리종목은 막지 않고 **경고한다.** 거래는 되지만 상장폐지 위험이 있는
+    # 종목이라 사용자가 알고 결정해야 한다. 막아 버리면 실제 보유 종목을 팔 수도
+    # 없게 된다 — 이 계좌가 관리종목(CMG제약)을 실제로 들고 있어서 드러났다.
+    if quote["isAdminIssue"]:
+        warnings.append("관리종목입니다. 상장폐지 위험이 있어 주의가 필요합니다.")
+
     if order_type == "LIMIT":
         if price is None or price <= 0:
             raise ToolError(ErrorCode.INVALID_PRICE, "지정가 주문은 가격이 필요합니다.")
