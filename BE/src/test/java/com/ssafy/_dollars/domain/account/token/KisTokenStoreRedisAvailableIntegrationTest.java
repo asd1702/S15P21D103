@@ -32,7 +32,7 @@ class KisTokenStoreRedisAvailableIntegrationTest {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-09-11T03:00:00Z"), SEOUL);
     private static final Long USER_ID = 987654321L;
     private static final Integer ACCOUNT_ID = 100;
-    private static final String KEY = "kis:token:v2:demo:987654321:100";
+    private static final String KEY = "kis:token:demo:987654321:100";
 
     private LettuceConnectionFactory connectionFactory;
     private StringRedisTemplate redisTemplate;

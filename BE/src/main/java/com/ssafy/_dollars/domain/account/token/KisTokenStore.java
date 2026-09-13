@@ -94,7 +94,7 @@ public class KisTokenStore {
         if (!"real".equals(tradingEnvironment) && !"demo".equals(tradingEnvironment)) {
             throw new IllegalArgumentException("trading environment must be real or demo");
         }
-        return "kis:token:v2:" + tradingEnvironment + ':' + userId + ':' + accountId;
+        return "kis:token:" + tradingEnvironment + ':' + userId + ':' + accountId;
     }
 
     private void validateToken(IbToken token) {

@@ -205,7 +205,7 @@ class AccountConnectionE2eIntegrationTest {
         assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(1);
         assertThat(KIS_STUB.balanceRequestCount()).isZero();
         assertThat(accountRepository.findByUserId(userId)).isEmpty();
-        assertThat(redisTemplate.keys("kis:token:v2:real:" + userId + ":*")).isEmpty();
+        assertThat(redisTemplate.keys("kis:token:real:" + userId + ":*")).isEmpty();
     }
 
     @Test
@@ -292,7 +292,7 @@ class AccountConnectionE2eIntegrationTest {
     }
 
     private String redisKey(Integer accountId) {
-        return "kis:token:v2:real:" + userId + ':' + accountId;
+        return "kis:token:real:" + userId + ':' + accountId;
     }
 
     private void assertDecrypted(Account account) {
