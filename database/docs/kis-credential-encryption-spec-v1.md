@@ -40,20 +40,20 @@
 | 저장 형식 | `IV || Ciphertext || Tag`, 구분자·길이 헤더 없음 |
 | DB 타입 | `BYTEA`, Base64 인코딩하지 않음 |
 | Base64 | 필요한 JSON·환경변수·테스트 표현에만 사용. 표준 알파벳, 패딩 유지, 줄바꿈 없음 |
-| 암호화 형식 버전 | `crypto_version = 1` |
-| 키 버전 | `key_id = v1`, `v2`, … |
+| 암호화 형식 버전 | DB `encryption_format_version = 1` |
+| 키 버전 | DB `encryption_key_id = v1`, `v2`, … |
 
-`||`는 SQL 연산을 실행하라는 뜻이 아니라 바이트 배열을 순서대로 이어 붙인다는 표기다. 암호화 형식 버전과 AES 키 버전은 서로 다르다. 키만 교체하면 `crypto_version`은 바뀌지 않는다.
+`||`는 SQL 연산을 실행하라는 뜻이 아니라 바이트 배열을 순서대로 이어 붙인다는 표기다. 암호화 형식 버전과 AES 키 버전은 서로 다르다. 키만 교체하면 `encryption_format_version`은 바뀌지 않는다.
 
 프로젝트 입력 한도는 앱키·시크릿 각각 UTF-8 기준 1~4096바이트로 정한다. 이는 KIS 공식 길이 주장이 아니라 비정상 대용량 입력을 막기 위한 서비스 한도다. 원본 앱키·시크릿을 자동으로 trim, 대소문자 변환, 유니코드 정규화하지 않는다. 복호화 시에도 strict UTF-8 디코딩을 사용한다.
 
 ## 3. 암호문 저장 규칙
 
-| 컬럼 | 평문 | 저장값 |
-|---|---|---|
-| `app_key` | KIS 앱키 문자열 | 개별 IV + 암호문 + 태그 |
-| `secret_key` | KIS 시크릿 문자열 | 개별 IV + 암호문 + 태그 |
-| `cano_enc` | 계좌번호 앞 8자리 문자열 | 개별 IV + 암호문 + 태그 |
+| DB 컬럼 | AAD field | 평문 | 저장값 |
+|---|---|---|---|
+| `encrypted_app_key` | `app_key` | KIS 앱키 문자열 | 개별 IV + 암호문 + 태그 |
+| `encrypted_secret_key` | `secret_key` | KIS 시크릿 문자열 | 개별 IV + 암호문 + 태그 |
+| `encrypted_account_number` | `cano_enc` | 계좌번호 앞 8자리 문자열 | 개별 IV + 암호문 + 태그 |
 
 - 세 컬럼을 각각 독립적으로 암호화한다. 한 행을 처음 저장할 때 AES-GCM 암호화는 총 3회다.
 - 같은 AES 키를 사용하는 모든 사용자·컬럼·갱신·서버 인스턴스에서 키/IV 조합이 재사용되지 않아야 한다.
@@ -72,7 +72,10 @@ ciphertext         = stored[12:-16]  # 설명용. AESGCM에는 태그를 포함�
 tag                = stored[-16:]
 ```
 
-암호문 전체 길이는 `평문 UTF-8 바이트 수 + 28`이다. `app_key`와 `secret_key`는 29~4124바이트, `cano_enc`는 정확히 36바이트다. 이 길이 검사는 인증 태그 검증을 대체하지 않는다.
+암호문 전체 길이는 `평문 UTF-8 바이트 수 + 28`이다. DB `encrypted_app_key`와
+`encrypted_secret_key`는 29~4124바이트, `encrypted_account_number`는 정확히
+36바이트다. AAD field 이름은 계속 `app_key`, `secret_key`, `cano_enc`를 사용한다.
+이 길이 검사는 인증 태그 검증을 대체하지 않는다.
 
 ## 4. 키 관리
 
@@ -120,6 +123,13 @@ AAD는 암호화하지 않지만 인증 태그에 연결되는 데이터다. 암
 kis-credentials|1|{user_id}|{ib_id}|{environment}|{acnt_prdt_cd}|{key_id}|{field}
 ```
 
+DB 컬럼은 AAD 표현과 의도적으로 다르다. `trading_environment` 값은 `environment`
+위치에, `account_product_code` 값은 `acnt_prdt_cd` 위치에,
+`encryption_key_id` 값은 `key_id` 위치에 넣는다. 암호문 DB 컬럼은 각각
+`encrypted_app_key` → `app_key`, `encrypted_secret_key` → `secret_key`,
+`encrypted_account_number` → `cano_enc`으로 대응한다. 이 AAD 문자열과 field
+discriminator는 DB rename으로 변경하지 않는다.
+
 | 요소 | 규칙 |
 |---|---|
 | 접두어 | 정확히 `kis-credentials` |
@@ -141,7 +151,7 @@ kis-credentials|1|2001|1|demo|01|v1|cano_enc
 ```
 
 - AAD를 JSON 직렬화하지 않는다. 위 문자열 포맷을 사용한다.
-- AAD는 별도 컬럼에 저장하지 않고 검증된 행 메타데이터와 대상 컬럼명으로 재구성한다.
+- AAD는 별도 컬럼에 저장하지 않고 검증된 행 메타데이터와 대상 field discriminator로 재구성한다.
 - AAD를 요청자나 LLM이 임의로 지정할 수 있게 하지 않는다.
 - Java는 암호화·복호화 모두 `updateAAD(aadBytes)`를 `doFinal()` 전에 호출한다. Python은 두 동작 모두 같은 `aadBytes`를 전달한다.
 - 한 행의 AAD 메타데이터를 바꾸려면 기존 값으로 먼저 복호화하고 새 값으로 세 필드를 모두 재암호화한다. 사용자 간 계좌 소유권 이전은 일반 수정 API로 허용하지 않는다.
@@ -164,12 +174,12 @@ AAD는 같은 키로 만든 암호문의 다른 행·컬럼으로의 단순 복�
 ## 6. 계좌번호와 거래 환경
 
 - 온보딩에서 계좌번호 앞 8자리와 계좌상품코드 뒤 2자리를 입력받는다. UI에서 `01234567-01` 형태로 받아 서버에서 나누어도 되지만, 구분자는 정해진 `-`만 허용한다. 임의 문자를 모두 제거해 유효한 입력으로 만들지 않는다.
-- `cano`는 ASCII 숫자 8자리로 검증한 후 `cano_enc`에 암호화한다. 정수 변환하지 않는다.
-- `acnt_prdt_cd`는 ASCII 숫자 2자리로 저장한다. 누락 시 임의로 `01`을 채우지 않는다.
+- `cano`는 ASCII 숫자 8자리로 검증한 후 `encrypted_account_number`에 암호화한다. 정수 변환하지 않는다.
+- `account_product_code`는 ASCII 숫자 2자리로 저장한다. 누락 시 임의로 `01`을 채우지 않는다.
 - `01`은 종합계좌 코드지만 모든 KIS 계좌의 코드가 `01`인 것은 아니다. 서비스가 지원하는 상품코드를 별도로 검증한다.
-- `environment`는 `real` / `demo`를 사용하며 누락을 거부한다. 실전 호출 실패 시 모의, 모의 실패 시 실전으로 자동 전환하지 않는다.
+- `trading_environment`는 `real` / `demo`를 사용하며 누락을 거부한다. 실전 호출 실패 시 모의, 모의 실패 시 실전으로 자동 전환하지 않는다.
 - KIS 도메인·TR_ID·토큰 캐시 구분은 이 환경값에 따라 서버의 고정 설정에서 선택한다. 사용자 입력 URL로 요청하지 않는다.
-- KIS 호출 시 `cano_enc` 복호화 결과를 `CANO`, 평문 `acnt_prdt_cd`를 `ACNT_PRDT_CD`에 전달한다.
+- KIS 호출 시 `encrypted_account_number` 복호화 결과를 `CANO`, 평문 `account_product_code`를 `ACNT_PRDT_CD`에 전달한다.
 - DB의 계좌번호 암호화와 HTTPS는 각각 저장·전송 보호다. 요청에 계좌번호가 필요하다는 사실은 DB 평문 저장의 근거가 아니다.
 - 계좌번호 평문을 DB의 별도 보조 컬럼에 중복 저장하지 않는다. 응답 화면에서는 필요 시 서버가 마스킹한 표시값만 제공한다.
 - 랜덤 IV 암호문에 UNIQUE 제약을 걸어도 같은 계좌의 중복 등록을 막을 수 없다. 중복 등록 정책은 별도 설계하며 본 명세에는 검색용 해시를 추가하지 않는다.
@@ -184,14 +194,14 @@ CREATE TABLE accounts (
     user_id         BIGINT      NOT NULL,
     ib_id           INTEGER     NOT NULL,
 
-    environment     VARCHAR(4)  NOT NULL,
-    acnt_prdt_cd    VARCHAR(2)  NOT NULL,
+    trading_environment       VARCHAR(4)  NOT NULL,
+    account_product_code      VARCHAR(2)  NOT NULL,
 
-    app_key         BYTEA       NOT NULL,
-    secret_key      BYTEA       NOT NULL,
-    cano_enc        BYTEA       NOT NULL,
-    crypto_version  SMALLINT    NOT NULL DEFAULT 1,
-    key_id          VARCHAR(32) NOT NULL,
+    encrypted_app_key          BYTEA       NOT NULL,
+    encrypted_secret_key       BYTEA       NOT NULL,
+    encrypted_account_number   BYTEA       NOT NULL,
+    encryption_format_version  SMALLINT    NOT NULL DEFAULT 1,
+    encryption_key_id          VARCHAR(32) NOT NULL,
 
     created_at      TIMESTAMP   NOT NULL,
     updated_at      TIMESTAMP   NOT NULL,
@@ -199,19 +209,22 @@ CREATE TABLE accounts (
     CONSTRAINT ck_accounts_positive_ids
         CHECK (user_id > 0 AND ib_id > 0),
     CONSTRAINT ck_accounts_environment
-        CHECK (environment IN ('real', 'demo')),
+        CHECK (trading_environment IN ('real', 'demo')),
     CONSTRAINT ck_accounts_product_code
-        CHECK (acnt_prdt_cd ~ '^[0-9]{2}$'),
+        CHECK (account_product_code ~ '^[0-9]{2}$'),
     CONSTRAINT ck_accounts_crypto_version
-        CHECK (crypto_version = 1),
+        CHECK (encryption_format_version = 1),
     CONSTRAINT ck_accounts_key_id
-        CHECK (key_id ~ '^v[1-9][0-9]{0,30}$'),
+        CHECK (encryption_key_id ~ '^v[1-9][0-9]{0,30}$'),
     CONSTRAINT ck_accounts_app_key_length
-        CHECK (octet_length(app_key) BETWEEN 29 AND 4124),
+        CHECK (octet_length(encrypted_app_key) BETWEEN 29 AND 4124),
     CONSTRAINT ck_accounts_secret_key_length
-        CHECK (octet_length(secret_key) BETWEEN 29 AND 4124),
+        CHECK (octet_length(encrypted_secret_key) BETWEEN 29 AND 4124),
     CONSTRAINT ck_accounts_cano_length
-        CHECK (octet_length(cano_enc) = 36),
+        CHECK (octet_length(encrypted_account_number) = 36),
+
+    CONSTRAINT uk_accounts_user
+        UNIQUE (user_id),
 
     CONSTRAINT fk_accounts_user
         FOREIGN KEY (user_id) REFERENCES users (user_id)
@@ -221,7 +234,6 @@ CREATE TABLE accounts (
         ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE INDEX idx_accounts_user ON accounts (user_id);
 CREATE INDEX idx_accounts_ib ON accounts (ib_id);
 ```
 
@@ -230,8 +242,8 @@ CREATE INDEX idx_accounts_ib ON accounts (ib_id);
 | 구분 | 변경 |
 |---|---|
 | 삭제 | `key_iv` — 기존 데이터 전환 완료 후 제거 |
-| 유지하되 내부 형식 변경 | `app_key`, `secret_key` — 각자 IV 포함 |
-| 추가 | `key_id`, `crypto_version`, `cano_enc`, `acnt_prdt_cd`, `environment` |
+| rename | `app_key`, `secret_key`, `cano_enc` → `encrypted_*`; 메타데이터도 명확한 이름으로 변경 |
+| 제약 | 사용자당 정확히 한 accounts 행: `UNIQUE (user_id)` |
 
 `ON UPDATE CASCADE`는 원본과의 구조적 호환을 위해 유지했지만 AAD에 쓰는 ID를 운영 중 변경해도 된다는 뜻은 아니다. 사용자·증권사·계좌 PK를 불변으로 취급한다. 향후 암호화 형식 버전을 추가할 때는 CHECK 제약과 양쪽 구현을 함께 변경한다.
 
@@ -241,7 +253,7 @@ CREATE INDEX idx_accounts_ib ON accounts (ib_id);
 
 1. 로그인 사용자와 요청 권한을 검증한다. `user_id`는 요청 본문을 신뢰하지 않고 인증 컨텍스트에서 얻는다.
 2. KIS 증권사 설정, 거래 환경, 상품코드, 앱키·시크릿 및 계좌번호를 검증한다. 필요한 KIS 연결 검증은 거래를 발생시키지 않는 방법을 사용한다.
-3. 현재 `key_id`와 `crypto_version = 1`을 확정한다.
+3. 현재 `encryption_key_id`와 `encryption_format_version = 1`을 확정한다.
 4. 각 컬럼별 AAD와 새로운 IV를 사용해 세 필드를 암호화한다. **AAD 구성요소가 전부 INSERT 이전에 정해지므로 행 ID를 미리 잡을 필요가 없다.**
 5. 세 암호문과 모든 메타데이터를 한 트랜잭션으로 저장한다. `account_id`는 DB가 채운다. 시간값은 기존 Auditing 정책에 맞게 채운다.
 6. 응답에는 계좌 참조 ID와 허용된 표시값만 반환한다. 평문 키·암호문·AES 키를 반환하지 않는다.
@@ -251,13 +263,15 @@ AAD에 `account_id`가 없으므로 **ID를 미리 예약할 필요가 없다.**
 
 ```sql
 INSERT INTO public.accounts (
-    user_id, ib_id, environment, acnt_prdt_cd,
-    app_key, secret_key, cano_enc, crypto_version, key_id,
+    user_id, ib_id, trading_environment, account_product_code,
+    encrypted_app_key, encrypted_secret_key, encrypted_account_number,
+    encryption_format_version, encryption_key_id,
     created_at, updated_at
 )
 VALUES (
-    :user_id, :ib_id, :environment, :acnt_prdt_cd,
-    :app_key, :secret_key, :cano_enc, :crypto_version, :key_id,
+    :user_id, :ib_id, :trading_environment, :account_product_code,
+    :encrypted_app_key, :encrypted_secret_key, :encrypted_account_number,
+    :encryption_format_version, :encryption_key_id,
     :created_at, :updated_at
 );
 ```
@@ -272,7 +286,7 @@ VALUES (
 
 1. 서버가 검증한 호출자 신원으로 계좌 접근 권한을 확인한다.
 2. `WHERE account_id = :account_id AND user_id = :authenticated_user_id` 조건으로 한 행의 암호문과 메타데이터를 함께 조회한다. LLM이 제공한 `user_id`를 소유권 근거로 삼지 않는다.
-3. 지원 버전·메타데이터·암호문 길이를 검증하고 `key_id`를 키 맵에서 조회한다.
+3. 지원 버전·메타데이터·암호문 길이를 검증하고 `encryption_key_id`를 키 맵에서 조회한다. AAD를 만들 때는 이 값을 기존 `key_id` 위치에 사용한다.
 4. DB 바이트 값을 `bytes`로 정규화한다. 드라이버가 `memoryview`를 반환하면 `bytes(value)`로 변환한다. `BYTEA`에 `base64.b64decode()`를 적용하지 않는다.
 5. 각 컬럼의 AAD를 재구성하고 IV/CT+Tag를 분리해 복호화한다.
 6. 태그 검증 완료 후 strict UTF-8 디코딩과 계좌번호 8자리 검증을 수행한다.
