@@ -46,6 +46,7 @@ class AccountConnectionServiceTest {
 
     private static final Long USER_ID = 2001L;
     private static final Integer IB_ID = 1;
+    private static final Integer ACCOUNT_ID = 100;
     private static final String ENVIRONMENT = "demo";
     private static final String PRODUCT_CODE = "01";
     private static final String APP_KEY = "test-app-key";
@@ -100,6 +101,7 @@ class AccountConnectionServiceTest {
         given(accountService.register(
                 USER_ID, IB_ID, ENVIRONMENT, PRODUCT_CODE, APP_KEY, SECRET_KEY, ACCOUNT_NUMBER
         )).willReturn(account);
+        given(account.getAccountId()).willReturn(ACCOUNT_ID);
         given(account.getIbId()).willReturn(IB_ID);
         given(account.getTradingEnvironment()).willReturn(ENVIRONMENT);
         given(redisTokenCacheResilienceExecutor.execute(any())).willAnswer(invocation -> {
@@ -108,10 +110,12 @@ class AccountConnectionServiceTest {
                     ? RedisTokenCacheExecutionResult.STORED
                     : RedisTokenCacheExecutionResult.SKIPPED_EXPIRED;
         });
-        given(kisTokenStore.save(USER_ID, ENVIRONMENT, token)).willReturn(KisTokenCacheWriteResult.STORED);
+        given(kisTokenStore.save(USER_ID, ENVIRONMENT, ACCOUNT_ID, token))
+                .willReturn(KisTokenCacheWriteResult.STORED);
 
         AccountConnectionResult result = accountConnectionService.connect(command());
 
+        assertThat(result.accountId()).isEqualTo(ACCOUNT_ID);
         assertThat(result.ibId()).isEqualTo(IB_ID);
         assertThat(result.tradingEnvironment()).isEqualTo(ENVIRONMENT);
         InOrder inOrder = inOrder(accountService, ibsService, kisTokenStore);
@@ -120,8 +124,8 @@ class AccountConnectionServiceTest {
         inOrder.verify(accountService).register(
                 USER_ID, IB_ID, ENVIRONMENT, PRODUCT_CODE, APP_KEY, SECRET_KEY, ACCOUNT_NUMBER
         );
-        inOrder.verify(kisTokenStore).save(USER_ID, ENVIRONMENT, token);
-        verify(kisTokenStore).save(USER_ID, ENVIRONMENT, token);
+        inOrder.verify(kisTokenStore).save(USER_ID, ENVIRONMENT, ACCOUNT_ID, token);
+        verify(kisTokenStore).save(USER_ID, ENVIRONMENT, ACCOUNT_ID, token);
     }
 
     @Test
@@ -245,6 +249,7 @@ class AccountConnectionServiceTest {
         given(accountService.register(
                 USER_ID, IB_ID, ENVIRONMENT, PRODUCT_CODE, APP_KEY, SECRET_KEY, ACCOUNT_NUMBER
         )).willReturn(account);
+        given(account.getAccountId()).willReturn(ACCOUNT_ID);
         given(account.getIbId()).willReturn(IB_ID);
         given(account.getTradingEnvironment()).willReturn(ENVIRONMENT);
         given(redisTokenCacheResilienceExecutor.execute(any()))
@@ -270,6 +275,7 @@ class AccountConnectionServiceTest {
         given(accountService.register(
                 USER_ID, IB_ID, ENVIRONMENT, PRODUCT_CODE, APP_KEY, SECRET_KEY, ACCOUNT_NUMBER
         )).willReturn(account);
+        given(account.getAccountId()).willReturn(ACCOUNT_ID);
         given(account.getIbId()).willReturn(IB_ID);
         given(account.getTradingEnvironment()).willReturn(ENVIRONMENT);
         given(redisTokenCacheResilienceExecutor.execute(any()))

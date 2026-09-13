@@ -104,7 +104,7 @@ public class KisTokenRefreshService {
     public String refresh(Long userId) {
         validateUserId(userId);
         Account account = loadAccount(userId);
-        KisTokenCacheReadResult cached = readCache(userId, account.getTradingEnvironment());
+        KisTokenCacheReadResult cached = readCache(userId, account);
         if (cached.status() == KisTokenCacheReadResult.Status.HIT) {
             logCacheEvent("token_cache_hit", "INFO");
             return cached.accessToken();
@@ -140,7 +140,7 @@ public class KisTokenRefreshService {
             }
 
             Account account = loadAccount(userId);
-            KisTokenCacheReadResult cached = readCache(userId, account.getTradingEnvironment());
+            KisTokenCacheReadResult cached = readCache(userId, account);
             if (cached.status() == KisTokenCacheReadResult.Status.HIT) {
                 logCacheEvent("token_cache_hit", "INFO");
                 return cached.accessToken();
@@ -162,7 +162,7 @@ public class KisTokenRefreshService {
 
     private String refreshUnderLock(Long userId) {
         Account account = loadAccount(userId);
-        KisTokenCacheReadResult cached = readCache(userId, account.getTradingEnvironment());
+        KisTokenCacheReadResult cached = readCache(userId, account);
         if (cached.status() == KisTokenCacheReadResult.Status.HIT) {
             logCacheEvent("token_cache_hit", "INFO");
             return cached.accessToken();
@@ -193,7 +193,12 @@ public class KisTokenRefreshService {
                     () -> ibsService.issueToken(account.getIbId(), credentials.appKey(), credentials.secretKey(),
                             account.getTradingEnvironment()));
             RedisTokenCacheExecutionResult saved = redisResilience.execute(
-                    () -> tokenStore.save(userId, account.getTradingEnvironment(), token));
+                    () -> tokenStore.save(
+                            userId,
+                            account.getTradingEnvironment(),
+                            account.getAccountId(),
+                            token
+                    ));
             if (!saved.isStored()) {
                 log.atWarn().addKeyValue("event", "token_refresh_failed")
                         .addKeyValue("reason", saved.reason()).log("Token refresh cache write failed");
@@ -209,8 +214,8 @@ public class KisTokenRefreshService {
         }
     }
 
-    private KisTokenCacheReadResult readCache(Long userId, String environment) {
-        return tokenStore.read(userId, environment);
+    private KisTokenCacheReadResult readCache(Long userId, Account account) {
+        return tokenStore.read(userId, account.getTradingEnvironment(), account.getAccountId());
     }
 
     private Account loadAccount(Long userId) {

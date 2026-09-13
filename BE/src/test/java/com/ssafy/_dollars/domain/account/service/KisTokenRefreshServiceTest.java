@@ -50,6 +50,7 @@ class KisTokenRefreshServiceTest {
 
     private static final Long USER_ID = 2001L;
     private static final Integer IB_ID = 1;
+    private static final Integer ACCOUNT_ID = 100;
     private static final String ENVIRONMENT = "demo";
     private static final String PRODUCT_CODE = "01";
 
@@ -75,6 +76,7 @@ class KisTokenRefreshServiceTest {
         );
         lenient().when(accountRepository.findByUserId(USER_ID)).thenReturn(Optional.of(account));
         lenient().when(account.getTradingEnvironment()).thenReturn(ENVIRONMENT);
+        lenient().when(account.getAccountId()).thenReturn(ACCOUNT_ID);
         lenient().when(account.getUserId()).thenReturn(USER_ID);
         lenient().when(account.getIbId()).thenReturn(IB_ID);
         lenient().when(account.getAccountProductCode()).thenReturn(PRODUCT_CODE);
@@ -84,16 +86,19 @@ class KisTokenRefreshServiceTest {
 
     @Test
     void cacheHitReturnsWithoutDecryptOrKis() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT)).willReturn(KisTokenCacheReadResult.hit("cached-token"));
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
+                .willReturn(KisTokenCacheReadResult.hit("cached-token"));
 
         assertThat(service.refresh(USER_ID)).isEqualTo("cached-token");
 
+        verify(tokenStore).read(USER_ID, ENVIRONMENT, ACCOUNT_ID);
         verifyNoInteractions(singleFlight, coordinator, crypto, ibsService);
     }
 
     @Test
     void cacheUnavailableNeverStartsRefresh() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT)).willReturn(KisTokenCacheReadResult.unavailable());
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
+                .willReturn(KisTokenCacheReadResult.unavailable());
 
         assertThatThrownBy(() -> service.refresh(USER_ID))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
@@ -105,7 +110,7 @@ class KisTokenRefreshServiceTest {
     @Test
     void missDoubleChecksRedisThenDecryptsAndIssuesOneToken() {
         IbToken token = new IbToken("issued-token", LocalDateTime.of(2026, 9, 11, 13, 0));
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
@@ -123,10 +128,13 @@ class KisTokenRefreshServiceTest {
             supplier(invocation, 0).get();
             return RedisTokenCacheExecutionResult.STORED;
         });
-        given(tokenStore.save(USER_ID, ENVIRONMENT, token)).willReturn(KisTokenCacheWriteResult.STORED);
+        given(tokenStore.save(USER_ID, ENVIRONMENT, ACCOUNT_ID, token))
+                .willReturn(KisTokenCacheWriteResult.STORED);
 
         assertThat(service.refresh(USER_ID)).isEqualTo("issued-token");
 
+        verify(tokenStore, org.mockito.Mockito.times(2)).read(USER_ID, ENVIRONMENT, ACCOUNT_ID);
+        verify(tokenStore).save(USER_ID, ENVIRONMENT, ACCOUNT_ID, token);
         verify(ibsService).issueToken(IB_ID, "app", "secret", ENVIRONMENT);
         verify(crypto).decrypt(any(), any(), eq(USER_ID), eq(IB_ID), eq(ENVIRONMENT), eq(PRODUCT_CODE),
                 eq("v1"), eq(CredentialField.APP_KEY));
@@ -138,19 +146,20 @@ class KisTokenRefreshServiceTest {
 
     @Test
     void lockDoubleCheckHitSkipsDecryptAndKis() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.hit("winner-token"));
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
                 Optional.of(supplier(invocation, 1).get()));
 
         assertThat(service.refresh(USER_ID)).isEqualTo("winner-token");
+        verify(tokenStore, org.mockito.Mockito.times(2)).read(USER_ID, ENVIRONMENT, ACCOUNT_ID);
         verifyNoInteractions(crypto, ibsService, redisResilience);
     }
 
     @Test
     void unsupportedStoredFormatStopsBeforeKis() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
@@ -165,18 +174,19 @@ class KisTokenRefreshServiceTest {
 
     @Test
     void contendedLockReusesTokenWrittenByAnotherPod() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.hit("winner-token"));
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willReturn(Optional.empty());
 
         assertThat(service.refresh(USER_ID)).isEqualTo("winner-token");
+        verify(tokenStore, org.mockito.Mockito.times(2)).read(USER_ID, ENVIRONMENT, ACCOUNT_ID);
         verifyNoInteractions(crypto, ibsService, redisResilience);
     }
 
     @Test
     void contendedLockTimesOutWithoutIssuingToken() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willReturn(Optional.empty());
@@ -189,7 +199,8 @@ class KisTokenRefreshServiceTest {
 
     @Test
     void coordinationPoolFailureReturnsUnavailableWithoutDecryptOrKis() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT)).willReturn(KisTokenCacheReadResult.miss());
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
+                .willReturn(KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willThrow(new UserKisCoordinationException(
                 UserKisCoordinationFailureReason.DATABASE_UNAVAILABLE,
@@ -205,7 +216,8 @@ class KisTokenRefreshServiceTest {
 
     @Test
     void poisonedCoordinationPoolStopsRefreshBeforeDecryptKisAndRedisWrite() {
-        given(tokenStore.read(USER_ID, ENVIRONMENT)).willReturn(KisTokenCacheReadResult.miss());
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
+                .willReturn(KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willThrow(new UserKisCoordinationException(
                 UserKisCoordinationFailureReason.POOL_UNHEALTHY,
@@ -222,7 +234,7 @@ class KisTokenRefreshServiceTest {
     @Test
     void redisWriteFailureDoesNotReturnFreshToken() {
         IbToken token = new IbToken("issued-token", LocalDateTime.of(2026, 9, 11, 13, 0));
-        given(tokenStore.read(USER_ID, ENVIRONMENT))
+        given(tokenStore.read(USER_ID, ENVIRONMENT, ACCOUNT_ID))
                 .willReturn(KisTokenCacheReadResult.miss(), KisTokenCacheReadResult.miss());
         given(singleFlight.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->

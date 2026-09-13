@@ -115,7 +115,12 @@ public class AccountConnectionService {
         );
 
         RedisTokenCacheExecutionResult cacheResult = redisTokenCacheResilienceExecutor.execute(
-                () -> kisTokenStore.save(command.userId(), command.tradingEnvironment(), token)
+                () -> kisTokenStore.save(
+                        command.userId(),
+                        command.tradingEnvironment(),
+                        account.getAccountId(),
+                        token
+                )
         );
         logCacheResult(cacheResult);
         recordConnectionMetrics(command.tradingEnvironment(), cacheResult);

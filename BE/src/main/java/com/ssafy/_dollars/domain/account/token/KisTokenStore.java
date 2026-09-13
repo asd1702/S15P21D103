@@ -52,8 +52,13 @@ public class KisTokenStore {
         this.resilienceExecutor = resilienceExecutor;
     }
 
-    public KisTokenCacheWriteResult save(Long userId, String tradingEnvironment, IbToken token) {
-        String key = tokenKey(userId, tradingEnvironment);
+    public KisTokenCacheWriteResult save(
+            Long userId,
+            String tradingEnvironment,
+            Integer accountId,
+            IbToken token
+    ) {
+        String key = tokenKey(userId, tradingEnvironment, accountId);
         validateToken(token);
 
         Duration ttl = ttlUntil(token.expiresAt());
@@ -65,8 +70,8 @@ public class KisTokenStore {
         return KisTokenCacheWriteResult.STORED;
     }
 
-    public KisTokenCacheReadResult read(Long userId, String tradingEnvironment) {
-        String key = tokenKey(userId, tradingEnvironment);
+    public KisTokenCacheReadResult read(Long userId, String tradingEnvironment, Integer accountId) {
+        String key = tokenKey(userId, tradingEnvironment, accountId);
         if (resilienceExecutor == null) {
             return classify(redisTemplate.opsForValue().get(key));
         }
@@ -79,14 +84,17 @@ public class KisTokenStore {
                 : KisTokenCacheReadResult.hit(accessToken);
     }
 
-    static String tokenKey(Long userId, String tradingEnvironment) {
+    static String tokenKey(Long userId, String tradingEnvironment, Integer accountId) {
         if (userId == null || userId <= 0) {
             throw new IllegalArgumentException("userId must be positive");
+        }
+        if (accountId == null || accountId <= 0) {
+            throw new IllegalArgumentException("accountId must be positive");
         }
         if (!"real".equals(tradingEnvironment) && !"demo".equals(tradingEnvironment)) {
             throw new IllegalArgumentException("trading environment must be real or demo");
         }
-        return "kis:token:" + tradingEnvironment + ':' + userId;
+        return "kis:token:v2:" + tradingEnvironment + ':' + userId + ':' + accountId;
     }
 
     private void validateToken(IbToken token) {

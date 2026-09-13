@@ -33,6 +33,8 @@ class KisTokenStoreRedisUnavailableIntegrationTest {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-09-11T03:00:00Z"), SEOUL);
+    private static final Long USER_ID = 987654321L;
+    private static final Integer ACCOUNT_ID = 100;
 
     private LettuceConnectionFactory connectionFactory;
 
@@ -49,16 +51,16 @@ class KisTokenStoreRedisUnavailableIntegrationTest {
         KisTokenStore tokenStore = new KisTokenStore(redisTemplate(), CLOCK, executor);
         IbToken token = new IbToken("integration-test-token", LocalDateTime.of(2026, 9, 11, 13, 0));
 
-        assertThat(tokenStore.read(987654321L, "demo").status())
+        assertThat(tokenStore.read(USER_ID, "demo", ACCOUNT_ID).status())
                 .isEqualTo(KisTokenCacheReadResult.Status.UNAVAILABLE);
 
-        Throwable rawFailure = catchThrowable(() -> tokenStore.save(987654321L, "demo", token));
+        Throwable rawFailure = catchThrowable(() -> tokenStore.save(USER_ID, "demo", ACCOUNT_ID, token));
         assertThat(rawFailure).isInstanceOf(RedisConnectionFailureException.class);
 
         AtomicInteger attempts = new AtomicInteger();
         RedisTokenCacheExecutionResult result = executor().execute(() -> {
             attempts.incrementAndGet();
-            return tokenStore.save(987654321L, "demo", token);
+            return tokenStore.save(USER_ID, "demo", ACCOUNT_ID, token);
         });
 
         assertThat(result).isEqualTo(RedisTokenCacheExecutionResult.RETRY_EXHAUSTED);

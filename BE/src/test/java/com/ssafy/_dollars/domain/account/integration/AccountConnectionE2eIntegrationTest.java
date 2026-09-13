@@ -122,10 +122,9 @@ class AccountConnectionE2eIntegrationTest {
     @AfterEach
     void tearDown() {
         KIS_STUB.releaseToken();
-        String redisKey = redisKey();
         if (userId != null) {
-            redisTemplate.delete(redisKey);
             accountRepository.findByUserId(userId).ifPresent(account -> {
+                redisTemplate.delete(redisKey(account.getAccountId()));
                 accountRepository.delete(account);
                 accountRepository.flush();
             });
@@ -189,7 +188,7 @@ class AccountConnectionE2eIntegrationTest {
                 .isNotEqualTo(ACCOUNT_NUMBER.getBytes(StandardCharsets.UTF_8));
         assertDecrypted(account);
 
-        String redisKey = redisKey();
+        String redisKey = redisKey(account.getAccountId());
         assertThat(redisTemplate.opsForValue().get(redisKey)).isEqualTo(KIS_STUB.accessToken());
         assertThat(redisTemplate.getExpire(redisKey, TimeUnit.SECONDS))
                 .isBetween(Duration.ofMinutes(54).toSeconds(), Duration.ofMinutes(56).toSeconds());
@@ -206,7 +205,7 @@ class AccountConnectionE2eIntegrationTest {
         assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(1);
         assertThat(KIS_STUB.balanceRequestCount()).isZero();
         assertThat(accountRepository.findByUserId(userId)).isEmpty();
-        assertThat(redisTemplate.hasKey(redisKey())).isFalse();
+        assertThat(redisTemplate.keys("kis:token:v2:real:" + userId + ":*")).isEmpty();
     }
 
     @Test
@@ -219,7 +218,9 @@ class AccountConnectionE2eIntegrationTest {
         assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(1);
         assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(1);
         assertThat(accountRepository.findByUserId(userId)).isPresent();
-        assertThat(redisTemplate.opsForValue().get(redisKey())).isEqualTo(KIS_STUB.accessToken());
+        Account account = accountRepository.findByUserId(userId).orElseThrow();
+        assertThat(redisTemplate.opsForValue().get(redisKey(account.getAccountId())))
+                .isEqualTo(KIS_STUB.accessToken());
     }
 
     @Test
@@ -246,7 +247,9 @@ class AccountConnectionE2eIntegrationTest {
         assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(1);
         assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(1);
         assertThat(accountRepository.findByUserId(userId)).isPresent();
-        assertThat(redisTemplate.opsForValue().get(redisKey())).isEqualTo(KIS_STUB.accessToken());
+        Account account = accountRepository.findByUserId(userId).orElseThrow();
+        assertThat(redisTemplate.opsForValue().get(redisKey(account.getAccountId())))
+                .isEqualTo(KIS_STUB.accessToken());
     }
 
     private ResultActions performConnect(String token, String body) throws Exception {
@@ -288,8 +291,8 @@ class AccountConnectionE2eIntegrationTest {
                 });
     }
 
-    private String redisKey() {
-        return "kis:token:real:" + userId;
+    private String redisKey(Integer accountId) {
+        return "kis:token:v2:real:" + userId + ':' + accountId;
     }
 
     private void assertDecrypted(Account account) {

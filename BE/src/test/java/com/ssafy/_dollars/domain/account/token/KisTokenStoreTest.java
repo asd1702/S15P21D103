@@ -27,6 +27,7 @@ import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheResilienceExe
 class KisTokenStoreTest {
 
     private static final Long USER_ID = 2001L;
+    private static final Integer ACCOUNT_ID = 100;
     private static final String ACCESS_TOKEN = "test-access-token";
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-09-11T03:00:00Z"), SEOUL);
@@ -43,11 +44,11 @@ class KisTokenStoreTest {
         KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
         IbToken token = new IbToken(ACCESS_TOKEN, LocalDateTime.of(2026, 9, 11, 13, 0));
 
-        KisTokenCacheWriteResult result = tokenStore.save(USER_ID, "demo", token);
+        KisTokenCacheWriteResult result = tokenStore.save(USER_ID, "demo", ACCOUNT_ID, token);
 
         assertThat(result).isEqualTo(KisTokenCacheWriteResult.STORED);
         verify(valueOperations).set(
-                "kis:token:demo:2001",
+                "kis:token:v2:demo:2001:100",
                 ACCESS_TOKEN,
                 Duration.ofMinutes(55)
         );
@@ -58,7 +59,7 @@ class KisTokenStoreTest {
         KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
         IbToken token = new IbToken(ACCESS_TOKEN, LocalDateTime.of(2026, 9, 11, 12, 5));
 
-        KisTokenCacheWriteResult result = tokenStore.save(USER_ID, "real", token);
+        KisTokenCacheWriteResult result = tokenStore.save(USER_ID, "real", ACCOUNT_ID, token);
 
         assertThat(result).isEqualTo(KisTokenCacheWriteResult.SKIPPED_EXPIRED);
         verifyNoInteractions(redisTemplate);
@@ -66,11 +67,13 @@ class KisTokenStoreTest {
 
     @Test
     void usesTheFixedRedisKeyContractAndRejectsInvalidEnvironment() {
-        assertThat(KisTokenStore.tokenKey(USER_ID, "real"))
-                .isEqualTo("kis:token:real:2001");
-        assertThat(KisTokenStore.tokenKey(USER_ID, "demo"))
-                .isEqualTo("kis:token:demo:2001");
-        assertThatThrownBy(() -> KisTokenStore.tokenKey(USER_ID, "prod"))
+        assertThat(KisTokenStore.tokenKey(USER_ID, "real", ACCOUNT_ID))
+                .isEqualTo("kis:token:v2:real:2001:100");
+        assertThat(KisTokenStore.tokenKey(USER_ID, "demo", ACCOUNT_ID))
+                .isEqualTo("kis:token:v2:demo:2001:100");
+        assertThatThrownBy(() -> KisTokenStore.tokenKey(USER_ID, "prod", ACCOUNT_ID))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> KisTokenStore.tokenKey(USER_ID, "real", 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -81,10 +84,37 @@ class KisTokenStoreTest {
                 KisTokenCacheReadResult.hit(ACCESS_TOKEN));
         KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK, resilience);
 
-        KisTokenCacheReadResult result = tokenStore.read(USER_ID, "demo");
+        KisTokenCacheReadResult result = tokenStore.read(USER_ID, "demo", ACCOUNT_ID);
 
         assertThat(result.status()).isEqualTo(KisTokenCacheReadResult.Status.HIT);
         assertThat(result.toString()).doesNotContain(ACCESS_TOKEN);
         verify(resilience).executeRead(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void accountGenerationIsolatedByAccountId() {
+        given(redisTemplate.opsForValue()).willReturn(valueOperations);
+        given(valueOperations.get("kis:token:v2:real:2001:100")).willReturn("token-a");
+
+        KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
+
+        assertThat(tokenStore.read(USER_ID, "real", 100).status())
+                .isEqualTo(KisTokenCacheReadResult.Status.HIT);
+        assertThat(tokenStore.read(USER_ID, "real", 101).status())
+                .isEqualTo(KisTokenCacheReadResult.Status.MISS);
+        verify(valueOperations).get("kis:token:v2:real:2001:101");
+    }
+
+    @Test
+    void v2LookupDoesNotFallbackToLegacyUserKey() {
+        given(redisTemplate.opsForValue()).willReturn(valueOperations);
+        given(valueOperations.get("kis:token:v2:real:2001:100")).willReturn(null);
+
+        KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
+
+        assertThat(tokenStore.read(USER_ID, "real", ACCOUNT_ID).status())
+                .isEqualTo(KisTokenCacheReadResult.Status.MISS);
+        verify(valueOperations).get("kis:token:v2:real:2001:100");
+        verify(valueOperations, org.mockito.Mockito.never()).get("kis:token:real:2001");
     }
 }
