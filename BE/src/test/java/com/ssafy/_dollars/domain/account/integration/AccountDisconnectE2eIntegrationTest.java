@@ -8,6 +8,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -187,6 +188,77 @@ class AccountDisconnectE2eIntegrationTest {
     }
 
     @Test
+    void httpDeleteRemovesAccountAndAccountScopedTokenWithoutKisCall() throws Exception {
+        Account account = connectAccount();
+        int tokenCalls = KIS_STUB.tokenRequestCount();
+        int balanceCalls = KIS_STUB.balanceRequestCount();
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEmpty());
+
+        assertThat(accountRepository.findByUserId(userId)).isEmpty();
+        assertThat(redisTemplate.hasKey(redisKey(account.getAccountId()))).isFalse();
+        assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(tokenCalls);
+        assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(balanceCalls);
+        assertLockReleased();
+    }
+
+    @Test
+    void httpDeleteIsIdempotentAndReturns204WhenAccountAlreadyAbsent() throws Exception {
+        Account account = connectAccount();
+        int tokenCalls = KIS_STUB.tokenRequestCount();
+        int balanceCalls = KIS_STUB.balanceRequestCount();
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEmpty());
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEmpty());
+
+        assertThat(accountRepository.findByUserId(userId)).isEmpty();
+        assertThat(redisTemplate.hasKey(redisKey(account.getAccountId()))).isFalse();
+        assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(tokenCalls);
+        assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(balanceCalls);
+        assertLockReleased();
+    }
+
+    @Test
+    void httpDeleteKeeps204WhenRedisCleanupFailsAfterDatabaseCommit() throws Exception {
+        Account account = connectAccount();
+        String oldKey = redisKey(account.getAccountId());
+        redisTemplate.opsForValue().set(oldKey, OLD_TOKEN, Duration.ofHours(1));
+        forceRedisDeleteFailure();
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEmpty());
+
+        assertThat(accountRepository.findByUserId(userId)).isEmpty();
+        assertThat(redisTemplate.opsForValue().get(oldKey)).isEqualTo(OLD_TOKEN);
+        assertLockReleased();
+    }
+
+    @Test
+    void httpDeleteWithoutJwtReturns401AndDoesNotDeleteAccount() throws Exception {
+        Account account = connectAccount();
+
+        mockMvc.perform(delete("/api/v1/accounts"))
+                .andExpect(status().isUnauthorized());
+
+        assertThat(accountRepository.findByUserId(userId))
+                .get()
+                .extracting(Account::getAccountId)
+                .isEqualTo(account.getAccountId());
+        assertThat(redisTemplate.hasKey(redisKey(account.getAccountId()))).isTrue();
+    }
+
+    @Test
     void disconnectIsIdempotentWhenAccountIsAlreadyAbsent() throws Exception {
         Account account = connectAccount();
         accountDisconnectService.disconnect(userId);
@@ -326,6 +398,10 @@ class AccountDisconnectE2eIntegrationTest {
         Account account = accountRepository.findByUserId(userId).orElseThrow();
         redisKeys.add(redisKey(account.getAccountId()));
         return account;
+    }
+
+    private String accessToken() {
+        return jwtProvider.createAccessToken(userId, Role.USER);
     }
 
     private String requestBody() {
