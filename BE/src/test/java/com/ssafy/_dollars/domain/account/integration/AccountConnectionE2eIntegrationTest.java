@@ -1,6 +1,7 @@
 package com.ssafy._dollars.domain.account.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -193,6 +194,50 @@ class AccountConnectionE2eIntegrationTest {
         assertThat(redisTemplate.getExpire(redisKey, TimeUnit.SECONDS))
                 .isBetween(Duration.ofMinutes(54).toSeconds(), Duration.ofMinutes(56).toSeconds());
         assertLockReleased();
+    }
+
+    @Test
+    void getConnectedAccountReturnsMaskedMetadataWithoutKisOrRedisDependency() throws Exception {
+        performConnect(accessToken(), requestBody()).andExpect(status().isCreated());
+        Account account = accountRepository.findByUserId(userId).orElseThrow();
+        Ibs ibs = ibsRepository.findById(kisId).orElseThrow();
+        String key = redisKey(account.getAccountId());
+        String tokenBefore = redisTemplate.opsForValue().get(key);
+        Long ttlBefore = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+        int tokenCalls = KIS_STUB.tokenRequestCount();
+        int balanceCalls = KIS_STUB.balanceRequestCount();
+
+        MvcResult result = mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.accountId").value(account.getAccountId()))
+                .andExpect(jsonPath("$.data.ibId").value(kisId))
+                .andExpect(jsonPath("$.data.ibName").value(ibs.getName()))
+                .andExpect(jsonPath("$.data.ibCode").value("KIS"))
+                .andExpect(jsonPath("$.data.tradingEnvironment").value(ENVIRONMENT))
+                .andExpect(jsonPath("$.data.maskedAccountNumber").value("****3456-01"))
+                .andExpect(jsonPath("$.data.appKey").doesNotExist())
+                .andExpect(jsonPath("$.data.secretKey").doesNotExist())
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(APP_KEY, SECRET_KEY, ACCOUNT_NUMBER, KIS_STUB.accessToken());
+        assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(tokenCalls);
+        assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(balanceCalls);
+        assertThat(redisTemplate.opsForValue().get(key)).isEqualTo(tokenBefore);
+        assertThat(redisTemplate.getExpire(key, TimeUnit.SECONDS)).isLessThanOrEqualTo(ttlBefore);
+    }
+
+    @Test
+    void getConnectedAccountReturns404WhenUserHasNoAccount() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("RESOURCE_NOT_FOUND"));
+
+        assertThat(KIS_STUB.tokenRequestCount()).isZero();
+        assertThat(KIS_STUB.balanceRequestCount()).isZero();
     }
 
     @Test

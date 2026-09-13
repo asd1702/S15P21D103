@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -184,6 +185,11 @@ class AccountDisconnectE2eIntegrationTest {
         assertThat(redisTemplate.hasKey(redisKey(account.getAccountId()))).isFalse();
         assertThat(KIS_STUB.tokenRequestCount()).isEqualTo(tokenCalls);
         assertThat(KIS_STUB.balanceRequestCount()).isEqualTo(balanceCalls);
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + accessToken()))
+                .andExpect(status().isNotFound())
+                .andExpect(response -> assertThat(response.getResponse().getContentAsString())
+                        .contains("RESOURCE_NOT_FOUND"));
         assertLockReleased();
     }
 
