@@ -92,7 +92,7 @@ class KisTokenStoreTest {
     }
 
     @Test
-    void accountGenerationIsolatedByAccountId() {
+    void accountGenerationUserAndEnvironmentAreIsolated() {
         given(redisTemplate.opsForValue()).willReturn(valueOperations);
         given(valueOperations.get("kis:token:v2:real:2001:100")).willReturn("token-a");
 
@@ -103,6 +103,12 @@ class KisTokenStoreTest {
         assertThat(tokenStore.read(USER_ID, "real", 101).status())
                 .isEqualTo(KisTokenCacheReadResult.Status.MISS);
         verify(valueOperations).get("kis:token:v2:real:2001:101");
+        assertThat(tokenStore.read(USER_ID, "demo", ACCOUNT_ID).status())
+                .isEqualTo(KisTokenCacheReadResult.Status.MISS);
+        assertThat(tokenStore.read(2002L, "real", ACCOUNT_ID).status())
+                .isEqualTo(KisTokenCacheReadResult.Status.MISS);
+        verify(valueOperations).get("kis:token:v2:demo:2001:100");
+        verify(valueOperations).get("kis:token:v2:real:2002:100");
     }
 
     @Test
