@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -67,10 +68,18 @@ class AccountDisconnectServiceTest {
     @Test
     void deletesAccountUnderUserLockThenDeletesOldAccountScopedTokenAfterLock() {
         AccountDisconnectTarget target = new AccountDisconnectTarget(ACCOUNT_ID, ENVIRONMENT);
+        AtomicBoolean insideCoordinator = new AtomicBoolean(false);
         given(accountService.disconnect(USER_ID)).willReturn(Optional.of(target));
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
-                Optional.of(supplier(invocation, 1).get()));
+        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation -> {
+            insideCoordinator.set(true);
+            try {
+                return Optional.of(supplier(invocation, 1).get());
+            } finally {
+                insideCoordinator.set(false);
+            }
+        });
         given(redisResilience.executeDelete(any())).willAnswer(invocation -> {
+            assertThat(insideCoordinator).isFalse();
             boolean deleted = (Boolean) supplier(invocation, 0).get();
             return deleted
                     ? RedisTokenCacheCleanupExecutionResult.DELETED
