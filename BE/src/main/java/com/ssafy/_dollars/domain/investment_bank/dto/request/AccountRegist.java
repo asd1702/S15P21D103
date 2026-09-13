@@ -9,4 +9,14 @@ public record AccountRegist(
         @NotBlank @Size(max = 50) String accountNumber,
         @NotBlank String appKey,
         @NotBlank String secretKey
-){}
+) {
+
+    @Override
+    public String toString() {
+        return "AccountRegist["
+                + "ibId=" + ibId
+                + ", accountNumber=<redacted>"
+                + ", appKey=<redacted>"
+                + ", secretKey=<redacted>]";
+    }
+}
