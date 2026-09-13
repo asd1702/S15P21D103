@@ -1,6 +1,7 @@
 package com.ssafy._dollars.domain.account.service;
 
 import java.util.Arrays;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -124,6 +125,25 @@ public class AccountService {
     public boolean isConnected(Long userId) {
         validateUserId(userId);
         return accountRepository.existsByUserId(userId);
+    }
+
+    @Transactional
+    public Optional<AccountDisconnectTarget> disconnect(Long userId) {
+        validateUserId(userId);
+
+        Optional<Account> accountOptional = accountRepository.findByUserId(userId);
+        if (accountOptional.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Account account = accountOptional.get();
+        AccountDisconnectTarget target = new AccountDisconnectTarget(
+                account.getAccountId(),
+                account.getTradingEnvironment()
+        );
+        accountRepository.delete(account);
+        accountRepository.flush();
+        return Optional.of(target);
     }
 
     private Account saveAccount(Account account) {

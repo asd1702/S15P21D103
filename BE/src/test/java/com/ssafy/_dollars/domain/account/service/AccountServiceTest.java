@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -171,5 +172,32 @@ class AccountServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.ACCOUNT_ALREADY_CONNECTED)
                 );
+    }
+
+    @Test
+    void disconnectDeletesAccountAndReturnsOnlyCacheCleanupTarget() {
+        AccountService accountService = new AccountService(accountRepository, crypto, keyRegistry);
+        Account account = org.mockito.Mockito.mock(Account.class);
+        given(account.getAccountId()).willReturn(100);
+        given(account.getTradingEnvironment()).willReturn(ENVIRONMENT);
+        given(accountRepository.findByUserId(USER_ID)).willReturn(Optional.of(account));
+
+        Optional<AccountDisconnectTarget> result = accountService.disconnect(USER_ID);
+
+        assertThat(result).contains(new AccountDisconnectTarget(100, ENVIRONMENT));
+        verify(accountRepository).delete(account);
+        verify(accountRepository).flush();
+        verifyNoInteractions(crypto, keyRegistry);
+    }
+
+    @Test
+    void disconnectReturnsEmptyWhenAccountDoesNotExist() {
+        AccountService accountService = new AccountService(accountRepository, crypto, keyRegistry);
+        given(accountRepository.findByUserId(USER_ID)).willReturn(Optional.empty());
+
+        assertThat(accountService.disconnect(USER_ID)).isEmpty();
+
+        verify(accountRepository, never()).delete(any(Account.class));
+        verify(accountRepository, never()).flush();
     }
 }

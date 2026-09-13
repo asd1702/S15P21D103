@@ -68,6 +68,25 @@ public class RedisTokenCacheResilienceExecutor {
         }
     }
 
+    public RedisTokenCacheCleanupExecutionResult executeDelete(Supplier<Boolean> deleteOperation) {
+        Objects.requireNonNull(deleteOperation, "deleteOperation must not be null");
+
+        Supplier<Boolean> circuitProtected = CircuitBreaker.decorateSupplier(circuitBreaker, deleteOperation);
+        Supplier<Boolean> retryProtected = Retry.decorateSupplier(retry, circuitProtected);
+
+        try {
+            return Boolean.TRUE.equals(retryProtected.get())
+                    ? RedisTokenCacheCleanupExecutionResult.DELETED
+                    : RedisTokenCacheCleanupExecutionResult.ALREADY_ABSENT;
+        } catch (CallNotPermittedException exception) {
+            return RedisTokenCacheCleanupExecutionResult.CIRCUIT_OPEN;
+        } catch (RuntimeException exception) {
+            return isRedisInfrastructureFailure(exception)
+                    ? RedisTokenCacheCleanupExecutionResult.RETRY_EXHAUSTED
+                    : RedisTokenCacheCleanupExecutionResult.UNEXPECTED;
+        }
+    }
+
     static boolean isRedisInfrastructureFailure(Throwable exception) {
         return exception instanceof RedisConnectionFailureException
                 || exception instanceof QueryTimeoutException;

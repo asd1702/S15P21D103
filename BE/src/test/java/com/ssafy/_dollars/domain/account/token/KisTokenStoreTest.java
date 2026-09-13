@@ -124,4 +124,24 @@ class KisTokenStoreTest {
         verify(valueOperations, org.mockito.Mockito.never()).get("kis:token:real:2001");
         verify(valueOperations, org.mockito.Mockito.never()).get("kis:token:v2:real:2001:100");
     }
+
+    @Test
+    void deletesOnlyTheAccountScopedTokenKey() {
+        given(redisTemplate.delete("kis:token:real:2001:100")).willReturn(true);
+
+        KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
+
+        assertThat(tokenStore.delete(USER_ID, "real", ACCOUNT_ID)).isTrue();
+        verify(redisTemplate).delete("kis:token:real:2001:100");
+    }
+
+    @Test
+    void treatsMissingAccountScopedTokenAsAlreadyAbsent() {
+        given(redisTemplate.delete("kis:token:real:2001:100")).willReturn(false);
+
+        KisTokenStore tokenStore = new KisTokenStore(redisTemplate, CLOCK);
+
+        assertThat(tokenStore.delete(USER_ID, "real", ACCOUNT_ID)).isFalse();
+        verify(redisTemplate).delete("kis:token:real:2001:100");
+    }
 }

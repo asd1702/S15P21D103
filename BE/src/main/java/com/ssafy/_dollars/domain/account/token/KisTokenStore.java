@@ -78,6 +78,11 @@ public class KisTokenStore {
         return resilienceExecutor.executeRead(() -> redisTemplate.opsForValue().get(key));
     }
 
+    public boolean delete(Long userId, String tradingEnvironment, Integer accountId) {
+        String key = tokenKey(userId, tradingEnvironment, accountId);
+        return Boolean.TRUE.equals(redisTemplate.delete(key));
+    }
+
     private static KisTokenCacheReadResult classify(String accessToken) {
         return accessToken == null || accessToken.isBlank()
                 ? KisTokenCacheReadResult.miss()

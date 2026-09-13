@@ -99,6 +99,44 @@ class RedisTokenCacheResilienceExecutorTest {
         assertThat(result.status()).isEqualTo(KisTokenCacheReadResult.Status.UNAVAILABLE);
     }
 
+    @Test
+    void retriesRedisDeleteAndReportsDeleted() {
+        RedisTokenCacheResilienceExecutor executor = newExecutor();
+        AtomicInteger attempts = new AtomicInteger();
+
+        RedisTokenCacheCleanupExecutionResult result = executor.executeDelete(() -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new RedisConnectionFailureException("connection failure");
+            }
+            return true;
+        });
+
+        assertThat(result).isEqualTo(RedisTokenCacheCleanupExecutionResult.DELETED);
+        assertThat(attempts).hasValue(2);
+    }
+
+    @Test
+    void reportsAlreadyAbsentWithoutTreatingItAsFailure() {
+        RedisTokenCacheResilienceExecutor executor = newExecutor();
+
+        assertThat(executor.executeDelete(() -> false))
+                .isEqualTo(RedisTokenCacheCleanupExecutionResult.ALREADY_ABSENT);
+    }
+
+    @Test
+    void reportsDeleteRetryExhaustionAsDegraded() {
+        RedisTokenCacheResilienceExecutor executor = newExecutor();
+        AtomicInteger attempts = new AtomicInteger();
+
+        RedisTokenCacheCleanupExecutionResult result = executor.executeDelete(() -> {
+            attempts.incrementAndGet();
+            throw new RedisConnectionFailureException("connection failure");
+        });
+
+        assertThat(result).isEqualTo(RedisTokenCacheCleanupExecutionResult.RETRY_EXHAUSTED);
+        assertThat(attempts).hasValue(2);
+    }
+
     private RedisTokenCacheResilienceExecutor newExecutor() {
         return new RedisTokenCacheResilienceExecutor(circuitBreaker(), retry());
     }
