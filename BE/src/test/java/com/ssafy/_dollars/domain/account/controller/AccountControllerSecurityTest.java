@@ -4,8 +4,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -36,6 +37,8 @@ import com.ssafy._dollars.domain.account.service.AccountConnectionService;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
 import com.ssafy._dollars.domain.account.service.AccountDisconnectResult;
 import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
+import com.ssafy._dollars.domain.account.service.AccountQueryService;
+import com.ssafy._dollars.domain.account.service.ConnectedAccountInfo;
 import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheCleanupExecutionResult;
 import com.ssafy._dollars.domain.user.entity.Role;
 import com.ssafy._dollars.global.exception.BusinessException;
@@ -70,6 +73,9 @@ class AccountControllerSecurityTest {
 
     @MockitoBean
     private AccountDisconnectService accountDisconnectService;
+
+    @MockitoBean
+    private AccountQueryService accountQueryService;
 
     @Test
     void missingJwtCannotDisconnectAccount() throws Exception {
@@ -163,6 +169,75 @@ class AccountControllerSecurityTest {
                         .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
+    }
+
+    @Test
+    void missingJwtCannotQueryConnectedAccount() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountQueryService);
+    }
+
+    @Test
+    void invalidJwtCannotQueryConnectedAccount() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountQueryService);
+    }
+
+    @Test
+    void expiredAccessTokenCannotQueryConnectedAccount() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + expiredAccessToken()))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountQueryService);
+    }
+
+    @Test
+    void refreshTokenCannotQueryConnectedAccount() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createRefreshToken(42L)))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountQueryService);
+    }
+
+    @Test
+    void validAccessTokenForwardsPrincipalAndReturnsConnectedAccountMetadata() throws Exception {
+        given(accountQueryService.getConnectedAccount(42L))
+                .willReturn(new ConnectedAccountInfo(
+                        100, 1, "한국투자증권", "KIS", "real", "****5678-01"
+                ));
+
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.accountId").value(100))
+                .andExpect(jsonPath("$.data.ibId").value(1))
+                .andExpect(jsonPath("$.data.ibName").value("한국투자증권"))
+                .andExpect(jsonPath("$.data.ibCode").value("KIS"))
+                .andExpect(jsonPath("$.data.tradingEnvironment").value("real"))
+                .andExpect(jsonPath("$.data.maskedAccountNumber").value("****5678-01"))
+                .andExpect(jsonPath("$.data.appKey").doesNotExist())
+                .andExpect(jsonPath("$.data.secretKey").doesNotExist());
+
+        verify(accountQueryService).getConnectedAccount(42L);
+    }
+
+    @Test
+    void missingConnectedAccountUses404() throws Exception {
+        given(accountQueryService.getConnectedAccount(42L))
+                .willThrow(new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+
+        mockMvc.perform(get("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("RESOURCE_NOT_FOUND"));
     }
 
     @Test

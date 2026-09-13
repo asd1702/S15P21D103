@@ -20,6 +20,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import com.ssafy._dollars.domain.account.dto.request.AccountConnectRequest;
+import com.ssafy._dollars.domain.account.dto.response.AccountInfoResponse;
 import com.ssafy._dollars.domain.account.dto.response.AccountConnectResponse;
 import com.ssafy._dollars.domain.account.service.AccountConnectionCommand;
 import com.ssafy._dollars.domain.account.service.AccountConnectionRequestMapper;
@@ -30,6 +31,8 @@ import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.response.ErrorCode;
 import com.ssafy._dollars.domain.account.service.AccountDisconnectResult;
 import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
+import com.ssafy._dollars.domain.account.service.AccountQueryService;
+import com.ssafy._dollars.domain.account.service.ConnectedAccountInfo;
 import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheCleanupExecutionResult;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,6 +48,9 @@ class AccountControllerTest {
 
     @Mock
     AccountDisconnectService accountDisconnectService;
+
+    @Mock
+    AccountQueryService accountQueryService;
 
     @Test
     void createsAccountWith201AndAuthenticatedPrincipalUserId() {
@@ -137,8 +143,47 @@ class AccountControllerTest {
         verifyNoInteractions(accountDisconnectService);
     }
 
+    @Test
+    void getsConnectedAccountMetadataWithAuthenticatedPrincipal() {
+        AccountController controller = controller();
+        given(accountQueryService.getConnectedAccount(USER_ID))
+                .willReturn(new ConnectedAccountInfo(
+                        100, 1, "한국투자증권", "KIS", "real", "****5678-01"
+                ));
+
+        ResponseEntity<ApiResponse<AccountInfoResponse>> response =
+                controller.getConnectedAccount(principalAuthentication(USER_ID));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().success()).isTrue();
+        assertThat(response.getBody().data().accountId()).isEqualTo(100);
+        assertThat(response.getBody().data().ibId()).isEqualTo(1);
+        assertThat(response.getBody().data().ibName()).isEqualTo("한국투자증권");
+        assertThat(response.getBody().data().ibCode()).isEqualTo("KIS");
+        assertThat(response.getBody().data().tradingEnvironment()).isEqualTo("real");
+        assertThat(response.getBody().data().maskedAccountNumber()).isEqualTo("****5678-01");
+        verify(accountQueryService).getConnectedAccount(USER_ID);
+    }
+
+    @Test
+    void rejectsUnexpectedAuthenticationPrincipalForAccountQuery() {
+        AccountController controller = controller();
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken("42", null, List.of());
+
+        assertThatThrownBy(() -> controller.getConnectedAccount(authentication))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+        verifyNoInteractions(accountQueryService);
+    }
+
     private AccountController controller() {
-        return new AccountController(accountConnectionService, accountDisconnectService, requestMapper);
+        return new AccountController(
+                accountConnectionService,
+                accountDisconnectService,
+                accountQueryService,
+                requestMapper
+        );
     }
 
     private static AccountConnectRequest validRequest() {
