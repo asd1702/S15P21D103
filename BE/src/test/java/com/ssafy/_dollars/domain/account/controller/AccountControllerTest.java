@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.List;
 
@@ -27,6 +28,9 @@ import com.ssafy._dollars.domain.account.service.AccountConnectionService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.response.ErrorCode;
+import com.ssafy._dollars.domain.account.service.AccountDisconnectResult;
+import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
+import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheCleanupExecutionResult;
 
 @ExtendWith(MockitoExtension.class)
 class AccountControllerTest {
@@ -38,6 +42,9 @@ class AccountControllerTest {
 
     @Mock
     AccountConnectionRequestMapper requestMapper;
+
+    @Mock
+    AccountDisconnectService accountDisconnectService;
 
     @Test
     void createsAccountWith201AndAuthenticatedPrincipalUserId() {
@@ -92,8 +99,46 @@ class AccountControllerTest {
                 .isEqualTo(ErrorCode.UNAUTHORIZED);
     }
 
+    @Test
+    void disconnectsWithAuthenticatedPrincipalAndReturns204WithoutBody() {
+        AccountController controller = controller();
+        given(accountDisconnectService.disconnect(USER_ID))
+                .willReturn(AccountDisconnectResult.alreadyDisconnected());
+
+        ResponseEntity<Void> response = controller.disconnect(principalAuthentication(USER_ID));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(response.getBody()).isNull();
+        verify(accountDisconnectService).disconnect(USER_ID);
+    }
+
+    @Test
+    void disconnectKeeps204WhenRedisCleanupIsDegraded() {
+        AccountController controller = controller();
+        given(accountDisconnectService.disconnect(USER_ID))
+                .willReturn(AccountDisconnectResult.disconnected(
+                        RedisTokenCacheCleanupExecutionResult.RETRY_EXHAUSTED));
+
+        ResponseEntity<Void> response = controller.disconnect(principalAuthentication(USER_ID));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(response.getBody()).isNull();
+    }
+
+    @Test
+    void disconnectRejectsUnexpectedAuthenticationPrincipal() {
+        AccountController controller = controller();
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken("42", null, List.of());
+
+        assertThatThrownBy(() -> controller.disconnect(authentication))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+        verifyNoInteractions(accountDisconnectService);
+    }
+
     private AccountController controller() {
-        return new AccountController(accountConnectionService, requestMapper);
+        return new AccountController(accountConnectionService, accountDisconnectService, requestMapper);
     }
 
     private static AccountConnectRequest validRequest() {

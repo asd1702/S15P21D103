@@ -5,6 +5,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -33,6 +34,9 @@ import com.ssafy._dollars.domain.account.service.AccountConnectionCommand;
 import com.ssafy._dollars.domain.account.service.AccountConnectionResult;
 import com.ssafy._dollars.domain.account.service.AccountConnectionService;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
+import com.ssafy._dollars.domain.account.service.AccountDisconnectResult;
+import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
+import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheCleanupExecutionResult;
 import com.ssafy._dollars.domain.user.entity.Role;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
@@ -63,6 +67,103 @@ class AccountControllerSecurityTest {
 
     @MockitoBean
     private AccountConnectionService accountConnectionService;
+
+    @MockitoBean
+    private AccountDisconnectService accountDisconnectService;
+
+    @Test
+    void missingJwtCannotDisconnectAccount() throws Exception {
+        mockMvc.perform(delete("/api/v1/accounts"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountDisconnectService);
+    }
+
+    @Test
+    void invalidJwtCannotDisconnectAccount() throws Exception {
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountDisconnectService);
+    }
+
+    @Test
+    void expiredAccessTokenCannotDisconnectAccount() throws Exception {
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + expiredAccessToken()))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountDisconnectService);
+    }
+
+    @Test
+    void refreshTokenCannotDisconnectAccount() throws Exception {
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createRefreshToken(42L)))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(accountDisconnectService);
+    }
+
+    @Test
+    void validAccessTokenForwardsPrincipalAndReturns204WithoutBody() throws Exception {
+        given(accountDisconnectService.disconnect(42L))
+                .willReturn(AccountDisconnectResult.alreadyDisconnected());
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> org.assertj.core.api.Assertions.assertThat(
+                        result.getResponse().getContentAsString()).isEmpty());
+
+        verify(accountDisconnectService).disconnect(42L);
+    }
+
+    @Test
+    void redisCleanupDegradedResultStillReturns204() throws Exception {
+        given(accountDisconnectService.disconnect(42L))
+                .willReturn(AccountDisconnectResult.disconnected(
+                        RedisTokenCacheCleanupExecutionResult.RETRY_EXHAUSTED));
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isNoContent())
+                .andExpect(result -> org.assertj.core.api.Assertions.assertThat(
+                        result.getResponse().getContentAsString()).isEmpty());
+    }
+
+    @Test
+    void accountOperationInProgressUses409() throws Exception {
+        given(accountDisconnectService.disconnect(42L))
+                .willThrow(new BusinessException(ErrorCode.ACCOUNT_OPERATION_IN_PROGRESS));
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("ACCOUNT_OPERATION_IN_PROGRESS"));
+    }
+
+    @Test
+    void coordinationUnavailableUses503() throws Exception {
+        given(accountDisconnectService.disconnect(42L))
+                .willThrow(new BusinessException(ErrorCode.SERVICE_UNAVAILABLE));
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SERVICE_UNAVAILABLE"));
+    }
+
+    @Test
+    void unexpectedDisconnectFailureUsesExisting500Handler() throws Exception {
+        given(accountDisconnectService.disconnect(42L)).willThrow(new IllegalStateException("unexpected"));
+
+        mockMvc.perform(delete("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
+    }
 
     @Test
     void missingJwtReturns401WithoutCallingService() throws Exception {
