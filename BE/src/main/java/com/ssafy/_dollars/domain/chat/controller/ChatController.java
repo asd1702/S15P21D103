@@ -1,0 +1,36 @@
+package com.ssafy._dollars.domain.chat.controller;
+
+import com.ssafy._dollars.domain.chat.dto.request.ChatCreate;
+import com.ssafy._dollars.domain.chat.dto.response.ChatResponse;
+import com.ssafy._dollars.domain.chat.service.ChatService;
+import com.ssafy._dollars.global.response.ApiResponse;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping(value = "/api/v1/chats", produces = MediaType.APPLICATION_JSON_VALUE)
+public class ChatController {
+
+    private final ChatService chatService;
+
+    @PostMapping
+    public ResponseEntity<ApiResponse<ChatResponse>> create(
+            @RequestBody @Valid ChatCreate request,
+            Authentication authentication
+    ) {
+        Long userId = Long.parseLong(authentication.getName());
+        ChatResponse response = chatService.create(userId, request.message());
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(response));
+    }
+}
