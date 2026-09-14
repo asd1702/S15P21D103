@@ -12,6 +12,11 @@ spring:
       hibernate:
         default_batch_fetch_size: 100
 
+  data:
+    redis:
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+      timeout: ${REDIS_TIMEOUT:2s}
+
 oauth:
   google:
     client-id: ${GOOGLE_CLIENT_ID}
@@ -20,10 +25,60 @@ oauth:
     token-uri: https://oauth2.googleapis.com/token
     user-info-uri: https://www.googleapis.com/oauth2/v3/userinfo
 
+logging:
+  level:
+    root: INFO
+
 jwt:
   secret: ${JWT_SECRET}
   access-exp-ms: 1800000
   refresh-exp-ms: 1209600000
+
+ib:
+  kis:
+    base-url: ${KIS_URL}
+    connect-timeout: ${KIS_CONNECT_TIMEOUT:3s}
+    read-timeout: ${KIS_READ_TIMEOUT:10s}
+
+account:
+  coordination:
+    pool:
+      maximum-size: ${KIS_COORDINATION_POOL_MAX_SIZE:3}
+      minimum-idle: ${KIS_COORDINATION_POOL_MIN_IDLE:0}
+      connection-timeout: ${KIS_COORDINATION_POOL_CONNECTION_TIMEOUT:1s}
+  token-refresh:
+    lock-wait-duration: ${TOKEN_REFRESH_LOCK_WAIT_DURATION:2s}
+    poll-interval: ${TOKEN_REFRESH_POLL_INTERVAL:100ms}
+  connection:
+    resilience:
+      kis:
+        real:
+          bulkhead:
+            max-concurrent-calls: ${KIS_REAL_VALIDATION_MAX_CONCURRENT_CALLS:10}
+            max-wait-duration: ${KIS_REAL_VALIDATION_MAX_WAIT_DURATION:0s}
+          circuit-breaker:
+            sliding-window-size: ${KIS_REAL_CIRCUIT_SLIDING_WINDOW_SIZE:10}
+            minimum-number-of-calls: ${KIS_REAL_CIRCUIT_MINIMUM_CALLS:5}
+            failure-rate-threshold: ${KIS_REAL_CIRCUIT_FAILURE_RATE_THRESHOLD:50}
+            wait-duration-in-open-state: ${KIS_REAL_CIRCUIT_OPEN_WAIT_DURATION:30s}
+        demo:
+          bulkhead:
+            max-concurrent-calls: ${KIS_DEMO_VALIDATION_MAX_CONCURRENT_CALLS:10}
+            max-wait-duration: ${KIS_DEMO_VALIDATION_MAX_WAIT_DURATION:0s}
+          circuit-breaker:
+            sliding-window-size: ${KIS_DEMO_CIRCUIT_SLIDING_WINDOW_SIZE:10}
+            minimum-number-of-calls: ${KIS_DEMO_CIRCUIT_MINIMUM_CALLS:5}
+            failure-rate-threshold: ${KIS_DEMO_CIRCUIT_FAILURE_RATE_THRESHOLD:50}
+            wait-duration-in-open-state: ${KIS_DEMO_CIRCUIT_OPEN_WAIT_DURATION:30s}
+      redis:
+        retry:
+          max-attempts: ${REDIS_TOKEN_RETRY_MAX_ATTEMPTS:2}
+          wait-duration: ${REDIS_TOKEN_RETRY_WAIT_DURATION:50ms}
+        circuit-breaker:
+          sliding-window-size: ${REDIS_CIRCUIT_SLIDING_WINDOW_SIZE:10}
+          minimum-number-of-calls: ${REDIS_CIRCUIT_MINIMUM_CALLS:5}
+          failure-rate-threshold: ${REDIS_CIRCUIT_FAILURE_RATE_THRESHOLD:50}
+          wait-duration-in-open-state: ${REDIS_CIRCUIT_OPEN_WAIT_DURATION:30s}
 
 management:
   endpoints:
