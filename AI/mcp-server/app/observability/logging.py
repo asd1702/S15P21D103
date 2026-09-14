@@ -262,6 +262,25 @@ def configure() -> None:
     root.setLevel(settings.log_level)
 
     _tame_uvicorn()
+    quiet_http_clients()
+
+
+# 🔒 요청 URL 을 INFO 로 찍는 로거들. KIS 계좌 조회는 CANO 가 **쿼리 파라미터**라
+# 그 줄에 계좌번호가 통째로 들어간다. 2026-09-14 실측:
+#   httpx  INFO  HTTP Request: GET https://…/inquire-balance?CANO=12345678&… "HTTP/1.1 200 OK"
+# 마스킹이 잡긴 했지만 예측 가능한 누출을 그물에 맡기지 않는다. 우리가 남기는
+# "KIS 호출" 줄(trId·status·durationMs)이 있어 이 줄은 정보로도 중복이다.
+NOISY_HTTP_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_http_clients() -> None:
+    """🔒 httpx·httpcore 를 WARNING 부터만 받는다.
+
+    레벨을 로거에 직접 건다 — uvicorn 과 달리 이 로거들은 누가 뒤에서 되돌리지
+    않는다(2026-09-14 확인). 실패(WARNING 이상)는 그대로 남으므로 연결 오류는 보인다.
+    """
+    for name in NOISY_HTTP_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _force_utf8_stdout() -> None:

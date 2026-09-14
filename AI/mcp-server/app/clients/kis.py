@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -175,6 +176,31 @@ async def close_http() -> None:
         _http = None
 
 
+def _log_call(tr_id: str, started: float, *, status: int | None, cause: str | None = None) -> None:
+    """KIS 왕복 한 번에 한 줄.
+
+    tool 로그의 durationMs 는 **합계**라 "우리가 느린가, KIS 가 느린가"를 못 가른다.
+    이 줄이 있어야 `tool 시간 − KIS 시간 = 우리 시간` 이 되고, 부하 테스트에서
+    병목이 어느 쪽인지 로그만 보고 결론 낼 수 있다.
+
+    🔒 URL·파라미터·헤더·응답 본문은 싣지 않는다. URL 에 계좌번호(CANO)가 쿼리로
+    들어가고 헤더에 앱키가 있다. 남기는 건 tr_id·상태코드·시간뿐이다.
+
+    연결 실패도 남긴다 — 타임아웃이 얼마 만에 났는지가 곧 KIS 상태다.
+    """
+    extra: dict[str, Any] = {
+        "trId": tr_id,
+        "durationMs": round((time.perf_counter() - started) * 1000, 1),
+    }
+    if status is not None:
+        extra["status"] = status
+    if cause is not None:
+        extra["cause"] = cause
+        logger.warning("KIS 연결 실패", extra=extra)
+    else:
+        logger.info("KIS 호출", extra=extra)
+
+
 def ccld_tr(start: str) -> str:
     """조회 시작일이 3개월을 넘으면 TR 이 갈린다.
 
@@ -224,17 +250,20 @@ class LiveKisClient:
         return {"CANO": self._cred.cano, "ACNT_PRDT_CD": self._cred.acnt_prdt_cd}
 
     async def _get(self, path: str, params: dict[str, str], tr_id: str) -> dict[str, Any]:
+        started = time.perf_counter()
         try:
             res = await _http_client().get(path, params=params, headers=self._headers(tr_id))
         except httpx.TimeoutException as e:
             # 💰 조회는 재시도해도 되지만 RETRYABLE 에 넣지 않는다. 주문 경로가
             # 같은 코드를 쓰는데, 주문은 접수 여부를 알 수 없어 재시도가 위험하다.
+            _log_call(tr_id, started, status=None, cause="timeout")
             raise ToolError(ErrorCode.UPSTREAM_TIMEOUT) from e
         except httpx.HTTPError as e:
             # 🔒 예외 객체를 메시지에 넣지 않는다. 타입 이름만 남긴다.
-            logger.warning("KIS 연결 실패", extra={"trId": tr_id, "cause": type(e).__name__})
+            _log_call(tr_id, started, status=None, cause=type(e).__name__)
             raise ToolError(ErrorCode.UPSTREAM_ERROR) from e
 
+        _log_call(tr_id, started, status=res.status_code)
         return self._parse(res, tr_id)
 
     def _parse(self, res: httpx.Response, tr_id: str) -> dict[str, Any]:
