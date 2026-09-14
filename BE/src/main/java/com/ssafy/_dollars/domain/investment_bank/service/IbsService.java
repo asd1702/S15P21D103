@@ -36,8 +36,7 @@ public class IbsService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
-    public IbToken validateIbs(AccountRegist req) {
+    public IbToken validateIbs(AccountRegist req, String accountProductCode, String tradingEnvironment) {
         Ibs ib = ibsRepository.findById(req.ibId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_IB));
 
@@ -46,6 +45,27 @@ public class IbsService {
             throw new BusinessException(ErrorCode.UNSUPPORTED_IB);
         }
 
-        return validator.validate(req.appKey(), req.secretKey(), req.accountNumber());
+        return validator.validate(
+                req.appKey(),
+                req.secretKey(),
+                req.accountNumber(),
+                accountProductCode,
+                tradingEnvironment
+        );
+    }
+
+    public IbToken issueToken(
+            Integer ibId,
+            String appKey,
+            String secretKey,
+            String tradingEnvironment
+    ) {
+        Ibs ib = ibsRepository.findById(ibId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNSUPPORTED_IB));
+        IbKeyValidator validator = validators.get(ib.getCode());
+        if (validator == null) {
+            throw new BusinessException(ErrorCode.UNSUPPORTED_IB);
+        }
+        return validator.issueToken(appKey, secretKey, tradingEnvironment);
     }
 }

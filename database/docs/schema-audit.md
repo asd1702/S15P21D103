@@ -8,6 +8,16 @@
 - `AI/mcp-server/app/auth/crypto.py`와 상호 운용성 테스트 벡터
 - `database/docs/kis-credential-encryption-spec-v1.md`
 
+## V3 accounts 명칭 정리
+
+V3은 데이터 재암호화 없이 `accounts`의 물리 DB 컬럼을 명확한 이름으로 rename한다.
+`trading_environment`, `account_product_code`, `encryption_key_id`의 값은 AAD의
+기존 `environment`, `acnt_prdt_cd`, `key_id` 위치에 그대로 사용한다. 암호문 DB
+컬럼은 `encrypted_app_key`, `encrypted_secret_key`,
+`encrypted_account_number`가 되지만 AAD field discriminator는 계속 `app_key`,
+`secret_key`, `cano_enc`다. V3은 또한 `UNIQUE (user_id)`를 추가해 사용자당
+accounts 행을 하나로 제한한다.
+
 두 Python 서비스 모두 SQLAlchemy 모델을 선언하거나 raw SQL을 실행하거나
 `Base.metadata.create_all()`을 호출하지 않는다. 현재 MCP는 KIS 인증정보 복호화
 계약을 정의하지만, 자체적으로 PostgreSQL 연결을 생성하지는 않는다.
