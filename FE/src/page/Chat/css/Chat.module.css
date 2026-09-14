@@ -15,6 +15,7 @@
   position: absolute;
   top: var(--space-2);
   left: var(--space-2);
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -45,10 +46,10 @@
   padding: var(--space-5) var(--space-4);
 }
 
-.placeholder {
-  margin: 0;
-  font-size: var(--text-lg);
-  color: var(--color-text-secondary);
+.main.mainConversation {
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
 }
 
 .newChat {
@@ -85,85 +86,16 @@
   color: var(--color-text-secondary);
 }
 
-.composer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
+.newChatComposer {
   margin-top: var(--space-5);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background-color: var(--color-surface);
-  transition: border-color var(--transition-fast);
 }
 
-/* 마우스 클릭에는 반응하지 않고, 키보드로 이동했을 때만 테두리를 밝힙니다. */
-.composer:has(.composerInput:focus-visible) {
-  border-color: var(--color-text-secondary);
-}
-
-.composerIcon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: color var(--transition-fast);
-}
-
-.composerIcon:hover {
-  color: var(--color-text-primary);
-}
-
-.composerDivider {
-  width: 1px;
-  height: 24px;
-  background-color: var(--color-border);
-}
-
-.composerInput {
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-2) 0;
-  border: none;
-  background-color: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--text-md);
-}
-
-.composerInput::placeholder {
-  color: var(--color-text-secondary);
-}
-
-.composerInput:focus {
-  outline: none;
-}
-
-.sendButton {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: var(--color-primary);
-  color: var(--color-white);
-  cursor: pointer;
-  transition: opacity var(--transition-fast);
-}
-
-.sendButton:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.errorText {
+  align-self: flex-start;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  word-break: keep-all;
+  color: var(--color-error);
 }
 
 .suggestions {
@@ -195,9 +127,14 @@
     color var(--transition-fast);
 }
 
-.suggestion:hover {
+.suggestion:hover:not(:disabled) {
   border-bottom-color: var(--color-white);
   color: var(--color-white);
+}
+
+.suggestion:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .suggestionText {
@@ -215,6 +152,194 @@
   margin: var(--space-6) 0 0;
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
+  word-break: keep-all;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.conversationHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-4);
+}
+
+.sidebarClosed .conversationHeader {
+  padding-left: 52px;
+}
+
+.conversationTitle {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.conversationActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.shareButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 36px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.moreButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.shareButton:hover,
+.moreButton:hover {
+  background-color: var(--color-surface);
+}
+
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.messagesInner {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-4) var(--space-5);
+}
+
+.dateDivider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
+}
+
+.dateDivider::before,
+.dateDivider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background-color: var(--color-border);
+}
+
+.messageList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.pendingLogo {
+  flex-shrink: 0;
+  width: auto;
+  height: 28px;
+}
+
+.pendingDots {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.pendingDots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-text-secondary);
+  animation: blink 1.2s ease-in-out infinite;
+}
+
+.pendingDots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.pendingDots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+.pendingText {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.emptyConversation {
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-sm);
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.conversationFooter {
+  border-top: 1px solid var(--color-border);
+}
+
+.conversationFooterInner {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+
+.conversationNote {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
   word-break: keep-all;
   text-align: center;
   color: var(--color-text-secondary);
@@ -242,5 +367,23 @@
   .suggestions {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-1);
+  }
+
+  .conversationHeader {
+    padding-right: var(--space-3);
+    padding-left: var(--space-3);
+  }
+
+  .messagesInner,
+  .conversationFooterInner {
+    padding-right: var(--space-3);
+    padding-left: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pendingDots span {
+    animation: none;
+    opacity: 1;
   }
 }

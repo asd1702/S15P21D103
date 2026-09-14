@@ -15,6 +15,13 @@ export const useChatRooms = () => {
     setReloadKey((key) => key + 1);
   }, []);
 
+  const addRoom = useCallback((room: ChatRoom) => {
+    setRooms((prev) => [
+      room,
+      ...prev.filter((prevRoom) => prevRoom.chatId !== room.chatId),
+    ]);
+  }, []);
+
   useEffect(() => {
     let isStale = false;
 
@@ -43,5 +50,5 @@ export const useChatRooms = () => {
     };
   }, [reloadKey]);
 
-  return { rooms, isLoading, error, retry };
+  return { rooms, isLoading, error, retry, addRoom };
 };
