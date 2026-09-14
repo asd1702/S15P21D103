@@ -1,6 +1,7 @@
 """MCP Tool 계약과 요청 헤더 테스트."""
 
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from langchain_core.tools import StructuredTool
@@ -9,15 +10,18 @@ from mcp.types import CallToolResult, TextContent
 
 from app.clients.mcp import (
     FEATURE_TOOL_NAMES,
+    ORDER_INTENT_TOOL_NAMES,
+    PORTFOLIO_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
     inject_context_headers,
     tools_by_feature,
+    tools_for_order_intent,
     validate_tool_contract,
 )
-from app.graph.state import RequestContext
+from app.graph.state import PortfolioIntentKind, RequestContext
 
 
 def fake_tool(name: str) -> StructuredTool:
@@ -44,6 +48,46 @@ def test_missing_required_tool_fails_fast():
         validate_tool_contract([])
 
 
+@pytest.mark.parametrize(
+    ("intent_kind", "expected_names"),
+    [
+        ("CREATE", ORDER_INTENT_TOOL_NAMES["CREATE"]),
+        ("HISTORY", frozenset({"get_order_history"})),
+        ("ORDERABLE", frozenset({"get_orderable_qty", "search_stock"})),
+        ("CANCEL", frozenset({"get_order_history"})),
+        ("MODIFY", frozenset({"get_order_history"})),
+        ("UNKNOWN", ORDER_INTENT_TOOL_NAMES["UNKNOWN"]),
+        (None, FEATURE_TOOL_NAMES["order"]),
+    ],
+)
+def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_order_intent(tools, intent_kind)
+
+    assert {tool.name for tool in selected} == expected_names
+    if intent_kind != "CREATE" and intent_kind is not None:
+        assert "create_order_draft" not in {tool.name for tool in selected}
+
+
+@pytest.mark.parametrize(
+    ("intent_kind", "expected_names"),
+    [
+        ("BALANCE", frozenset({"get_account_balance"})),
+        ("HOLDINGS", frozenset({"get_holdings"})),
+        ("ANALYSIS", frozenset({"analyze_portfolio"})),
+        ("UNKNOWN", frozenset()),
+    ],
+)
+def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_names):
+    assert PORTFOLIO_INTENT_TOOL_NAMES[intent_kind] == expected_names
+    assert expected_names <= FEATURE_TOOL_NAMES["portfolio"]
+
+
+def test_every_portfolio_intent_kind_has_tool_mapping():
+    assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
+
+
 async def test_runtime_context_is_injected_as_headers():
     captured = None
 
@@ -57,14 +101,14 @@ async def test_runtime_context_is_injected_as_headers():
         args={},
         server_name="sadalla",
         runtime=SimpleNamespace(
-            context=RequestContext(user_id="u-1", env="vps", trace_id="trace-1")
+            context=RequestContext(user_id="u-1", env="demo", trace_id="trace-1")
         ),
     )
     await inject_context_headers(request, handler)
 
     assert captured.headers == {
         "X-User-Id": "u-1",
-        "X-Env": "vps",
+        "X-Env": "demo",
         "X-Trace-Id": "trace-1",
     }
     assert captured.args == {}
@@ -93,7 +137,7 @@ async def test_transport_failure_is_normalized():
         args={},
         server_name="sadalla",
         runtime=SimpleNamespace(
-            context=RequestContext(user_id="u-1", env="vps", trace_id="trace-1")
+            context=RequestContext(user_id="u-1", env="demo", trace_id="trace-1")
         ),
     )
     with pytest.raises(MCPUnavailableError):

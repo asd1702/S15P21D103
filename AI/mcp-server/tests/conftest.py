@@ -6,7 +6,12 @@
 
 import pytest
 
+from app import runtime
 from app.config import settings
+
+# 💰 pytest-asyncio 가 루프를 만들기 전에 정책을 고정한다. conftest 는 수집
+# 직전에 import 되므로 여기가 테스트 쪽 "진입점"이다. (→ app/runtime.py)
+runtime.configure()
 
 
 @pytest.fixture(autouse=True)

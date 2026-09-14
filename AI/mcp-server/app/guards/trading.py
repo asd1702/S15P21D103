@@ -11,17 +11,27 @@
 > 이미 발급된 승인 건이 킬스위치를 통과한다.
 """
 
+from app.clients import token_store
 from app.config import settings
 from app.envelope import ErrorCode, ToolError
 
 
-def check_killswitch() -> None:
+async def check_killswitch() -> None:
     """① 전체 주문 차단.
 
-    TODO(D+5): Redis `trading:enabled` 도 함께 본다. 코드 배포 없이 끌 수 있어야
-    한다 — 사고 시 `redis-cli SET trading:enabled false`.
+    두 곳을 본다. **어느 한쪽이라도 막으면 막힌다.**
+
+        환경변수 TRADING_ENABLED=false   → 차단
+        Redis    trading:enabled="false" → 차단 (배포 없이 끌 수 있다)
+
+    💰 **Redis 는 끄는 것만 가능하다.** 키가 없거나 Redis 가 죽어 있으면
+    환경변수를 따른다. Redis 에 무엇을 써도 가드가 **열리지는** 않는다 —
+    사고 시 `redis-cli SET trading:enabled false` 로 멈추는 게 목적이지,
+    Redis 가 가드를 켜는 권한을 갖는 게 아니다.
     """
     if not settings.trading_enabled:
+        raise ToolError(ErrorCode.TRADING_DISABLED)
+    if await token_store.is_trading_killed():
         raise ToolError(ErrorCode.TRADING_DISABLED)
 
 

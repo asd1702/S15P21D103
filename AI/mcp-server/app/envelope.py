@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Any
@@ -120,19 +121,44 @@ def tool_envelope[**P](
 ) -> Callable[P, Awaitable[dict[str, Any]]]:
     """tool 함수를 감싸 항상 봉투를 반환하게 만든다.
 
-    예외가 tool 밖으로 새는 경로를 구조적으로 막는다.
+    예외가 tool 밖으로 새는 경로를 구조적으로 막는다. 호출 기록도 여기서
+    남긴다 — 성공이든 실패든 **모든 tool 이 이 데코레이터를 지나간다.**
     """
 
     @functools.wraps(fn)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> dict[str, Any]:
+        started = time.perf_counter()
         try:
-            return ok(await fn(*args, **kwargs))
+            result = ok(await fn(*args, **kwargs))
         except ToolError as e:
-            return err(e.code, e.message, **e.extra)
+            result = err(e.code, e.message, **e.extra)
         except Exception:
             # 예외 원문을 사용자 메시지에 넣지 않는다. httpx 예외에는 요청 헤더가
             # 딸려 나오는 경로가 있어 앱키·토큰이 샐 수 있다.
-            logger.exception("tool %s 처리 중 예외", fn.__name__)
-            return err(ErrorCode.INTERNAL)
+            logger.exception("tool 처리 중 예외", extra={"tool": fn.__name__})
+            result = err(ErrorCode.INTERNAL)
+        _log_call(fn.__name__, result, started)
+        return result
 
     return wrapper
+
+
+def _log_call(tool: str, result: dict[str, Any], started: float) -> None:
+    """tool 한 번에 한 줄.
+
+    🔒 **인자와 응답 데이터는 싣지 않는다.** 인자에는 종목·수량이, 응답에는 잔고와
+    보유내역이 들어 있다. 남길 값은 "무엇이 얼마나 걸려 어떻게 끝났나" 뿐이다.
+
+    실패를 WARNING 으로 올리는 건 대부분의 실패가 정상 흐름(장 마감·한도 초과)이라
+    ERROR 로 두면 알림이 무의미해지기 때문이다. 진짜 예외는 위에서 이미 ERROR 다.
+    """
+    extra: dict[str, Any] = {
+        "tool": tool,
+        "durationMs": round((time.perf_counter() - started) * 1000, 1),
+        "ok": result["ok"],
+    }
+    if not result["ok"]:
+        extra["errorCode"] = result["error"]["code"]
+        logger.warning("tool 실패", extra=extra)
+    else:
+        logger.info("tool 완료", extra=extra)
