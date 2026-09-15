@@ -7,6 +7,7 @@ import com.ssafy._dollars.domain.auth.dto.response.RefreshResponse;
 import com.ssafy._dollars.domain.auth.dto.response.RefreshResult;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
 import com.ssafy._dollars.domain.auth.service.AuthService;
+import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,11 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CookieValue;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
 
@@ -32,6 +29,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final JwtProvider jwtProvider;
+    private final SseEmitterRegistry sseEmitterRegistry;
 
     @Value("${cookie.secure}")
     private boolean cookieSecure;
@@ -60,8 +58,8 @@ public class AuthController {
     public ResponseEntity<Void> logout(
             @CookieValue(value = REFRESH_COOKIE, required = false) String refreshToken
     ) {
-        authService.logout(refreshToken);
-
+        Long userId = authService.logout(refreshToken);
+        sseEmitterRegistry.disconnect(userId);
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, deleteRefreshCookie().toString())
                 .build();
