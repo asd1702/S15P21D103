@@ -216,6 +216,54 @@
 .userChevron {
   flex-shrink: 0;
   color: var(--color-text-secondary);
+  transition: transform var(--transition-fast);
+}
+
+.userChevronOpen {
+  transform: rotate(-90deg);
+}
+
+.userArea {
+  position: relative;
+}
+
+.userMenu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 5;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+.userMenuItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.userMenuItem:hover:not(:disabled) {
+  background-color: var(--color-border);
+}
+
+.userMenuItem:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .moreButton {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
+import { useLogout } from "../../../hooks/useLogout";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
@@ -42,6 +43,7 @@ export default function Chat() {
     clearError,
   } = useCreateChatRoom();
   const { messages, addMessage } = useChatMessages(activeChatId);
+  const { logout, isLoggingOut } = useLogout();
   const {
     width,
     isResizing,
@@ -94,6 +96,8 @@ export default function Chat() {
           onSelectRoom={setActiveChatId}
           onNewChat={startNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
+          onLogout={logout}
+          isLoggingOut={isLoggingOut}
           width={width}
           minWidth={MIN_WIDTH}
           maxWidth={MAX_WIDTH}

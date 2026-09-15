@@ -14,12 +14,11 @@ interface AuthState {
   login: (session: AuthSession) => void;
   setAccessToken: (accessToken: string) => void;
   logout: () => void;
-  isLogin: () => boolean;
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       accessToken: null,
       user: null,
 
@@ -31,8 +30,6 @@ export const useAuthStore = create<AuthState>()(
         set({ accessToken: null, user: null });
         useAuthStore.persist.clearStorage();
       },
-
-      isLogin: () => get().user !== null,
     }),
     {
       name: "auth-storage",

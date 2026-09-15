@@ -1,12 +1,18 @@
 import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./layout/Layout";
+import RedirectIfAuthenticated from "./components/RedirectIfAuthenticated/RedirectIfAuthenticated";
+import RequireAuth from "./components/RequireAuth/RequireAuth";
+import { useAuthStorageSync } from "./hooks/useAuthStorageSync";
 import Main from "./page/Main/ui/Main";
 import Login from "./page/Login/ui/Login";
 import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
 import Chat from "./page/Chat/ui/Chat";
+import NotFound from "./page/NotFound/ui/NotFound";
 
 function App() {
+  useAuthStorageSync();
+
   useEffect(() => {
     const root = document.documentElement;
     let draggingScrollbar = false;
@@ -57,9 +63,16 @@ function App() {
           <Route index element={<Main />} />
         </Route>
 
-        <Route path="/login" element={<Login />} />
+        <Route element={<RedirectIfAuthenticated />}>
+          <Route path="/login" element={<Login />} />
+        </Route>
         <Route path="/auth/google/callback" element={<OAuthCallback />} />
-        <Route path="/chat" element={<Chat />} />
+
+        <Route element={<RequireAuth />}>
+          <Route path="/chat" element={<Chat />} />
+        </Route>
+
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </>
   );

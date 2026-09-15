@@ -1,8 +1,11 @@
 import { useAuthStore } from "../store/authStore";
+import { isTokenExpired } from "../utils/jwt";
 
 const BASE_URL = import.meta.env.VITE_BASE_URL;
 
 const DEFAULT_ERROR_MESSAGE = "요청을 처리하지 못했습니다.";
+const LOGIN_REQUIRED_MESSAGE = "로그인이 필요합니다.";
+const SESSION_EXPIRED_MESSAGE = "세션이 만료되었습니다. 다시 로그인해주세요.";
 
 interface ApiErrorBody {
   code: string;
@@ -13,6 +16,10 @@ interface ApiResponse<T> {
   success: boolean;
   data: T;
   error: ApiErrorBody | null;
+}
+
+interface RefreshResponse {
+  accessToken: string;
 }
 
 export class ApiError extends Error {
@@ -27,23 +34,66 @@ export class ApiError extends Error {
   }
 }
 
+let refreshPromise: Promise<string> | null = null;
+
+const requestTokenRefresh = async (): Promise<string> => {
+  const previousToken = useAuthStore.getState().accessToken;
+
+  const response = await fetch(`${BASE_URL}/v1/auth/refresh`, {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (response.ok) {
+    const { accessToken } = (await response.json()) as RefreshResponse;
+    useAuthStore.getState().setAccessToken(accessToken);
+    return accessToken;
+  }
+
+  await useAuthStore.persist.rehydrate();
+  const { accessToken } = useAuthStore.getState();
+  if (
+    accessToken &&
+    accessToken !== previousToken &&
+    !isTokenExpired(accessToken)
+  ) {
+    return accessToken;
+  }
+
+  throw new ApiError(SESSION_EXPIRED_MESSAGE, response.status);
+};
+
+export const refreshSession = (): Promise<string> => {
+  if (!refreshPromise) {
+    refreshPromise = requestTokenRefresh().finally(() => {
+      refreshPromise = null;
+    });
+  }
+
+  return refreshPromise;
+};
+
 const forceLogin = () => {
   useAuthStore.getState().logout();
   window.location.replace("/login");
 };
 
-export const authorizedRequest = async <T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> => {
-  const { accessToken } = useAuthStore.getState();
+const getUsableAccessToken = async (): Promise<string> => {
+  const { accessToken, user } = useAuthStore.getState();
 
-  if (!accessToken) {
-    forceLogin();
-    throw new ApiError("로그인이 필요합니다.", 401);
+  if (accessToken && !isTokenExpired(accessToken)) {
+    return accessToken;
   }
 
-  const response = await fetch(`${BASE_URL}${path}`, {
+  if (!user) {
+    throw new ApiError(LOGIN_REQUIRED_MESSAGE, 401);
+  }
+
+  return refreshSession();
+};
+
+const sendWithToken = (path: string, init: RequestInit, accessToken: string) =>
+  fetch(`${BASE_URL}${path}`, {
     credentials: "include",
     ...init,
     headers: {
@@ -53,9 +103,37 @@ export const authorizedRequest = async <T>(
     },
   });
 
-  if (response.status === 401) {
+export const authorizedRequest = async <T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> => {
+  let accessToken: string;
+
+  try {
+    accessToken = await getUsableAccessToken();
+  } catch (caught) {
     forceLogin();
-    throw new ApiError("세션이 만료되었습니다. 다시 로그인해주세요.", 401);
+    throw caught instanceof ApiError
+      ? caught
+      : new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+  }
+
+  let response = await sendWithToken(path, init, accessToken);
+
+  if (response.status === 401) {
+    try {
+      accessToken = await refreshSession();
+    } catch {
+      forceLogin();
+      throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+    }
+
+    response = await sendWithToken(path, init, accessToken);
+
+    if (response.status === 401) {
+      forceLogin();
+      throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+    }
   }
 
   if (response.status === 204) {
