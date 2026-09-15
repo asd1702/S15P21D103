@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.ssafy._dollars.domain.chat.dto.response.ChatPageResponse;
 import com.ssafy._dollars.domain.chat.dto.response.ChatResponse;
 import com.ssafy._dollars.domain.chat.entity.Chat;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
@@ -24,11 +25,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.SliceImpl;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.sql.SQLException;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -37,6 +42,8 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 
 @ExtendWith(MockitoExtension.class)
@@ -246,12 +253,121 @@ class ChatServiceTest {
         assertThat(appender.list).isEmpty();
     }
 
+    @Test
+    @DisplayName("커서가 없으면 가장 큰 번호를 기준으로 첫 페이지를 조회한다")
+    void firstPageUsesMaxCursor() {
+        Pageable pageable = PageRequest.of(0, 2);
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), eq(Long.MAX_VALUE), eq(pageable)
+        )).willReturn(new SliceImpl<>(List.of(chat(10L, "열 번째"), chat(9L, "아홉 번째")), pageable, true));
+
+        ChatPageResponse response = chatService.getChats(USER_ID, null, 2);
+
+        assertThat(response.chats()).extracting(ChatResponse::chatId).containsExactly(10L, 9L);
+        assertThat(response.chats()).extracting(ChatResponse::chatTitle).containsExactly("열 번째", "아홉 번째");
+        assertThat(response.hasNext()).isTrue();
+        assertThat(response.nextCursor()).isEqualTo(9L);
+    }
+
+    @Test
+    @DisplayName("커서가 있으면 그 번호보다 작은 방을 조회한다")
+    void nextPageUsesGivenCursor() {
+        Pageable pageable = PageRequest.of(0, 2);
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), eq(9L), eq(pageable)
+        )).willReturn(new SliceImpl<>(List.of(chat(8L, "여덟 번째"), chat(7L, "일곱 번째")), pageable, true));
+
+        ChatPageResponse response = chatService.getChats(USER_ID, 9L, 2);
+
+        assertThat(response.chats()).extracting(ChatResponse::chatId).containsExactly(8L, 7L);
+        assertThat(response.nextCursor()).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("마지막 페이지면 hasNext=false, nextCursor=null 이다")
+    void lastPageHasNoNextCursor() {
+        Pageable pageable = PageRequest.of(0, 20);
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), eq(3L), eq(pageable)
+        )).willReturn(new SliceImpl<>(List.of(chat(2L, "두 번째"), chat(1L, "첫 번째")), pageable, false));
+
+        ChatPageResponse response = chatService.getChats(USER_ID, 3L, 20);
+
+        assertThat(response.chats()).hasSize(2);
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("방이 하나도 없으면 빈 목록을 돌려준다")
+    void emptyList() {
+        Pageable pageable = PageRequest.of(0, 20);
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), eq(Long.MAX_VALUE), eq(pageable)
+        )).willReturn(new SliceImpl<>(List.of(), pageable, false));
+
+        ChatPageResponse response = chatService.getChats(USER_ID, null, 20);
+
+        assertThat(response.chats()).isEmpty();
+        assertThat(response.hasNext()).isFalse();
+        assertThat(response.nextCursor()).isNull();
+        assertThat(appender.list).isEmpty();
+    }
+
+    @Test
+    @DisplayName("목록 조회 중 DB 연결 실패면 SERVICE_UNAVAILABLE 로 바꾸고 chat_list_failed 로그를 남긴다")
+    void listMapsDatabaseUnavailableToServiceUnavailable() {
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), anyLong(), any(Pageable.class)
+        )).willThrow(new CannotCreateTransactionException("could not open connection"));
+
+        assertThatThrownBy(() -> chatService.getChats(USER_ID, null, 20))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE)
+                );
+
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_list_failed")
+                .containsEntry("reason", "DATABASE_UNAVAILABLE")
+                .containsEntry("exception_type", "CannotCreateTransactionException");
+        assertThat(event.getThrowableProxy()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("목록 조회 중 그 밖의 DB 오류면 INTERNAL_ERROR 로 바꾸고 chat_list_failed 로그를 남긴다")
+    void listMapsOtherDataAccessFailureToInternalError() {
+        given(chatRepository.findByUserIdAndDeletedFalseAndIdLessThanOrderByIdDesc(
+                eq(USER_ID), anyLong(), any(Pageable.class)
+        )).willThrow(new InvalidDataAccessResourceUsageException("bad grammar"));
+
+        assertThatThrownBy(() -> chatService.getChats(USER_ID, null, 20))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR)
+                );
+
+        assertThat(keyValues(singleEvent()))
+                .containsEntry("event", "chat_list_failed")
+                .containsEntry("reason", "DATABASE_ERROR");
+    }
+
     private void givenSavedWithId(Long chatId) {
         given(chatRepository.saveAndFlush(any(Chat.class))).willAnswer(invocation -> {
             Chat chat = invocation.getArgument(0);
             ReflectionTestUtils.setField(chat, "id", chatId);
             return chat;
         });
+    }
+
+    private static Chat chat(Long chatId, String title) {
+        Chat chat = Chat.builder()
+                .userId(USER_ID)
+                .title(title)
+                .build();
+        ReflectionTestUtils.setField(chat, "id", chatId);
+        ReflectionTestUtils.setField(chat, "createdAt", LocalDateTime.of(2026, 9, 15, 10, 0));
+        return chat;
     }
 
     private static DataIntegrityViolationException constraintViolation(String constraintName) {
