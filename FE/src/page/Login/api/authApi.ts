@@ -49,3 +49,14 @@ export const googleLogin = async (
 
   return response.json();
 };
+
+export const logout = async (): Promise<void> => {
+  const response = await fetch(`${BASE_URL}/v1/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    throw new Error("로그아웃에 실패했습니다.");
+  }
+};

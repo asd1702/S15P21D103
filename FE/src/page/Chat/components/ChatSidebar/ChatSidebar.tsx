@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
   Clock,
   LineChart,
+  LogOut,
   PanelLeftClose,
   Plus,
   Search,
@@ -31,6 +32,8 @@ interface ChatSidebarProps {
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
   onCollapse: () => void;
+  onLogout: () => void;
+  isLoggingOut: boolean;
   width: number;
   minWidth: number;
   maxWidth: number;
@@ -47,6 +50,8 @@ export default function ChatSidebar({
   onSelectRoom,
   onNewChat,
   onCollapse,
+  onLogout,
+  isLoggingOut,
   width,
   minWidth,
   maxWidth,
@@ -55,9 +60,36 @@ export default function ChatSidebar({
 }: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
   const [visibleCount, setVisibleCount] = useState(VISIBLE_LIMIT);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const userAreaRef = useRef<HTMLDivElement>(null);
 
   const visibleRooms = rooms.slice(0, visibleCount);
   const hasMore = rooms.length > visibleCount;
+
+  useEffect(() => {
+    if (!isUserMenuOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!userAreaRef.current?.contains(event.target as Node)) {
+        setIsUserMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsUserMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [isUserMenuOpen]);
 
   return (
     <aside className={style.sidebar} style={{ width }}>
@@ -149,16 +181,44 @@ export default function ChatSidebar({
 
       <div className={style.divider} />
 
-      <button type="button" className={style.user}>
-        <span className={style.avatar}>
-          <User size={18} />
-        </span>
-        <span className={style.userText}>
-          <span className={style.userName}>{user?.name ?? "게스트"}</span>
-          <span className={style.userStatus}>계좌 연결됨</span>
-        </span>
-        <ChevronRight className={style.userChevron} size={16} />
-      </button>
+      <div className={style.userArea} ref={userAreaRef}>
+        {isUserMenuOpen && (
+          <div className={style.userMenu} role="menu" aria-label="사용자 메뉴">
+            <button
+              type="button"
+              role="menuitem"
+              className={style.userMenuItem}
+              onClick={onLogout}
+              disabled={isLoggingOut}
+            >
+              <LogOut size={16} />
+              {isLoggingOut ? "로그아웃 중…" : "로그아웃"}
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={style.user}
+          aria-haspopup="menu"
+          aria-expanded={isUserMenuOpen}
+          onClick={() => setIsUserMenuOpen((open) => !open)}
+        >
+          <span className={style.avatar}>
+            <User size={18} />
+          </span>
+          <span className={style.userText}>
+            <span className={style.userName}>{user?.name ?? "게스트"}</span>
+            <span className={style.userStatus}>계좌 연결됨</span>
+          </span>
+          <ChevronRight
+            className={`${style.userChevron} ${
+              isUserMenuOpen ? style.userChevronOpen : ""
+            }`}
+            size={16}
+          />
+        </button>
+      </div>
 
       <div
         className={style.resizeHandle}
