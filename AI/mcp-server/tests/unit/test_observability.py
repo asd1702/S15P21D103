@@ -387,6 +387,18 @@ async def test_부모가_등록하면_자식도_가려진다() -> None:
     assert secret not in await scenario()
 
 
+def test_httpx_요청_로그는_INFO에서_나가지_않는다() -> None:
+    """🔒 httpx 는 요청 URL 을 INFO 로 찍는다. KIS 계좌 조회는 CANO 가 쿼리 파라미터라
+    그 줄에 계좌번호가 들어간다. 2026-09-14 실측으로 잡았다 — 마스킹이 막긴 했지만
+    예측 가능한 누출을 그물에 맡기지 않는다.
+    """
+    obs.quiet_http_clients()
+    for name in obs.NOISY_HTTP_LOGGERS:
+        lg = logging.getLogger(name)
+        assert not lg.isEnabledFor(logging.INFO), name
+        assert lg.isEnabledFor(logging.WARNING), f"{name}: 실패는 남아야 한다"
+
+
 # --- tool 호출 기록 -----------------------------------------------------
 
 
