@@ -16,7 +16,6 @@ import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
 const SKELETON_ROWS = [1, 2, 3, 4, 5];
-const VISIBLE_LIMIT = 10;
 
 const QUICK_START = [
   { icon: LineChart, label: "오늘의 시장" },
@@ -28,6 +27,10 @@ interface ChatSidebarProps {
   isLoading: boolean;
   error: string;
   onRetry: () => void;
+  hasNext: boolean;
+  isLoadingMore: boolean;
+  loadMoreError: string;
+  onLoadMore: () => void;
   activeChatId: number | null;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
@@ -46,6 +49,10 @@ export default function ChatSidebar({
   isLoading,
   error,
   onRetry,
+  hasNext,
+  isLoadingMore,
+  loadMoreError,
+  onLoadMore,
   activeChatId,
   onSelectRoom,
   onNewChat,
@@ -59,12 +66,8 @@ export default function ChatSidebar({
   onResizeKeyDown,
 }: ChatSidebarProps) {
   const user = useAuthStore((state) => state.user);
-  const [visibleCount, setVisibleCount] = useState(VISIBLE_LIMIT);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
-
-  const visibleRooms = rooms.slice(0, visibleCount);
-  const hasMore = rooms.length > visibleCount;
 
   useEffect(() => {
     if (!isUserMenuOpen) {
@@ -156,7 +159,7 @@ export default function ChatSidebar({
         ) : (
           <>
             <ul className={style.list}>
-              {visibleRooms.map((room) => (
+              {rooms.map((room) => (
                 <ChatRoomItem
                   key={room.chatId}
                   room={room}
@@ -166,14 +169,28 @@ export default function ChatSidebar({
               ))}
             </ul>
 
-            {hasMore && (
-              <button
-                type="button"
-                className={style.moreButton}
-                onClick={() => setVisibleCount((count) => count + VISIBLE_LIMIT)}
-              >
-                더 보기
-              </button>
+            {loadMoreError ? (
+              <div className={style.errorBox}>
+                <p className={style.errorText}>{loadMoreError}</p>
+                <button
+                  type="button"
+                  className={style.retryButton}
+                  onClick={onLoadMore}
+                >
+                  다시 시도
+                </button>
+              </div>
+            ) : (
+              hasNext && (
+                <button
+                  type="button"
+                  className={style.moreButton}
+                  onClick={onLoadMore}
+                  disabled={isLoadingMore}
+                >
+                  {isLoadingMore ? "불러오는 중…" : "더 보기"}
+                </button>
+              )
             )}
           </>
         )}

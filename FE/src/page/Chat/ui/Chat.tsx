@@ -35,7 +35,17 @@ export default function Chat() {
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
 
-  const { rooms, isLoading, error, retry, addRoom } = useChatRooms();
+  const {
+    rooms,
+    isLoading,
+    error,
+    retry,
+    addRoom,
+    hasNext,
+    isLoadingMore,
+    loadMoreError,
+    loadMore,
+  } = useChatRooms();
   const {
     createRoom,
     isCreating,
@@ -70,7 +80,11 @@ export default function Chat() {
       return;
     }
 
-    addRoom({ chatId: room.chatId, chatTitle: room.chatTitle });
+    addRoom({
+      chatId: room.chatId,
+      chatTitle: room.chatTitle,
+      createdAt: room.createdAt,
+    });
     addMessage(room.chatId, {
       role: "user",
       content: message,
@@ -92,6 +106,10 @@ export default function Chat() {
           isLoading={isLoading}
           error={error}
           onRetry={retry}
+          hasNext={hasNext}
+          isLoadingMore={isLoadingMore}
+          loadMoreError={loadMoreError}
+          onLoadMore={loadMore}
           activeChatId={activeChatId}
           onSelectRoom={setActiveChatId}
           onNewChat={startNewChat}

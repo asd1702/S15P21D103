@@ -1,13 +1,37 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getChatRooms, type ChatRoom } from "../api/chatApi";
 
 const LOAD_FAILED_MESSAGE = "대화 목록을 불러오지 못했어요.";
+const LOAD_MORE_FAILED_MESSAGE = "대화를 더 불러오지 못했어요.";
+
+const keepAddedRoomsOnTop = (current: ChatRoom[], firstPage: ChatRoom[]) => {
+  const firstPageIds = new Set(firstPage.map((room) => room.chatId));
+
+  return [
+    ...current.filter((room) => !firstPageIds.has(room.chatId)),
+    ...firstPage,
+  ];
+};
+
+const appendRooms = (current: ChatRoom[], nextPage: ChatRoom[]) => {
+  const currentIds = new Set(current.map((room) => room.chatId));
+
+  return [
+    ...current,
+    ...nextPage.filter((room) => !currentIds.has(room.chatId)),
+  ];
+};
 
 export const useChatRooms = () => {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [hasNext, setHasNext] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const isLoadingMoreRef = useRef(false);
 
   const retry = useCallback(() => {
     setIsLoading(true);
@@ -22,14 +46,39 @@ export const useChatRooms = () => {
     ]);
   }, []);
 
+  const loadMore = useCallback(async () => {
+    if (isLoadingMoreRef.current || !hasNext || nextCursor === null) {
+      return;
+    }
+
+    isLoadingMoreRef.current = true;
+    setIsLoadingMore(true);
+    setLoadMoreError("");
+
+    try {
+      const page = await getChatRooms(nextCursor);
+      setRooms((prev) => appendRooms(prev, page.chats));
+      setNextCursor(page.nextCursor);
+      setHasNext(page.hasNext);
+    } catch (caught) {
+      console.error(caught);
+      setLoadMoreError(LOAD_MORE_FAILED_MESSAGE);
+    } finally {
+      isLoadingMoreRef.current = false;
+      setIsLoadingMore(false);
+    }
+  }, [hasNext, nextCursor]);
+
   useEffect(() => {
     let isStale = false;
 
     const load = async () => {
       try {
-        const data = await getChatRooms();
+        const page = await getChatRooms();
         if (!isStale) {
-          setRooms(data);
+          setRooms((prev) => keepAddedRoomsOnTop(prev, page.chats));
+          setNextCursor(page.nextCursor);
+          setHasNext(page.hasNext);
         }
       } catch (caught) {
         console.error(caught);
@@ -50,5 +99,15 @@ export const useChatRooms = () => {
     };
   }, [reloadKey]);
 
-  return { rooms, isLoading, error, retry, addRoom };
+  return {
+    rooms,
+    isLoading,
+    error,
+    retry,
+    addRoom,
+    hasNext,
+    isLoadingMore,
+    loadMoreError,
+    loadMore,
+  };
 };
