@@ -11,14 +11,11 @@ import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.util.Optional;
 
 @RestController
 @RequiredArgsConstructor
@@ -58,8 +55,8 @@ public class AuthController {
     public ResponseEntity<Void> logout(
             @CookieValue(value = REFRESH_COOKIE, required = false) String refreshToken
     ) {
-        Long userId = authService.logout(refreshToken);
-        sseEmitterRegistry.disconnect(userId);
+        Optional<Long> userId = authService.logout(refreshToken);
+        userId.ifPresent(sseEmitterRegistry::disconnect);
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, deleteRefreshCookie().toString())
                 .build();
