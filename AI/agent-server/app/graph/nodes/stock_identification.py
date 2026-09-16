@@ -118,6 +118,7 @@ async def stock_analysis_intent_node(
         "stock_price_history_result": None,
         "stock_investment_opinion_result": None,
         "stock_tool_errors": (),
+        "stock_analysis_narrative": None,
     }
 
 

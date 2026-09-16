@@ -191,6 +191,7 @@ StockToolErrorKind = Literal[
 ]
 StockAnalysisErrorCode = Literal["INVALID_IDENTITY", "INVALID_TOOL_PLAN"]
 NonNegativeStrictInt = Annotated[StrictInt, Field(ge=0)]
+StockAnalysisCaveat = Annotated[str, Field(min_length=1, max_length=400)]
 
 
 class StockAnalysisIntent(BaseModel):
@@ -390,6 +391,18 @@ class StockToolError(BaseModel):
     retryable: StrictBool = False
 
 
+class StockAnalysisNarrative(BaseModel):
+    """검증된 Tool 결과만 근거로 생성한 종목 분석의 정성 설명."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    overview: str = Field(min_length=1, max_length=800)
+    quote_comment: str | None = Field(default=None, min_length=1, max_length=500)
+    trend_comment: str | None = Field(default=None, min_length=1, max_length=500)
+    opinion_comment: str | None = Field(default=None, min_length=1, max_length=500)
+    caveats: tuple[StockAnalysisCaveat, ...] = Field(min_length=1, max_length=5)
+
+
 class StockAnalysisState(TypedDict, total=False):
     """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
@@ -404,6 +417,7 @@ class StockAnalysisState(TypedDict, total=False):
     stock_price_history_result: StockPriceHistoryResult | None
     stock_investment_opinion_result: StockInvestmentOpinionResult | None
     stock_tool_errors: tuple[StockToolError, ...]
+    stock_analysis_narrative: StockAnalysisNarrative | None
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
