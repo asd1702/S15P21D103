@@ -6,9 +6,16 @@ from typing import Any
 import pytest
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
 
-from app.clients.gms_responses import TokenUsage, WebSearchResult, WebSource
+from app.clients.gms_responses import (
+    GMSResponsesError,
+    TokenUsage,
+    WebSearchResult,
+    WebSource,
+)
 from app.graph.builder import build_graph
+from app.graph.nodes.news_error import NEWS_ERROR_REPLIES
 from app.graph.nodes.news_guardrail import UNKNOWN_NEWS_REPLY, missing_news_slots
 from app.graph.nodes.news_impact import NewsImpactDraft
 from app.graph.nodes.news_summary import ArticleSummaryDraft, NewsSummaryDraft
@@ -55,15 +62,23 @@ def guardrail_for(intent: NewsIntent):
 
 
 class FakeSearchClient:
-    def __init__(self) -> None:
+    """호출 순서대로 결과·계약 위반 본문·예외를 돌려준다."""
+
+    def __init__(self, outcomes: list[Any] | None = None) -> None:
+        self.outcomes = list(outcomes or [])
         self.queries: list[str] = []
 
     async def web_search(self, query: str) -> WebSearchResult:
         self.queries.append(query)
+        outcome = self.outcomes.pop(0) if self.outcomes else None
+        if isinstance(outcome, Exception):
+            raise outcome
+        default_text = json.dumps(SEARCH_PAYLOAD, ensure_ascii=False)
+        text = outcome if isinstance(outcome, str) else default_text
         return WebSearchResult(
             response_id="resp_graph",
             model="gpt-5.4-mini",
-            text=json.dumps(SEARCH_PAYLOAD, ensure_ascii=False),
+            text=text,
             sources=(
                 WebSource(title=None, url=FIRST_URL),
                 WebSource(title=None, url=SECOND_URL),
@@ -71,6 +86,16 @@ class FakeSearchClient:
             search_call_count=1,
             usage=TokenUsage(),
         )
+
+
+class RaisingModel:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.calls = 0
+
+    async def ainvoke(self, messages: list[Any]) -> Any:
+        self.calls += 1
+        raise self.error
 
 
 class EchoSummaryModel:
@@ -126,15 +151,17 @@ def install_news_doubles(
     monkeypatch: pytest.MonkeyPatch,
     *,
     impact_model: Any = None,
+    summary_model: Any = None,
+    outcomes: list[Any] | None = None,
 ) -> FakeSearchClient:
     """뉴스 노드가 실제 GMS와 LLM 대신 사용할 대역을 설치한다."""
-    client = FakeSearchClient()
+    client = FakeSearchClient(outcomes)
     monkeypatch.setattr(
         "app.graph.nodes.news_search.get_gms_responses_client", lambda: client
     )
     monkeypatch.setattr(
         "app.graph.nodes.news_summary.get_llm",
-        lambda *a, **kw: FakeStructuredLLM(EchoSummaryModel()),
+        lambda *a, **kw: FakeStructuredLLM(summary_model or EchoSummaryModel()),
     )
     monkeypatch.setattr(
         "app.graph.nodes.news_impact.get_llm",
@@ -259,6 +286,120 @@ async def test_blocked_news_request_stops_before_search(
 
     assert client.queries == []
     assert result["messages"][-1].text == expected
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (
+            GMSResponsesError("GMS 웹 검색 호출에 실패했습니다."),
+            NEWS_ERROR_REPLIES["search_failed"],
+        ),
+        ("웹 검색 결과를 찾지 못했습니다.", NEWS_ERROR_REPLIES["invalid_search_result"]),
+    ],
+    ids=["gms-failure", "contract-violation"],
+)
+async def test_search_failure_returns_user_message_instead_of_raising(
+    monkeypatch, outcome, expected
+) -> None:
+    forbid_agent_llm(monkeypatch)
+    impact_model = EchoImpactModel()
+    install_news_doubles(monkeypatch, impact_model=impact_model, outcomes=[outcome])
+    intent = NewsIntent(
+        kind="IMPACT_ANALYSIS",
+        origin_utterance="삼성전자 뉴스 영향 알려줘",
+        stock="삼성전자",
+    )
+    graph = build_graph(router=news_router, news_guardrail=guardrail_for(intent))
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="삼성전자 뉴스 영향 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == expected
+    # 앞 단계가 실패하면 남은 LLM 호출은 실행하지 않는다.
+    assert impact_model.calls == 0
+
+
+async def test_summary_failure_skips_impact_and_explains(monkeypatch) -> None:
+    forbid_agent_llm(monkeypatch)
+    impact_model = EchoImpactModel()
+    install_news_doubles(
+        monkeypatch,
+        impact_model=impact_model,
+        summary_model=RaisingModel(RuntimeError("모델 내부 오류")),
+    )
+    intent = NewsIntent(
+        kind="IMPACT_ANALYSIS",
+        origin_utterance="삼성전자 뉴스 영향 알려줘",
+        stock="삼성전자",
+    )
+    graph = build_graph(router=news_router, news_guardrail=guardrail_for(intent))
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="삼성전자 뉴스 영향 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == NEWS_ERROR_REPLIES["summary_failed"]
+    assert impact_model.calls == 0
+
+
+async def test_impact_failure_still_returns_collected_articles(monkeypatch) -> None:
+    forbid_agent_llm(monkeypatch)
+    install_news_doubles(
+        monkeypatch,
+        impact_model=RaisingModel(RuntimeError("모델 내부 오류")),
+    )
+    intent = NewsIntent(
+        kind="IMPACT_ANALYSIS",
+        origin_utterance="삼성전자 뉴스 영향 알려줘",
+        stock="삼성전자",
+    )
+    graph = build_graph(router=news_router, news_guardrail=guardrail_for(intent))
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="삼성전자 뉴스 영향 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    reply = result["messages"][-1].text
+    assert reply.startswith("뉴스 영향 분석을 만들지 못했습니다. 검색된 기사만 보여드립니다.")
+    assert "1. 차세대 HBM 공개" in reply
+
+
+async def test_previous_turn_failure_does_not_block_next_turn(monkeypatch) -> None:
+    forbid_agent_llm(monkeypatch)
+    client = install_news_doubles(
+        monkeypatch,
+        outcomes=[GMSResponsesError("GMS 웹 검색 호출에 실패했습니다."), None],
+    )
+    intent = NewsIntent(
+        kind="STOCK_NEWS",
+        origin_utterance="삼성전자 뉴스 알려줘",
+        stock="삼성전자",
+    )
+    graph = build_graph(
+        checkpointer=InMemorySaver(),
+        router=news_router,
+        news_guardrail=guardrail_for(intent),
+    )
+    config = {"configurable": {"thread_id": "news-error-thread"}}
+
+    replies = []
+    for _ in range(2):
+        result = await graph.ainvoke(
+            {"messages": [HumanMessage(content="삼성전자 뉴스 알려줘")], "iteration": 0},
+            config=config,
+            context=request_context(),
+        )
+        replies.append(result["messages"][-1].text)
+
+    assert len(client.queries) == 2
+    assert replies[0] == NEWS_ERROR_REPLIES["search_failed"]
+    # 체크포인터에 남은 오류가 다음 턴을 막으면 안 된다.
+    assert "1. 차세대 HBM 공개" in replies[1]
 
 
 async def test_news_request_does_not_call_mcp_tools(monkeypatch) -> None:

@@ -23,6 +23,13 @@ NewsIntentKind = Literal[
 NewsSort = Literal["LATEST", "RELEVANCE"]
 NewsKeyword = Annotated[str, Field(min_length=1)]
 NewsSlot = Literal["stock", "keywords", "target"]
+NewsErrorCode = Literal[
+    "intent_failed",
+    "search_failed",
+    "invalid_search_result",
+    "summary_failed",
+    "impact_failed",
+]
 
 
 class NewsIntent(BaseModel):
@@ -138,6 +145,7 @@ class NewsState(TypedDict, total=False):
 
     news_intent: NewsIntent | None
     news_missing_slots: tuple[NewsSlot, ...]
+    news_error: NewsErrorCode | None
     news_search_query: str
     news_search_result: WebSearchResult
     news_articles: tuple[NewsArticle, ...]
