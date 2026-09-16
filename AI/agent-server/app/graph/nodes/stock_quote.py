@@ -5,6 +5,10 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.stock_guardrail import (
+    has_validated_stock_identity,
+    validated_stock_symbol,
+)
 from app.graph.state import GraphState
 
 
@@ -14,8 +18,7 @@ def should_call_stock_quote(state: GraphState) -> bool:
     return (
         intent is not None
         and "QUOTE_BASIC" in intent.aspects
-        and state.get("stock_identification_status") == "RESOLVED"
-        and state.get("resolved_stock") is not None
+        and has_validated_stock_identity(state)
     )
 
 
@@ -26,12 +29,9 @@ def build_stock_quote_tool_call(state: GraphState) -> dict[str, Any]:
             "시세·기본정보 Tool 호출에는 QUOTE_BASIC Intent와 확정된 종목이 필요합니다."
         )
 
-    resolved_stock = state["resolved_stock"]
-    if resolved_stock is None:  # should_call_stock_quote의 타입 축소를 명시한다.
-        raise ValueError("시세·기본정보 Tool 호출에는 확정된 종목이 필요합니다.")
     return {
         "name": "get_stock_quote",
-        "args": {"symbol": resolved_stock.symbol},
+        "args": {"symbol": validated_stock_symbol(state)},
         "id": f"call_{uuid.uuid4().hex}",
         "type": "tool_call",
     }

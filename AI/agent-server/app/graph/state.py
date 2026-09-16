@@ -6,7 +6,17 @@ from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from app.clients.gms_responses import WebSearchResult
 from app.schemas import Env, OrderApproval
@@ -168,6 +178,19 @@ StockIdentificationStatus = Literal[
     "INVALID_RESULT",
 ]
 StockIdentitySource = Literal["USER_SYMBOL", "SEARCH_RESULT"]
+StockAnalysisToolName = Literal[
+    "get_stock_quote",
+    "get_price_history",
+    "get_investment_opinion",
+]
+StockToolErrorKind = Literal[
+    "TOOL_ERROR",
+    "INVALID_RESULT",
+    "MISSING_RESULT",
+    "UNEXPECTED_TOOL",
+]
+StockAnalysisErrorCode = Literal["INVALID_IDENTITY", "INVALID_TOOL_PLAN"]
+NonNegativeStrictInt = Annotated[StrictInt, Field(ge=0)]
 
 
 class StockAnalysisIntent(BaseModel):
@@ -219,6 +242,154 @@ class ResolvedStock(BaseModel):
     source: StockIdentitySource
 
 
+class StockQuoteResult(BaseModel):
+    """get_stock_quote가 반환한 검증된 시세·기본정보."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    symbol: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1)
+    market: str | None = Field(default=None, min_length=1)
+    sector: str | None = Field(default=None, min_length=1)
+    price: StrictInt
+    change: StrictInt
+    change_rate: StrictFloat = Field(alias="changeRate")
+    open: StrictInt
+    high: StrictInt
+    low: StrictInt
+    prev_close: StrictInt = Field(alias="prevClose")
+    volume: StrictInt
+    tick_size: StrictInt = Field(alias="tickSize")
+    upper_limit: StrictInt = Field(alias="upperLimit")
+    lower_limit: StrictInt = Field(alias="lowerLimit")
+    per: StrictFloat
+    pbr: StrictFloat
+    eps: StrictInt
+    bps: StrictInt
+    high_52w: StrictInt = Field(alias="high52w")
+    low_52w: StrictInt = Field(alias="low52w")
+    market_cap: StrictInt = Field(alias="marketCap")
+    shares_outstanding: StrictInt = Field(alias="sharesOutstanding")
+    is_halted: StrictBool = Field(alias="isHalted")
+    is_admin_issue: StrictBool = Field(alias="isAdminIssue")
+    as_of: datetime = Field(alias="asOf")
+
+    @field_validator("as_of")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("asOf에는 시간대가 필요합니다.")
+        return value
+
+
+class StockPriceHistoryResult(BaseModel):
+    """get_price_history가 반환한 서버 계산 기반 기간 추세."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    symbol: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1)
+    period: StockAnalysisPeriod
+    data_points: NonNegativeStrictInt = Field(alias="dataPoints")
+    date_from: date | None = Field(default=None, alias="from")
+    date_to: date | None = Field(default=None, alias="to")
+    start_price: StrictInt | None = Field(default=None, alias="startPrice")
+    end_price: StrictInt | None = Field(default=None, alias="endPrice")
+    change: StrictInt | None = None
+    change_rate: StrictFloat | None = Field(default=None, alias="changeRate")
+    high: StrictInt | None = None
+    high_date: date | None = Field(default=None, alias="highDate")
+    low: StrictInt | None = None
+    low_date: date | None = Field(default=None, alias="lowDate")
+    avg_volume: StrictInt | None = Field(default=None, alias="avgVolume")
+    volume_trend: Literal["증가", "감소", "보합"] | None = Field(
+        default=None,
+        alias="volumeTrend",
+    )
+    trend: Literal["상승", "하락", "보합"] | None = None
+    volatility: StrictFloat | None = None
+
+    @model_validator(mode="after")
+    def require_summary_for_non_empty_history(self) -> StockPriceHistoryResult:
+        summary_values = (
+            self.date_from,
+            self.date_to,
+            self.start_price,
+            self.end_price,
+            self.change,
+            self.change_rate,
+            self.high,
+            self.high_date,
+            self.low,
+            self.low_date,
+            self.avg_volume,
+            self.volume_trend,
+            self.trend,
+            self.volatility,
+        )
+        if self.data_points > 0 and any(value is None for value in summary_values):
+            raise ValueError("기간 시세가 있으면 모든 요약 필드가 필요합니다.")
+        if self.data_points == 0 and any(value is not None for value in summary_values):
+            raise ValueError("기간 시세가 없으면 요약 필드를 포함할 수 없습니다.")
+        return self
+
+
+class StockBrokerOpinion(BaseModel):
+    """증권사명과 날짜가 확인된 개별 투자의견."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    date: date
+    brokerage: str = Field(min_length=1)
+    opinion: str = Field(min_length=1)
+    opinion_label: str = Field(alias="opinionLabel", min_length=1)
+    prev_opinion: str | None = Field(default=None, alias="prevOpinion", min_length=1)
+    target_price: StrictInt = Field(alias="targetPrice")
+    gap_rate: StrictFloat = Field(alias="gapRate")
+
+
+class StockInvestmentOpinionResult(BaseModel):
+    """get_investment_opinion이 반환한 출처 있는 투자의견 집계."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    symbol: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1)
+    current_price: StrictInt = Field(alias="currentPrice")
+    opinion_count: NonNegativeStrictInt = Field(alias="opinionCount")
+    returned: NonNegativeStrictInt
+    consensus: dict[str, NonNegativeStrictInt]
+    opinions: tuple[StockBrokerOpinion, ...]
+    as_of: datetime = Field(alias="asOf")
+
+    @field_validator("as_of")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("asOf에는 시간대가 필요합니다.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_counts(self) -> StockInvestmentOpinionResult:
+        if self.returned != len(self.opinions):
+            raise ValueError("returned는 opinions 항목 수와 같아야 합니다.")
+        if self.opinion_count < self.returned:
+            raise ValueError("opinionCount는 returned보다 작을 수 없습니다.")
+        return self
+
+
+class StockToolError(BaseModel):
+    """개별 종목 분석 Tool의 실패 또는 계약 위반."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tool: str = Field(min_length=1)
+    kind: StockToolErrorKind
+    code: str | None = Field(default=None, min_length=1)
+    message: str = Field(min_length=1)
+    retryable: StrictBool = False
+
+
 class StockAnalysisState(TypedDict, total=False):
     """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
@@ -228,6 +399,11 @@ class StockAnalysisState(TypedDict, total=False):
     stock_search_candidates: tuple[StockSearchCandidate, ...]
     resolved_stock: ResolvedStock | None
     stock_identification_error: str | None
+    stock_analysis_error: StockAnalysisErrorCode | None
+    stock_quote_result: StockQuoteResult | None
+    stock_price_history_result: StockPriceHistoryResult | None
+    stock_investment_opinion_result: StockInvestmentOpinionResult | None
+    stock_tool_errors: tuple[StockToolError, ...]
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]

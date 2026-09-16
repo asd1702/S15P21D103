@@ -12,6 +12,7 @@ from app.graph.state import (
     ResolvedStock,
     StockAnalysisIntent,
     StockIdentificationStatus,
+    StockSearchCandidate,
 )
 
 DEFAULT_INTENT = StockAnalysisIntent(
@@ -25,6 +26,11 @@ DEFAULT_RESOLVED_STOCK = ResolvedStock(
     market="KOSPI",
     source="SEARCH_RESULT",
 )
+DEFAULT_CANDIDATE = StockSearchCandidate(
+    symbol="005930",
+    name="삼성전자",
+    market="KOSPI",
+)
 
 
 def quote_state(
@@ -32,37 +38,52 @@ def quote_state(
     stock_analysis_intent: StockAnalysisIntent | None = DEFAULT_INTENT,
     stock_identification_status: StockIdentificationStatus = "RESOLVED",
     resolved_stock: ResolvedStock | None = DEFAULT_RESOLVED_STOCK,
+    stock_search_candidates: tuple[StockSearchCandidate, ...] = (DEFAULT_CANDIDATE,),
 ) -> GraphState:
     return {
         "stock_analysis_intent": stock_analysis_intent,
         "stock_identification_status": stock_identification_status,
         "resolved_stock": resolved_stock,
+        "stock_search_candidates": stock_search_candidates,
     }
 
 
 @pytest.mark.parametrize(
-    "resolved_stock",
+    ("resolved_stock", "stock_intent", "candidates"),
     [
-        ResolvedStock(
-            symbol="005930",
-            name="삼성전자",
-            market="KOSPI",
-            source="SEARCH_RESULT",
+        (
+            DEFAULT_RESOLVED_STOCK,
+            DEFAULT_INTENT,
+            (DEFAULT_CANDIDATE,),
         ),
-        ResolvedStock(symbol="005930", source="USER_SYMBOL"),
+        (
+            ResolvedStock(symbol="005930", source="USER_SYMBOL"),
+            StockAnalysisIntent(
+                origin_utterance="005930 현재가 알려줘",
+                symbol="005930",
+                aspects=("QUOTE_BASIC",),
+            ),
+            (),
+        ),
     ],
     ids=["search-result", "explicit-symbol"],
 )
 def test_quote_call_accepts_both_verified_identity_sources(
     resolved_stock: ResolvedStock,
+    stock_intent: StockAnalysisIntent,
+    candidates: tuple[StockSearchCandidate, ...],
 ) -> None:
-    state = quote_state(resolved_stock=resolved_stock)
+    state = quote_state(
+        resolved_stock=resolved_stock,
+        stock_analysis_intent=stock_intent,
+        stock_search_candidates=candidates,
+    )
 
     assert should_call_stock_quote(state) is True
     assert build_stock_quote_tool_call(state)["args"] == {"symbol": "005930"}
 
 
-def test_quote_call_uses_only_resolved_stock_symbol() -> None:
+def test_quote_call_rejects_identity_that_conflicts_with_intent() -> None:
     state = quote_state(
         stock_analysis_intent=StockAnalysisIntent(
             origin_utterance="삼성전자 000660 현재가 알려줘",
@@ -78,10 +99,9 @@ def test_quote_call_uses_only_resolved_stock_symbol() -> None:
         ),
     )
 
-    call = build_stock_quote_tool_call(state)
-
-    assert call["args"] == {"symbol": "005930"}
-    assert "000660" not in call["args"].values()
+    assert should_call_stock_quote(state) is False
+    with pytest.raises(ValueError):
+        build_stock_quote_tool_call(state)
 
 
 def test_quote_call_contains_only_required_mcp_argument() -> None:
