@@ -237,6 +237,7 @@ def _cleared_result_state() -> GraphState:
         "stock_price_history_result": None,
         "stock_investment_opinion_result": None,
         "stock_tool_errors": (),
+        "stock_analysis_narrative": None,
     }
 
 

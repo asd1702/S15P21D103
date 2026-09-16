@@ -388,6 +388,7 @@ def test_invalid_tool_data_is_never_stored(
     assert update["stock_quote_result"] is None
     assert update["stock_price_history_result"] is None
     assert update["stock_investment_opinion_result"] is None
+    assert update["stock_analysis_narrative"] is None
     assert len(update["stock_tool_errors"]) == 1
     assert update["stock_tool_errors"][0].kind == "INVALID_RESULT"
     assert update["stock_tool_errors"][0].message == INVALID_TOOL_RESULT_MESSAGE
