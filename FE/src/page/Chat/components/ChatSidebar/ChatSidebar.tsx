@@ -33,6 +33,9 @@ interface ChatSidebarProps {
   loadMoreError: string;
   onLoadMore: () => void;
   activeChatId: number | null;
+  openMenuChatId: number | null;
+  onOpenRoomMenu: (room: ChatRoom, anchor: HTMLElement) => void;
+  onCloseRoomMenu: () => void;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
   onCollapse: () => void;
@@ -55,6 +58,9 @@ export default function ChatSidebar({
   loadMoreError,
   onLoadMore,
   activeChatId,
+  openMenuChatId,
+  onOpenRoomMenu,
+  onCloseRoomMenu,
   onSelectRoom,
   onNewChat,
   onCollapse,
@@ -178,7 +184,10 @@ export default function ChatSidebar({
                   key={room.chatId}
                   room={room}
                   isActive={room.chatId === activeChatId}
+                  isMenuOpen={room.chatId === openMenuChatId}
                   onSelect={onSelectRoom}
+                  onOpenMenu={onOpenRoomMenu}
+                  onCloseMenu={onCloseRoomMenu}
                 />
               ))}
             </ul>

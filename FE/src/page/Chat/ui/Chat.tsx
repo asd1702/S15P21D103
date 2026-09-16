@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
 import { useLogout } from "../../../hooks/useLogout";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
+import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
+import DeleteChatDialog from "../components/DeleteChatDialog/DeleteChatDialog";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
+import type { ChatRoom } from "../api/chatApi";
 import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
@@ -34,6 +37,11 @@ export default function Chat() {
   );
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const [menuTarget, setMenuTarget] = useState<{
+    room: ChatRoom;
+    anchor: HTMLElement;
+  } | null>(null);
+  const [roomToDelete, setRoomToDelete] = useState<ChatRoom | null>(null);
 
   const {
     rooms,
@@ -65,6 +73,23 @@ export default function Chat() {
 
   const activeRoom = rooms.find((room) => room.chatId === activeChatId);
   const isAwaitingReply = messages[messages.length - 1]?.role === "user";
+
+  const openRoomMenu = useCallback((room: ChatRoom, anchor: HTMLElement) => {
+    setMenuTarget({ room, anchor });
+  }, []);
+
+  const closeRoomMenu = useCallback(() => {
+    setMenuTarget(null);
+  }, []);
+
+  const requestDelete = useCallback((room: ChatRoom) => {
+    setMenuTarget(null);
+    setRoomToDelete(room);
+  }, []);
+
+  const closeDeleteDialog = useCallback(() => {
+    setRoomToDelete(null);
+  }, []);
 
   const startNewChat = () => {
     setActiveChatId(null);
@@ -111,6 +136,9 @@ export default function Chat() {
           loadMoreError={loadMoreError}
           onLoadMore={loadMore}
           activeChatId={activeChatId}
+          openMenuChatId={menuTarget?.room.chatId ?? null}
+          onOpenRoomMenu={openRoomMenu}
+          onCloseRoomMenu={closeRoomMenu}
           onSelectRoom={setActiveChatId}
           onNewChat={startNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
@@ -258,6 +286,23 @@ export default function Chat() {
           </section>
         )}
       </main>
+
+      {menuTarget && (
+        <ChatRoomMenu
+          room={menuTarget.room}
+          anchor={menuTarget.anchor}
+          onDelete={requestDelete}
+          onClose={closeRoomMenu}
+        />
+      )}
+
+      <DeleteChatDialog
+        room={roomToDelete}
+        isDeleting={false}
+        error=""
+        onConfirm={closeDeleteDialog}
+        onCancel={closeDeleteDialog}
+      />
     </div>
   );
 }
