@@ -189,7 +189,12 @@ StockToolErrorKind = Literal[
     "MISSING_RESULT",
     "UNEXPECTED_TOOL",
 ]
-StockAnalysisErrorCode = Literal["INVALID_IDENTITY", "INVALID_TOOL_PLAN"]
+StockAnalysisErrorCode = Literal[
+    "INTENT_FAILED",
+    "INVALID_IDENTITY",
+    "INVALID_TOOL_PLAN",
+    "PROMPT_FAILED",
+]
 NonNegativeStrictInt = Annotated[StrictInt, Field(ge=0)]
 StockAnalysisCaveat = Annotated[str, Field(min_length=1, max_length=400)]
 

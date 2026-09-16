@@ -38,6 +38,10 @@ class IntentModel(Protocol):
     async def ainvoke(self, messages: Any) -> Any: ...
 
 
+class StockAnalysisIntentError(ValueError):
+    """종목 분석 Intent 입력 또는 구조화 출력 계약 오류."""
+
+
 def missing_stock_analysis_slots(
     intent: StockAnalysisIntent,
 ) -> tuple[StockAnalysisSlot, ...]:
@@ -86,21 +90,27 @@ async def stock_analysis_intent_node(
         None,
     )
     if not latest_user:
-        raise ValueError("종목 분석 Intent 추출에는 사용자 메시지가 필요합니다.")
-
-    resolved_model = model
-    if resolved_model is None:
-        settings = get_settings()
-        resolved_model = cast(
-            IntentModel,
-            get_llm(settings.llm_model_utility).with_structured_output(StockAnalysisIntent),
+        raise StockAnalysisIntentError(
+            "종목 분석 Intent 추출에는 사용자 메시지가 필요합니다."
         )
 
-    intent = await resolved_model.ainvoke(
-        [{"role": "system", "content": STOCK_ANALYSIS_INTENT_PROMPT}, *messages]
-    )
-    if not isinstance(intent, StockAnalysisIntent):
-        intent = StockAnalysisIntent.model_validate(intent)
+    try:
+        resolved_model = model
+        if resolved_model is None:
+            settings = get_settings()
+            resolved_model = cast(
+                IntentModel,
+                get_llm(settings.llm_model_utility).with_structured_output(
+                    StockAnalysisIntent
+                ),
+            )
+        intent = await resolved_model.ainvoke(
+            [{"role": "system", "content": STOCK_ANALYSIS_INTENT_PROMPT}, *messages]
+        )
+        if not isinstance(intent, StockAnalysisIntent):
+            intent = StockAnalysisIntent.model_validate(intent)
+    except Exception as exc:
+        raise StockAnalysisIntentError("종목 분석 Intent 추출에 실패했습니다.") from exc
     # 출처 필드는 모델이 요약하거나 바꾸지 못하도록 최신 사용자 원문으로 고정한다.
     intent = intent.model_copy(update={"origin_utterance": latest_user})
     status, resolved_stock = _initial_identification(intent)

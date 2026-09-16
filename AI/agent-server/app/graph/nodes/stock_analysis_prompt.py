@@ -70,7 +70,9 @@ def _validated_target(state: GraphState) -> tuple[str | None, str | None]:
         (result.name for result in results if result is not None),
         None,
     )
-    return resolved.name or result_name, resolved.market
+    quote = state.get("stock_quote_result")
+    result_market = quote.market if quote is not None else None
+    return resolved.name or result_name, resolved.market or result_market
 
 
 def build_stock_analysis_input(state: GraphState) -> str:
@@ -199,18 +201,17 @@ async def stock_analysis_prompt_node(
     if not has_result:
         return {"stock_analysis_narrative": _empty_narrative()}
 
-    resolved_model = model
-    if resolved_model is None:
-        resolved_model = cast(
-            StockAnalysisModel,
-            get_llm().with_structured_output(StockAnalysisNarrativeDraft),
-        )
-
     messages = [
         SystemMessage(content=STOCK_ANALYSIS_NARRATIVE_PROMPT),
         HumanMessage(content=prompt_input),
     ]
     try:
+        resolved_model = model
+        if resolved_model is None:
+            resolved_model = cast(
+                StockAnalysisModel,
+                get_llm().with_structured_output(StockAnalysisNarrativeDraft),
+            )
         response = await resolved_model.ainvoke(messages)
     except Exception as exc:
         raise StockAnalysisPromptError("종목 분석 모델 호출에 실패했습니다.") from exc
