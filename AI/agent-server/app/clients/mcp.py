@@ -66,6 +66,8 @@ FEATURE_TOOL_NAMES: dict[Feature, frozenset[str]] = {
             "search_stock",
         }
     ),
+    # 뉴스는 MCP가 아니라 GMS 웹 검색으로 기사를 가져오므로 Tool이 없다.
+    "news": frozenset(),
 }
 
 # 주문 Intent가 명시된 뒤에는 해당 요청에 필요한 최소 Tool만 LLM에 노출한다.

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 from app.clients.gms_responses import WebSearchResult
 from app.schemas import Env, OrderApproval
 
-Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight"]
+Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight", "news"]
 
 NewsIntentKind = Literal[
     "STOCK_NEWS",
