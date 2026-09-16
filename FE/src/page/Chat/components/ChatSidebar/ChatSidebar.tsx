@@ -12,6 +12,7 @@ import {
 import logo from "../../../../assets/logo.svg";
 import type { ChatRoom } from "../../api/chatApi";
 import ChatRoomItem from "../ChatRoomItem/ChatRoomItem";
+import { useInfiniteScroll } from "../../../../hooks/useInfiniteScroll";
 import { useAuthStore } from "../../../../store/authStore";
 import style from "./ChatSidebar.module.css";
 
@@ -68,6 +69,15 @@ export default function ChatSidebar({
   const user = useAuthStore((state) => state.user);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
+  const recentSectionRef = useRef<HTMLElement>(null);
+
+  const sentinelRef = useInfiniteScroll({
+    hasNext,
+    isLoading: isLoadingMore,
+    disabled: Boolean(loadMoreError),
+    rootRef: recentSectionRef,
+    onLoadMore,
+  });
 
   useEffect(() => {
     if (!isUserMenuOpen) {
@@ -138,7 +148,11 @@ export default function ChatSidebar({
 
       <div className={style.divider} />
 
-      <section className={style.recentSection} aria-label="최근 대화">
+      <section
+        className={style.recentSection}
+        aria-label="최근 대화"
+        ref={recentSectionRef}
+      >
         <p className={style.sectionLabel}>최근 대화</p>
 
         {isLoading ? (
@@ -181,16 +195,20 @@ export default function ChatSidebar({
                 </button>
               </div>
             ) : (
-              hasNext && (
-                <button
-                  type="button"
-                  className={style.moreButton}
-                  onClick={onLoadMore}
-                  disabled={isLoadingMore}
-                >
-                  {isLoadingMore ? "불러오는 중…" : "더 보기"}
-                </button>
-              )
+              <>
+                {isLoadingMore && (
+                  <p className={style.loadingMore} role="status">
+                    불러오는 중…
+                  </p>
+                )}
+                {hasNext && (
+                  <div
+                    className={style.sentinel}
+                    ref={sentinelRef}
+                    aria-hidden="true"
+                  />
+                )}
+              </>
             )}
           </>
         )}
