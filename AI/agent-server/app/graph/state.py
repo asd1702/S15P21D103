@@ -80,6 +80,27 @@ class NewsFilterStats(BaseModel):
     rejected: dict[str, int] = Field(default_factory=dict)
 
 
+class NewsArticleSummary(BaseModel):
+    """검증된 기사 메타데이터와 LLM 요약을 결합한 결과."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1)
+    published_at: datetime
+    publisher: str = Field(min_length=1)
+    url: str = Field(min_length=1)
+    summary: str = Field(min_length=1, max_length=600)
+
+
+class NewsSummary(BaseModel):
+    """뉴스 검색 결과의 구조화된 전체 요약."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    overview: str = Field(min_length=1, max_length=1_000)
+    articles: tuple[NewsArticleSummary, ...] = ()
+
+
 class NewsState(TypedDict, total=False):
     """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
@@ -88,6 +109,7 @@ class NewsState(TypedDict, total=False):
     news_search_result: WebSearchResult
     news_articles: tuple[NewsArticle, ...]
     news_filter_stats: NewsFilterStats
+    news_summary: NewsSummary
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
