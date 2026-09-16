@@ -8,6 +8,7 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
+from app.clients.gms_responses import WebSearchResult
 from app.schemas import Env, OrderApproval
 
 Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight"]
@@ -61,6 +62,8 @@ class NewsState(TypedDict, total=False):
     """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
     news_intent: NewsIntent | None
+    news_search_query: str
+    news_search_result: WebSearchResult
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
