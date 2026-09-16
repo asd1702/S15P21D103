@@ -22,6 +22,7 @@ NewsIntentKind = Literal[
 ]
 NewsSort = Literal["LATEST", "RELEVANCE"]
 NewsKeyword = Annotated[str, Field(min_length=1)]
+NewsSlot = Literal["stock", "keywords", "target"]
 
 
 class NewsIntent(BaseModel):
@@ -136,6 +137,7 @@ class NewsState(TypedDict, total=False):
     """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
     news_intent: NewsIntent | None
+    news_missing_slots: tuple[NewsSlot, ...]
     news_search_query: str
     news_search_result: WebSearchResult
     news_articles: tuple[NewsArticle, ...]
