@@ -58,6 +58,7 @@ public class SseEmitterRegistry {
         } catch (IOException | IllegalStateException e) {
             log.debug("SSE 전송 실패로 연결을 정리합니다. userId={}, event={}", userId, eventName);
             emitter.completeWithError(e);
+            return false;
         }
         return true;
     }
