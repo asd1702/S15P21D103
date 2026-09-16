@@ -20,6 +20,16 @@ from app.graph.nodes.guardrail import (
     order_guardrail_reply_node,
     should_block_order,
 )
+from app.graph.nodes.news_filter import news_filter_node
+from app.graph.nodes.news_guardrail import (
+    news_guardrail_node,
+    news_guardrail_reply_node,
+    should_block_news,
+)
+from app.graph.nodes.news_impact import news_impact_node
+from app.graph.nodes.news_render import news_render_node
+from app.graph.nodes.news_search import news_search_node
+from app.graph.nodes.news_summary import news_summary_node
 from app.graph.nodes.portfolio import (
     portfolio_guardrail_node,
     portfolio_guardrail_reply_node,
@@ -30,7 +40,7 @@ from app.graph.nodes.portfolio import (
 from app.graph.nodes.router import route_node
 from app.graph.state import Feature, GraphState, RequestContext
 
-# 포트폴리오는 LLM 없이 Intent별 Tool을 한 번만 호출하므로 ReAct 루프에서 제외한다.
+# 포트폴리오와 뉴스는 Intent 확정 뒤 정해진 노드 순서로 처리하므로 ReAct 루프에서 제외한다.
 _REACT_FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "insight")
 
 
@@ -39,7 +49,17 @@ def _route_to_agent(state: GraphState) -> str:
         return "order_guardrail"
     if state["route"] == "portfolio":
         return "portfolio_guardrail"
+    if state["route"] == "news":
+        return "news_guardrail"
     return f"{state['route']}_agent"
+
+
+def _after_news_summary(state: GraphState) -> str:
+    """영향 분석 요청일 때만 추가 LLM 호출 노드를 거친다."""
+    intent = state.get("news_intent")
+    if intent is not None and intent.kind == "IMPACT_ANALYSIS":
+        return "news_impact"
+    return "news_render"
 
 
 def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> str:
@@ -64,6 +84,7 @@ def build_graph(
     router: Callable = route_node,
     order_guardrail: Callable = order_guardrail_node,
     portfolio_guardrail: Callable = portfolio_guardrail_node,
+    news_guardrail: Callable = news_guardrail_node,
     max_iterations: int | None = None,
 ) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
     """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
@@ -93,6 +114,14 @@ def build_graph(
         )
         graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
 
+    graph.add_node("news_guardrail", news_guardrail)
+    graph.add_node("news_guardrail_reply", news_guardrail_reply_node)
+    graph.add_node("news_search", news_search_node)
+    graph.add_node("news_filter", news_filter_node)
+    graph.add_node("news_summary", news_summary_node)
+    graph.add_node("news_impact", news_impact_node)
+    graph.add_node("news_render", news_render_node)
+
     graph.add_node("capture_order_approval", capture_order_approval)
     graph.add_node("order_confirmation", order_confirmation_node)
 
@@ -108,6 +137,7 @@ def build_graph(
                 for feature in ("stock_analysis", "insight")
             },
             "portfolio_guardrail": "portfolio_guardrail",
+            "news_guardrail": "news_guardrail",
         },
     )
     graph.add_edge("general_agent", END)
@@ -133,6 +163,28 @@ def build_graph(
     graph.add_edge("portfolio_tool_call", "portfolio_tools")
     graph.add_edge("portfolio_tools", "portfolio_result_guardrail")
     graph.add_edge("portfolio_result_guardrail", END)
+
+    graph.add_conditional_edges(
+        "news_guardrail",
+        should_block_news,
+        {
+            True: "news_guardrail_reply",
+            False: "news_search",
+        },
+    )
+    graph.add_edge("news_guardrail_reply", END)
+    graph.add_edge("news_search", "news_filter")
+    graph.add_edge("news_filter", "news_summary")
+    graph.add_conditional_edges(
+        "news_summary",
+        _after_news_summary,
+        {
+            "news_impact": "news_impact",
+            "news_render": "news_render",
+        },
+    )
+    graph.add_edge("news_impact", "news_render")
+    graph.add_edge("news_render", END)
 
     for feature in _REACT_FEATURES:
         agent_name = f"{feature}_agent"
