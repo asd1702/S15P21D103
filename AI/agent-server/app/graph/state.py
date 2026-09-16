@@ -157,6 +157,17 @@ class NewsState(TypedDict, total=False):
 StockAnalysisAspect = Literal["QUOTE_BASIC", "TREND", "OPINION"]
 StockAnalysisPeriod = Literal["1W", "1M", "3M", "1Y"]
 StockAnalysisSlot = Literal["target", "aspects"]
+StockIdentificationStatus = Literal[
+    "UNRESOLVED",
+    "SEARCH_REQUIRED",
+    "RESOLVED",
+    "NOT_FOUND",
+    "AMBIGUOUS",
+    "MISMATCH",
+    "SEARCH_FAILED",
+    "INVALID_RESULT",
+]
+StockIdentitySource = Literal["USER_SYMBOL", "SEARCH_RESULT"]
 
 
 class StockAnalysisIntent(BaseModel):
@@ -187,11 +198,36 @@ class StockAnalysisIntent(BaseModel):
         return self
 
 
+class StockSearchCandidate(BaseModel):
+    """search_stock이 반환한 검증된 종목 후보."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    symbol: str = Field(pattern=r"^\d{6}$")
+    name: str = Field(min_length=1)
+    market: str | None = Field(default=None, min_length=1)
+
+
+class ResolvedStock(BaseModel):
+    """사용자 입력 또는 종목 검색 결과로 출처가 확인된 분석 대상."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    symbol: str = Field(pattern=r"^\d{6}$")
+    name: str | None = Field(default=None, min_length=1)
+    market: str | None = Field(default=None, min_length=1)
+    source: StockIdentitySource
+
+
 class StockAnalysisState(TypedDict, total=False):
     """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
     stock_analysis_intent: StockAnalysisIntent | None
     stock_analysis_missing_slots: tuple[StockAnalysisSlot, ...]
+    stock_identification_status: StockIdentificationStatus
+    stock_search_candidates: tuple[StockSearchCandidate, ...]
+    resolved_stock: ResolvedStock | None
+    stock_identification_error: str | None
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
