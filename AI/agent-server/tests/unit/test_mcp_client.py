@@ -13,12 +13,14 @@ from app.clients.mcp import (
     ORDER_INTENT_TOOL_NAMES,
     PORTFOLIO_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
+    STOCK_IDENTIFICATION_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
     inject_context_headers,
     tools_by_feature,
     tools_for_order_intent,
+    tools_for_stock_identification,
     validate_tool_contract,
 )
 from app.graph.state import PortfolioIntentKind, RequestContext
@@ -86,6 +88,15 @@ def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_na
 
 def test_every_portfolio_intent_kind_has_tool_mapping():
     assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
+
+
+def test_stock_identification_binds_only_search_stock():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_identification(tools)
+
+    assert {tool.name for tool in selected} == STOCK_IDENTIFICATION_TOOL_NAMES
+    assert STOCK_IDENTIFICATION_TOOL_NAMES == frozenset({"search_stock"})
 
 
 async def test_runtime_context_is_injected_as_headers():
