@@ -266,25 +266,15 @@
   cursor: progress;
 }
 
-.moreButton {
-  width: 100%;
-  margin-top: var(--space-2);
-  padding: var(--space-1);
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-caption);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast);
+.sentinel {
+  height: 1px;
 }
 
-.moreButton:hover {
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
+.loadingMore {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
 }
 
 .skeleton {
