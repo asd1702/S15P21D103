@@ -46,6 +46,10 @@ export const useChatRooms = () => {
     ]);
   }, []);
 
+  const removeRoom = useCallback((chatId: number) => {
+    setRooms((prev) => prev.filter((room) => room.chatId !== chatId));
+  }, []);
+
   const loadMore = useCallback(async () => {
     if (isLoadingMoreRef.current || !hasNext || nextCursor === null) {
       return;
@@ -105,6 +109,7 @@ export const useChatRooms = () => {
     error,
     retry,
     addRoom,
+    removeRoom,
     hasNext,
     isLoadingMore,
     loadMoreError,

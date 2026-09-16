@@ -47,3 +47,6 @@ export const createChatRoom = (
     body: JSON.stringify(payload),
   });
 };
+
+export const deleteChatRoom = (chatId: number): Promise<void> =>
+  authorizedRequest<void>(`/v1/chats/${chatId}`, { method: "DELETE" });
