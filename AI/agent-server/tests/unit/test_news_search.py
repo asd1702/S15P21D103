@@ -50,6 +50,8 @@ def test_stock_news_query_contains_stock_symbol_period_and_limit() -> None:
     assert "검색 기간(KST): 2026-09-01 ~ 2026-09-16" in query
     assert "최대 기사 수: 5건" in query
     assert "발행 시각이 최신인 기사부터" in query
+    assert '"articles"' in query
+    assert '"published_at"' in query
 
 
 def test_market_news_query_uses_korea_today_when_period_is_omitted() -> None:

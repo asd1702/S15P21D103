@@ -106,6 +106,9 @@ def build_news_search_query(
         "각 기사에 제목, 정확한 발행 시각(KST), 언론사, 원문 URL을 포함하세요.",
         "확인할 수 없는 값은 추측하지 말고 확인 불가로 표시하세요.",
         "모든 기사에 원문 출처 인용을 포함하세요.",
+        "응답은 Markdown 없이 아래 JSON 형식으로만 작성하세요.",
+        '{"articles":[{"title":"기사 제목","published_at":"ISO 8601 형식 발행 시각",'
+        '"publisher":"언론사","url":"원문 URL","summary":"한 문장 요약"}]}',
     ]
     return "\n".join(lines)
 
