@@ -14,6 +14,7 @@ from app.clients.mcp import (
     PORTFOLIO_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
     STOCK_IDENTIFICATION_TOOL_NAMES,
+    STOCK_QUOTE_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
@@ -21,6 +22,7 @@ from app.clients.mcp import (
     tools_by_feature,
     tools_for_order_intent,
     tools_for_stock_identification,
+    tools_for_stock_quote,
     validate_tool_contract,
 )
 from app.graph.state import PortfolioIntentKind, RequestContext
@@ -97,6 +99,15 @@ def test_stock_identification_binds_only_search_stock():
 
     assert {tool.name for tool in selected} == STOCK_IDENTIFICATION_TOOL_NAMES
     assert STOCK_IDENTIFICATION_TOOL_NAMES == frozenset({"search_stock"})
+
+
+def test_stock_quote_stage_binds_only_get_stock_quote():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_quote(tools)
+
+    assert {tool.name for tool in selected} == STOCK_QUOTE_TOOL_NAMES
+    assert STOCK_QUOTE_TOOL_NAMES == frozenset({"get_stock_quote"})
 
 
 async def test_runtime_context_is_injected_as_headers():

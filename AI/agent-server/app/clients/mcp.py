@@ -74,6 +74,10 @@ FEATURE_TOOL_NAMES: dict[Feature, frozenset[str]] = {
 # 종목명을 코드로 바꾸는 search_stock만 별도 ToolNode에 바인딩한다.
 STOCK_IDENTIFICATION_TOOL_NAMES = frozenset({"search_stock"})
 
+# 시세와 기본정보는 KIS의 같은 응답에서 오므로 get_stock_quote 하나로 조회한다.
+# 추세·투자의견 Tool은 후속 단계에서 별도로 바인딩한다.
+STOCK_QUOTE_TOOL_NAMES = frozenset({"get_stock_quote"})
+
 # 주문 Intent가 명시된 뒤에는 해당 요청에 필요한 최소 Tool만 LLM에 노출한다.
 # UNKNOWN과 지원하지 않는 취소·정정 요청에는 주문 승인안 생성 Tool을 주지 않는다.
 ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
@@ -192,6 +196,11 @@ def tools_for_order_intent(
 def tools_for_stock_identification(tools: Sequence[BaseTool]) -> list[BaseTool]:
     """종목 식별 단계에서 사용할 search_stock Tool만 반환한다."""
     return [tool for tool in tools if tool.name in STOCK_IDENTIFICATION_TOOL_NAMES]
+
+
+def tools_for_stock_quote(tools: Sequence[BaseTool]) -> list[BaseTool]:
+    """종목 시세·기본정보 단계에서 사용할 get_stock_quote Tool만 반환한다."""
+    return [tool for tool in tools if tool.name in STOCK_QUOTE_TOOL_NAMES]
 
 
 async def load_mcp_tools(settings: Settings | None = None) -> list[BaseTool]:
