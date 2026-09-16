@@ -10,7 +10,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
-from app.clients.mcp import tools_by_feature
+from app.clients.mcp import (
+    tools_by_feature,
+    tools_for_stock_analysis_data,
+    tools_for_stock_identification,
+)
 from app.config import get_settings
 from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
 from app.graph.nodes.approval import capture_order_approval
@@ -39,10 +43,24 @@ from app.graph.nodes.portfolio import (
     should_block_portfolio,
 )
 from app.graph.nodes.router import route_node
+from app.graph.nodes.stock_analysis_prompt import stock_analysis_prompt_node
+from app.graph.nodes.stock_analysis_tools import stock_analysis_tool_call_node
+from app.graph.nodes.stock_error import guard_stock_intent, guard_stock_prompt
+from app.graph.nodes.stock_guardrail import (
+    has_validated_stock_identity,
+    stock_result_guardrail_node,
+)
+from app.graph.nodes.stock_identification import (
+    should_search_stock,
+    stock_analysis_intent_node,
+    stock_search_result_node,
+    stock_search_tool_call_node,
+)
+from app.graph.nodes.stock_render import stock_analysis_render_node
 from app.graph.state import Feature, GraphState, RequestContext
 
-# 포트폴리오와 뉴스는 Intent 확정 뒤 정해진 노드 순서로 처리하므로 ReAct 루프에서 제외한다.
-_REACT_FEATURES: tuple[Feature, ...] = ("order", "stock_analysis", "insight")
+# 포트폴리오·뉴스·종목 분석은 정해진 노드 순서로 처리하므로 ReAct 루프에서 제외한다.
+_REACT_FEATURES: tuple[Feature, ...] = ("order", "insight")
 
 
 def _route_to_agent(state: GraphState) -> str:
@@ -52,6 +70,8 @@ def _route_to_agent(state: GraphState) -> str:
         return "portfolio_guardrail"
     if state["route"] == "news":
         return "news_guardrail"
+    if state["route"] == "stock_analysis":
+        return "stock_analysis_intent"
     return f"{state['route']}_agent"
 
 
@@ -63,6 +83,34 @@ def _after_news_summary(state: GraphState) -> str:
     if intent is not None and intent.kind == "IMPACT_ANALYSIS":
         return "news_impact"
     return "news_render"
+
+
+def _after_stock_identification(state: GraphState) -> str:
+    """종목 식별 상태에 따라 검색, 데이터 조회 또는 안내 응답으로 분기한다."""
+    if state.get("stock_analysis_error") is not None:
+        return "stock_analysis_render"
+    if state.get("stock_analysis_missing_slots"):
+        return "stock_analysis_render"
+    if should_search_stock(state):
+        return "stock_search_tool_call"
+    if has_validated_stock_identity(state):
+        return "stock_analysis_tool_call"
+    return "stock_analysis_render"
+
+
+def _after_stock_results(state: GraphState) -> str:
+    """유효한 결과가 하나라도 있을 때만 정성 설명 모델을 호출한다."""
+    if state.get("stock_analysis_error") is not None:
+        return "stock_analysis_render"
+    has_result = any(
+        result is not None
+        for result in (
+            state.get("stock_quote_result"),
+            state.get("stock_price_history_result"),
+            state.get("stock_investment_opinion_result"),
+        )
+    )
+    return "stock_analysis_prompt" if has_result else "stock_analysis_render"
 
 
 def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> str:
@@ -88,6 +136,8 @@ def build_graph(
     order_guardrail: Callable = order_guardrail_node,
     portfolio_guardrail: Callable = portfolio_guardrail_node,
     news_guardrail: Callable = news_guardrail_node,
+    stock_intent: Callable = stock_analysis_intent_node,
+    stock_prompt: Callable = stock_analysis_prompt_node,
     max_iterations: int | None = None,
 ) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
     """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
@@ -110,12 +160,24 @@ def build_graph(
     graph.add_node("portfolio_tools", ToolNode(grouped_tools["portfolio"]))
     graph.add_node("portfolio_result_guardrail", portfolio_result_guardrail_node)
 
-    for feature in ("stock_analysis", "insight"):
-        graph.add_node(
-            f"{feature}_agent",
-            create_agent_node(feature, grouped_tools[feature]),
-        )
-        graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
+    graph.add_node("insight_agent", create_agent_node("insight", grouped_tools["insight"]))
+    graph.add_node("insight_tools", ToolNode(grouped_tools["insight"]))
+
+    graph.add_node("stock_analysis_intent", guard_stock_intent(stock_intent))
+    graph.add_node("stock_search_tool_call", stock_search_tool_call_node)
+    graph.add_node(
+        "stock_identification_tools",
+        ToolNode(tools_for_stock_identification(tools)),
+    )
+    graph.add_node("stock_search_result", stock_search_result_node)
+    graph.add_node("stock_analysis_tool_call", stock_analysis_tool_call_node)
+    graph.add_node(
+        "stock_analysis_data_tools",
+        ToolNode(tools_for_stock_analysis_data(tools)),
+    )
+    graph.add_node("stock_result_guardrail", stock_result_guardrail_node)
+    graph.add_node("stock_analysis_prompt", guard_stock_prompt(stock_prompt))
+    graph.add_node("stock_analysis_render", stock_analysis_render_node)
 
     graph.add_node("news_guardrail", guard_news_entry(news_guardrail))
     graph.add_node("news_guardrail_reply", news_guardrail_reply_node)
@@ -135,10 +197,8 @@ def build_graph(
         {
             "general_agent": "general_agent",
             "order_guardrail": "order_guardrail",
-            **{
-                f"{feature}_agent": f"{feature}_agent"
-                for feature in ("stock_analysis", "insight")
-            },
+            "stock_analysis_intent": "stock_analysis_intent",
+            "insight_agent": "insight_agent",
             "portfolio_guardrail": "portfolio_guardrail",
             "news_guardrail": "news_guardrail",
         },
@@ -189,6 +249,38 @@ def build_graph(
     graph.add_edge("news_impact", "news_render")
     graph.add_edge("news_render", END)
 
+    graph.add_conditional_edges(
+        "stock_analysis_intent",
+        _after_stock_identification,
+        {
+            "stock_search_tool_call": "stock_search_tool_call",
+            "stock_analysis_tool_call": "stock_analysis_tool_call",
+            "stock_analysis_render": "stock_analysis_render",
+        },
+    )
+    graph.add_edge("stock_search_tool_call", "stock_identification_tools")
+    graph.add_edge("stock_identification_tools", "stock_search_result")
+    graph.add_conditional_edges(
+        "stock_search_result",
+        _after_stock_identification,
+        {
+            "stock_analysis_tool_call": "stock_analysis_tool_call",
+            "stock_analysis_render": "stock_analysis_render",
+        },
+    )
+    graph.add_edge("stock_analysis_tool_call", "stock_analysis_data_tools")
+    graph.add_edge("stock_analysis_data_tools", "stock_result_guardrail")
+    graph.add_conditional_edges(
+        "stock_result_guardrail",
+        _after_stock_results,
+        {
+            "stock_analysis_prompt": "stock_analysis_prompt",
+            "stock_analysis_render": "stock_analysis_render",
+        },
+    )
+    graph.add_edge("stock_analysis_prompt", "stock_analysis_render")
+    graph.add_edge("stock_analysis_render", END)
+
     for feature in _REACT_FEATURES:
         agent_name = f"{feature}_agent"
         tool_name = f"{feature}_tools"
@@ -212,8 +304,7 @@ def build_graph(
         },
     )
     graph.add_edge("order_confirmation", END)
-    for feature in ("stock_analysis", "insight"):
-        graph.add_edge(f"{feature}_tools", f"{feature}_agent")
+    graph.add_edge("insight_tools", "insight_agent")
 
     graph.add_edge("iteration_limit", END)
     return graph.compile(checkpointer=checkpointer)

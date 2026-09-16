@@ -13,7 +13,14 @@ from mcp.types import Tool as MCPTool
 
 from app.graph.builder import build_graph
 from app.graph.nodes.portfolio import PORTFOLIO_TOOL_REQUIRED_REPLY
-from app.graph.state import OrderIntent, PortfolioIntent, RequestContext
+from app.graph.state import (
+    OrderIntent,
+    PortfolioIntent,
+    RequestContext,
+    ResolvedStock,
+    StockAnalysisIntent,
+    StockAnalysisNarrative,
+)
 
 
 class FakeLLM:
@@ -76,8 +83,15 @@ def test_graph_compiles_with_feature_nodes():
         "order_guardrail",
         "order_guardrail_reply",
         "order_tools",
-        "stock_analysis_agent",
-        "stock_analysis_tools",
+        "stock_analysis_intent",
+        "stock_search_tool_call",
+        "stock_identification_tools",
+        "stock_search_result",
+        "stock_analysis_tool_call",
+        "stock_analysis_data_tools",
+        "stock_result_guardrail",
+        "stock_analysis_prompt",
+        "stock_analysis_render",
         "portfolio_guardrail",
         "portfolio_guardrail_reply",
         "portfolio_tool_call",
@@ -91,6 +105,9 @@ def test_graph_compiles_with_feature_nodes():
     } <= set(nodes)
     # 포트폴리오는 LLM agent 없이 Intent에 대응하는 Tool을 결정적으로 호출한다.
     assert "portfolio_agent" not in nodes
+    # 종목 분석도 범용 ReAct Agent 대신 검증 단계가 고정된 전용 그래프를 사용한다.
+    assert "stock_analysis_agent" not in nodes
+    assert "stock_analysis_tools" not in nodes
 
 
 async def test_general_graph_appends_response(monkeypatch):
@@ -138,39 +155,93 @@ async def test_order_guardrail_stops_incomplete_order_before_agent(monkeypatch):
     assert fake.calls == []
 
 
-async def test_feature_agent_calls_only_bound_tool_and_returns_to_agent(monkeypatch):
+async def test_stock_graph_uses_dedicated_quote_pipeline_without_agent_llm(monkeypatch):
+    calls: list[str] = []
+
     @tool
     def get_stock_quote(symbol: str) -> dict:
         """현재 주가를 조회한다."""
-        return {"ok": True, "data": {"symbol": symbol, "price": 1000}}
+        calls.append(symbol)
+        return {
+            "ok": True,
+            "data": {
+                "symbol": symbol,
+                "name": "삼성전자",
+                "market": "KOSPI",
+                "sector": "전기전자",
+                "price": 75000,
+                "change": 1000,
+                "changeRate": 1.35,
+                "open": 74200,
+                "high": 75500,
+                "low": 74000,
+                "prevClose": 74000,
+                "volume": 12345678,
+                "tickSize": 100,
+                "upperLimit": 96200,
+                "lowerLimit": 51800,
+                "per": 15.2,
+                "pbr": 1.4,
+                "eps": 4934,
+                "bps": 53571,
+                "high52w": 80000,
+                "low52w": 52000,
+                "marketCap": 4470000,
+                "sharesOutstanding": 5969782550,
+                "isHalted": False,
+                "isAdminIssue": False,
+                "asOf": "2026-09-16T10:00:00+09:00",
+            },
+        }
 
-    fake = FakeLLM(
-        [
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "get_stock_quote",
-                        "args": {"symbol": "005930"},
-                        "id": "call-1",
-                        "type": "tool_call",
-                    }
-                ],
+    async def fixed_stock_intent(state):
+        return {
+            "stock_analysis_intent": StockAnalysisIntent(
+                origin_utterance="005930 현재가 알려줘",
+                symbol="005930",
+                aspects=("QUOTE_BASIC",),
             ),
-            AIMessage(content="현재가는 1,000원입니다."),
-        ]
-    )
+            "stock_analysis_missing_slots": (),
+            "stock_identification_status": "RESOLVED",
+            "stock_search_candidates": (),
+            "resolved_stock": ResolvedStock(symbol="005930", source="USER_SYMBOL"),
+            "stock_identification_error": None,
+            "stock_analysis_error": None,
+            "stock_quote_result": None,
+            "stock_price_history_result": None,
+            "stock_investment_opinion_result": None,
+            "stock_tool_errors": (),
+            "stock_analysis_narrative": None,
+        }
+
+    async def fixed_stock_prompt(state):
+        return {
+            "stock_analysis_narrative": StockAnalysisNarrative(
+                overview="검증된 현재 시세와 기본정보입니다.",
+                quote_comment="거래 정지나 관리종목 상태가 아닙니다.",
+                caveats=("조회 정보는 투자 판단을 대신하지 않습니다.",),
+            )
+        }
+
+    fake = FakeLLM()
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([get_stock_quote], router=stock_router)
+    graph = build_graph(
+        [get_stock_quote],
+        router=stock_router,
+        stock_intent=fixed_stock_intent,
+        stock_prompt=fixed_stock_prompt,
+    )
     result = await graph.ainvoke(
-        {"messages": [HumanMessage(content="삼성전자 얼마야?")], "iteration": 0},
+        {"messages": [HumanMessage(content="005930 현재가 알려줘")], "iteration": 0},
         context=request_context(),
     )
 
-    assert result["messages"][-1].text == "현재가는 1,000원입니다."
-    assert fake.bound_tool_names == ["get_stock_quote"]
-    assert result["iteration"] == 2
+    assert calls == ["005930"]
+    assert "현재가: 75,000원" in result["messages"][-1].text
+    assert "정성 설명: 거래 정지나 관리종목 상태가 아닙니다." in result["messages"][-1].text
+    assert result["stock_quote_result"].price == 75000
+    assert fake.calls == []
 
 
 PORTFOLIO_BALANCE_DATA = {

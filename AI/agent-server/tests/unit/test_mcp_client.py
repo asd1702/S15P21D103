@@ -13,12 +13,20 @@ from app.clients.mcp import (
     ORDER_INTENT_TOOL_NAMES,
     PORTFOLIO_INTENT_TOOL_NAMES,
     REQUIRED_TOOL_NAMES,
+    STOCK_ANALYSIS_DATA_TOOL_NAMES,
+    STOCK_IDENTIFICATION_TOOL_NAMES,
+    STOCK_QUOTE_TOOL_NAMES,
+    STOCK_TREND_OPINION_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
     inject_context_headers,
     tools_by_feature,
     tools_for_order_intent,
+    tools_for_stock_analysis_data,
+    tools_for_stock_identification,
+    tools_for_stock_quote,
+    tools_for_stock_trend_opinion,
     validate_tool_contract,
 )
 from app.graph.state import PortfolioIntentKind, RequestContext
@@ -86,6 +94,50 @@ def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_na
 
 def test_every_portfolio_intent_kind_has_tool_mapping():
     assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
+
+
+def test_stock_identification_binds_only_search_stock():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_identification(tools)
+
+    assert {tool.name for tool in selected} == STOCK_IDENTIFICATION_TOOL_NAMES
+    assert STOCK_IDENTIFICATION_TOOL_NAMES == frozenset({"search_stock"})
+
+
+def test_stock_quote_stage_binds_only_get_stock_quote():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_quote(tools)
+
+    assert {tool.name for tool in selected} == STOCK_QUOTE_TOOL_NAMES
+    assert STOCK_QUOTE_TOOL_NAMES == frozenset({"get_stock_quote"})
+
+
+def test_stock_trend_opinion_stage_binds_only_required_tools():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_trend_opinion(tools)
+
+    assert {tool.name for tool in selected} == STOCK_TREND_OPINION_TOOL_NAMES
+    assert STOCK_TREND_OPINION_TOOL_NAMES == frozenset(
+        {"get_price_history", "get_investment_opinion"}
+    )
+
+
+def test_stock_analysis_data_stage_excludes_search_and_other_feature_tools():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_analysis_data(tools)
+    selected_names = {tool.name for tool in selected}
+
+    assert selected_names == STOCK_ANALYSIS_DATA_TOOL_NAMES
+    assert selected_names == {
+        "get_stock_quote",
+        "get_price_history",
+        "get_investment_opinion",
+    }
+    assert "search_stock" not in selected_names
 
 
 async def test_runtime_context_is_injected_as_headers():
