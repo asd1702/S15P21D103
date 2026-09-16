@@ -22,9 +22,8 @@ import com.ssafy._dollars.domain.account.service.AccountConnectionService;
 import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
 import com.ssafy._dollars.domain.account.service.AccountQueryService;
 import com.ssafy._dollars.domain.account.service.ConnectedAccountInfo;
-import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ApiResponse;
-import com.ssafy._dollars.global.response.ErrorCode;
+import com.ssafy._dollars.global.security.AuthenticatedUser;
 
 import lombok.RequiredArgsConstructor;
 
@@ -43,7 +42,7 @@ public class AccountController {
             Authentication authentication,
             @Valid @RequestBody AccountConnectRequest request
     ) {
-        Long userId = authenticatedUserId(authentication);
+        Long userId = AuthenticatedUser.id(authentication);
         AccountConnectionCommand command = requestMapper.toCommand(userId, request);
         AccountConnectionResult result = accountConnectionService.connect(command);
 
@@ -55,7 +54,7 @@ public class AccountController {
     public ResponseEntity<ApiResponse<AccountInfoResponse>> getConnectedAccount(
             Authentication authentication
     ) {
-        Long userId = authenticatedUserId(authentication);
+        Long userId = AuthenticatedUser.id(authentication);
         ConnectedAccountInfo result = accountQueryService.getConnectedAccount(userId);
 
         return ResponseEntity.ok(ApiResponse.ok(AccountInfoResponse.from(result)));
@@ -63,15 +62,9 @@ public class AccountController {
 
     @DeleteMapping
     public ResponseEntity<Void> disconnect(Authentication authentication) {
-        Long userId = authenticatedUserId(authentication);
+        Long userId = AuthenticatedUser.id(authentication);
         accountDisconnectService.disconnect(userId);
         return ResponseEntity.noContent().build();
     }
 
-    private static Long authenticatedUserId(Authentication authentication) {
-        if (authentication == null || !(authentication.getPrincipal() instanceof Long userId)) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return userId;
-    }
 }
