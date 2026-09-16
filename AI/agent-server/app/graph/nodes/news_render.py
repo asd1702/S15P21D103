@@ -5,6 +5,7 @@ from datetime import datetime
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.news_error import NEWS_ERROR_REPLIES
 from app.graph.nodes.news_search import KOREA_TIMEZONE
 from app.graph.state import (
     GraphState,
@@ -116,6 +117,18 @@ def render_news_impact(
 def news_render_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """검증된 뉴스 결과를 LLM 재호출 없이 결정적 응답으로 만든다."""
     summary = state.get("news_summary")
+    error = state.get("news_error")
+    if error is not None:
+        # 요약까지 끝낸 뒤 영향 분석만 실패했다면 확보한 기사는 그대로 전달한다.
+        if error == "impact_failed" and summary is not None:
+            reply = (
+                f"{NEWS_ERROR_REPLIES[error]} 검색된 기사만 보여드립니다."
+                f"\n\n{render_news_summary(summary)}"
+            )
+        else:
+            reply = NEWS_ERROR_REPLIES[error]
+        return {"messages": [AIMessage(content=reply)]}
+
     if summary is None:
         raise NewsRenderError("뉴스 응답 렌더링에는 구조화된 뉴스 요약이 필요합니다.")
 

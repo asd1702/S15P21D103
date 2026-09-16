@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.clients.llm import get_llm
 from app.config import get_settings
+from app.graph.nodes.news_error import NEWS_ERROR_REPLIES
 from app.graph.nodes.news_search import korea_today
 from app.graph.state import GraphState, NewsIntent, NewsSlot
 from app.prompts.news import news_intent_prompt
@@ -45,6 +46,8 @@ def missing_news_slots(intent: NewsIntent) -> tuple[NewsSlot, ...]:
 
 def should_block_news(state: GraphState) -> bool:
     """검색을 실행하기 전에 사용자 응답으로 돌려보내야 하는 상태인지 판정한다."""
+    if state.get("news_error") is not None:
+        return True
     intent = state.get("news_intent")
     if intent is None or intent.kind == "UNKNOWN":
         return True
@@ -53,6 +56,10 @@ def should_block_news(state: GraphState) -> bool:
 
 def render_news_guardrail_reply(state: GraphState) -> str:
     """차단 이유를 사용자가 다음 행동을 알 수 있는 문구로 바꾼다."""
+    error = state.get("news_error")
+    if error is not None:
+        return NEWS_ERROR_REPLIES[error]
+
     intent = state.get("news_intent")
     if intent is None:
         return NEWS_INTENT_REQUIRED_REPLY

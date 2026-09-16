@@ -20,6 +20,7 @@ from app.graph.nodes.guardrail import (
     order_guardrail_reply_node,
     should_block_order,
 )
+from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
     news_guardrail_node,
@@ -56,6 +57,8 @@ def _route_to_agent(state: GraphState) -> str:
 
 def _after_news_summary(state: GraphState) -> str:
     """영향 분석 요청일 때만 추가 LLM 호출 노드를 거친다."""
+    if state.get("news_error") is not None:
+        return "news_render"
     intent = state.get("news_intent")
     if intent is not None and intent.kind == "IMPACT_ANALYSIS":
         return "news_impact"
@@ -114,12 +117,12 @@ def build_graph(
         )
         graph.add_node(f"{feature}_tools", ToolNode(grouped_tools[feature]))
 
-    graph.add_node("news_guardrail", news_guardrail)
+    graph.add_node("news_guardrail", guard_news_entry(news_guardrail))
     graph.add_node("news_guardrail_reply", news_guardrail_reply_node)
-    graph.add_node("news_search", news_search_node)
-    graph.add_node("news_filter", news_filter_node)
-    graph.add_node("news_summary", news_summary_node)
-    graph.add_node("news_impact", news_impact_node)
+    graph.add_node("news_search", guard_news_node(news_search_node))
+    graph.add_node("news_filter", guard_news_node(news_filter_node))
+    graph.add_node("news_summary", guard_news_node(news_summary_node))
+    graph.add_node("news_impact", guard_news_node(news_impact_node))
     graph.add_node("news_render", news_render_node)
 
     graph.add_node("capture_order_approval", capture_order_approval)
