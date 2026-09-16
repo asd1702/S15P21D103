@@ -10,6 +10,7 @@ import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
 import type { ChatRoom } from "../api/chatApi";
 import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
+import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
@@ -49,6 +50,7 @@ export default function Chat() {
     error,
     retry,
     addRoom,
+    removeRoom,
     hasNext,
     isLoadingMore,
     loadMoreError,
@@ -60,6 +62,12 @@ export default function Chat() {
     error: createError,
     clearError,
   } = useCreateChatRoom();
+  const {
+    deleteRoom,
+    isDeleting,
+    error: deleteError,
+    clearError: clearDeleteError,
+  } = useDeleteChatRoom();
   const { messages, addMessage } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
   const {
@@ -87,9 +95,27 @@ export default function Chat() {
     setRoomToDelete(room);
   }, []);
 
+  const confirmDelete = useCallback(async () => {
+    if (!roomToDelete) {
+      return;
+    }
+
+    const { chatId } = roomToDelete;
+    const deleted = await deleteRoom(chatId);
+
+    if (!deleted) {
+      return;
+    }
+
+    removeRoom(chatId);
+    setActiveChatId((current) => (current === chatId ? null : current));
+    setRoomToDelete(null);
+  }, [roomToDelete, deleteRoom, removeRoom]);
+
   const closeDeleteDialog = useCallback(() => {
     setRoomToDelete(null);
-  }, []);
+    clearDeleteError();
+  }, [clearDeleteError]);
 
   const startNewChat = () => {
     setActiveChatId(null);
@@ -298,9 +324,9 @@ export default function Chat() {
 
       <DeleteChatDialog
         room={roomToDelete}
-        isDeleting={false}
-        error=""
-        onConfirm={closeDeleteDialog}
+        isDeleting={isDeleting}
+        error={deleteError}
+        onConfirm={confirmDelete}
         onCancel={closeDeleteDialog}
       />
     </div>
