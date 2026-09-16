@@ -113,6 +113,11 @@ async def stock_analysis_intent_node(
         "stock_search_candidates": (),
         "resolved_stock": resolved_stock,
         "stock_identification_error": None,
+        "stock_analysis_error": None,
+        "stock_quote_result": None,
+        "stock_price_history_result": None,
+        "stock_investment_opinion_result": None,
+        "stock_tool_errors": (),
     }
 
 

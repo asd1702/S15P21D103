@@ -20,6 +20,7 @@ from app.graph.state import (
     StockAnalysisIntent,
     StockAnalysisPeriod,
     StockIdentificationStatus,
+    StockSearchCandidate,
 )
 
 DEFAULT_RESOLVED_STOCK = ResolvedStock(
@@ -27,6 +28,11 @@ DEFAULT_RESOLVED_STOCK = ResolvedStock(
     name="삼성전자",
     market="KOSPI",
     source="SEARCH_RESULT",
+)
+DEFAULT_CANDIDATE = StockSearchCandidate(
+    symbol="005930",
+    name="삼성전자",
+    market="KOSPI",
 )
 
 
@@ -36,6 +42,7 @@ def analysis_state(
     period: StockAnalysisPeriod | None = None,
     stock_identification_status: StockIdentificationStatus = "RESOLVED",
     resolved_stock: ResolvedStock | None = DEFAULT_RESOLVED_STOCK,
+    stock_search_candidates: tuple[StockSearchCandidate, ...] = (DEFAULT_CANDIDATE,),
 ) -> GraphState:
     return {
         "stock_analysis_intent": StockAnalysisIntent(
@@ -46,6 +53,7 @@ def analysis_state(
         ),
         "stock_identification_status": stock_identification_status,
         "resolved_stock": resolved_stock,
+        "stock_search_candidates": stock_search_candidates,
     }
 
 

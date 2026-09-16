@@ -5,43 +5,38 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.stock_guardrail import (
+    DEFAULT_OPINION_DAYS,
+    DEFAULT_OPINION_LIMIT,
+    DEFAULT_TREND_PERIOD,
+    has_validated_stock_identity,
+    validated_stock_symbol,
+)
 from app.graph.nodes.stock_quote import (
     build_stock_quote_tool_call,
     should_call_stock_quote,
 )
-from app.graph.state import GraphState, StockAnalysisPeriod
-
-DEFAULT_TREND_PERIOD: StockAnalysisPeriod = "1M"
-DEFAULT_OPINION_DAYS = 90
-DEFAULT_OPINION_LIMIT = 10
-
-
-def _has_resolved_stock(state: GraphState) -> bool:
-    return (
-        state.get("stock_identification_status") == "RESOLVED"
-        and state.get("resolved_stock") is not None
-    )
-
-
-def _resolved_symbol(state: GraphState) -> str:
-    if not _has_resolved_stock(state):
-        raise ValueError("종목 분석 Tool 호출에는 확정된 종목이 필요합니다.")
-    resolved_stock = state.get("resolved_stock")
-    if resolved_stock is None:  # _has_resolved_stock의 타입 축소를 명시한다.
-        raise ValueError("종목 분석 Tool 호출에는 확정된 종목이 필요합니다.")
-    return resolved_stock.symbol
+from app.graph.state import GraphState
 
 
 def should_call_price_history(state: GraphState) -> bool:
     """TREND 요청과 확정된 종목이 모두 있는지 판정한다."""
     intent = state.get("stock_analysis_intent")
-    return intent is not None and "TREND" in intent.aspects and _has_resolved_stock(state)
+    return (
+        intent is not None
+        and "TREND" in intent.aspects
+        and has_validated_stock_identity(state)
+    )
 
 
 def should_call_investment_opinion(state: GraphState) -> bool:
     """OPINION 요청과 확정된 종목이 모두 있는지 판정한다."""
     intent = state.get("stock_analysis_intent")
-    return intent is not None and "OPINION" in intent.aspects and _has_resolved_stock(state)
+    return (
+        intent is not None
+        and "OPINION" in intent.aspects
+        and has_validated_stock_identity(state)
+    )
 
 
 def build_price_history_tool_call(state: GraphState) -> dict[str, Any]:
@@ -54,7 +49,7 @@ def build_price_history_tool_call(state: GraphState) -> dict[str, Any]:
     return {
         "name": "get_price_history",
         "args": {
-            "symbol": _resolved_symbol(state),
+            "symbol": validated_stock_symbol(state),
             "period": intent.period or DEFAULT_TREND_PERIOD,
         },
         "id": f"call_{uuid.uuid4().hex}",
@@ -71,7 +66,7 @@ def build_investment_opinion_tool_call(state: GraphState) -> dict[str, Any]:
     return {
         "name": "get_investment_opinion",
         "args": {
-            "symbol": _resolved_symbol(state),
+            "symbol": validated_stock_symbol(state),
             "days": DEFAULT_OPINION_DAYS,
             "limit": DEFAULT_OPINION_LIMIT,
         },
