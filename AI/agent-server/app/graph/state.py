@@ -154,6 +154,46 @@ class NewsState(TypedDict, total=False):
     news_impact: NewsImpactAnalysis
 
 
+StockAnalysisAspect = Literal["QUOTE_BASIC", "TREND", "OPINION"]
+StockAnalysisPeriod = Literal["1W", "1M", "3M", "1Y"]
+StockAnalysisSlot = Literal["target", "aspects"]
+
+
+class StockAnalysisIntent(BaseModel):
+    """종목 분석 기능의 구조화된 사용자 의도.
+
+    QUOTE_BASIC은 현재 시세와 기본정보, TREND는 기간별 가격 흐름,
+    OPINION은 증권사 투자의견 조회를 뜻한다. 한 요청에서 여러 분석 항목을
+    함께 요구할 수 있으므로 aspects는 단일 kind가 아닌 튜플로 보존한다.
+
+    stock과 symbol은 사용자가 직접 밝힌 값만 기록한다. 종목명만 주어진
+    요청에서 symbol을 추측하지 않으며, 실제 종목 식별은 후속 Guardrail이
+    담당한다. period도 사용자가 명시한 경우에만 기록한다.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    origin_utterance: str = Field(min_length=1)
+    stock: str | None = Field(default=None, min_length=1)
+    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
+    aspects: tuple[StockAnalysisAspect, ...] = ()
+    period: StockAnalysisPeriod | None = None
+
+    @model_validator(mode="after")
+    def validate_unique_aspects(self) -> StockAnalysisIntent:
+        """같은 분석 항목을 중복 요청으로 보존하지 않는다."""
+        if len(self.aspects) != len(set(self.aspects)):
+            raise ValueError("aspects에는 같은 분석 항목을 중복할 수 없습니다.")
+        return self
+
+
+class StockAnalysisState(TypedDict, total=False):
+    """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값."""
+
+    stock_analysis_intent: StockAnalysisIntent | None
+    stock_analysis_missing_slots: tuple[StockAnalysisSlot, ...]
+
+
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
 
 
@@ -243,7 +283,7 @@ class RequestContext:
     trace_id: str
 
 
-class GraphState(OrderState, PortfolioState, NewsState, total=False):
+class GraphState(OrderState, PortfolioState, StockAnalysisState, NewsState, total=False):
     """노드 간에 공유되는 상태.
 
     messages는 add_messages 리듀서로 누적된다. 지금은 도구가 없지만,
