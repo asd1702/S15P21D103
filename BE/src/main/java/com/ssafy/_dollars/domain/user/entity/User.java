@@ -59,4 +59,19 @@ public class User extends BaseTimeEntity {
         this.role = role != null ? role : Role.USER;
         this.deleted = false;
     }
+
+    /**
+     * 프로필을 수정한다. {@code null} 인 필드는 건드리지 않는다 — PATCH 의미다.
+     *
+     * <p>이메일·provider 는 여기 없다. OAuth 제공자가 준 값이라 우리가 바꾸면
+     * 다음 로그인 때 사용자 매칭이 어긋난다.</p>
+     */
+    public void updateProfile(String name, String profileImg) {
+        if (name != null) {
+            this.name = name;
+        }
+        if (profileImg != null) {
+            this.profileImg = profileImg;
+        }
+    }
 }
