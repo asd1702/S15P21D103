@@ -18,6 +18,7 @@ import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Slf4j
@@ -31,6 +32,7 @@ public class ChatService {
 
     private static final String CREATE_FAILED_EVENT = "chat_create_failed";
     private static final String LIST_FAILED_EVENT = "chat_list_failed";
+    private static final String DELETE_FAILED_EVENT = "chat_delete_failed";
 
     private final ChatRepository chatRepository;
 
@@ -60,6 +62,24 @@ public class ChatService {
         Long nextCursor = slice.hasNext() ? chats.get(chats.size() - 1).chatId() : null;
 
         return new ChatPageResponse(chats, nextCursor, slice.hasNext());
+    }
+
+    public void delete(Long userId, Long chatId) {
+        int deleted = softDelete(userId, chatId);
+
+        if (deleted == 0) {
+            log.atWarn()
+                    .addKeyValue("event", DELETE_FAILED_EVENT)
+                    .addKeyValue("reason", "CHAT_NOT_FOUND")
+                    .addKeyValue("chatId", chatId)
+                    .log("Chat deletion rejected because the chat is missing or not owned by the user");
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+
+        log.atInfo()
+                .addKeyValue("event", "chat_delete_completed")
+                .addKeyValue("chatId", chatId)
+                .log("Chat deleted");
     }
 
     static String createTitle(String message) {
@@ -108,6 +128,18 @@ public class ChatService {
             throw failure(LIST_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
         } catch (DataAccessException exception) {
             throw failure(LIST_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
+        }
+    }
+
+    private int softDelete(Long userId, Long chatId) {
+        try {
+            return chatRepository.softDelete(chatId, userId, LocalDateTime.now());
+        } catch (TransientDataAccessException
+                 | DataAccessResourceFailureException
+                 | CannotCreateTransactionException exception) {
+            throw failure(DELETE_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException exception) {
+            throw failure(DELETE_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
         }
     }
 
