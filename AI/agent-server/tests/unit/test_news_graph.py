@@ -402,6 +402,89 @@ async def test_previous_turn_failure_does_not_block_next_turn(monkeypatch) -> No
     assert "1. 차세대 HBM 공개" in replies[1]
 
 
+async def test_follow_up_impact_turn_reuses_thread_without_stale_state(monkeypatch) -> None:
+    """뉴스 턴 뒤 영향 분석 턴이 이어질 때 상태가 섞이지 않아야 한다."""
+    forbid_agent_llm(monkeypatch)
+    install_news_doubles(monkeypatch)
+    intents = iter(
+        [
+            NewsIntent(
+                kind="STOCK_NEWS",
+                origin_utterance="삼성전자 뉴스 알려줘",
+                stock="삼성전자",
+            ),
+            NewsIntent(
+                kind="IMPACT_ANALYSIS",
+                origin_utterance="그럼 영향은?",
+                stock="삼성전자",
+            ),
+        ]
+    )
+
+    async def scripted_guardrail(state: Any) -> dict[str, Any]:
+        return {"news_intent": next(intents), "news_missing_slots": ()}
+
+    graph = build_graph(
+        checkpointer=InMemorySaver(),
+        router=news_router,
+        news_guardrail=scripted_guardrail,
+    )
+    config = {"configurable": {"thread_id": "news-follow-up"}}
+
+    replies = []
+    for utterance in ("삼성전자 뉴스 알려줘", "그럼 영향은?"):
+        result = await graph.ainvoke(
+            {"messages": [HumanMessage(content=utterance)], "iteration": 0},
+            config=config,
+            context=request_context(),
+        )
+        replies.append(result["messages"][-1].text)
+
+    assert "영향 분석" not in replies[0]
+    assert "**영향 분석: 삼성전자**" in replies[1]
+    # 두 턴의 대화가 모두 남고 tool 호출 없이 사람-AI 순서만 이어져야 한다.
+    assert [message.type for message in result["messages"]] == ["human", "ai", "human", "ai"]
+
+
+async def test_impact_turn_followed_by_plain_news_drops_stale_analysis(monkeypatch) -> None:
+    forbid_agent_llm(monkeypatch)
+    install_news_doubles(monkeypatch)
+    intents = iter(
+        [
+            NewsIntent(
+                kind="IMPACT_ANALYSIS",
+                origin_utterance="삼성전자 뉴스 영향 알려줘",
+                stock="삼성전자",
+            ),
+            NewsIntent(kind="MARKET_NEWS", origin_utterance="오늘 증시 뉴스는?"),
+        ]
+    )
+
+    async def scripted_guardrail(state: Any) -> dict[str, Any]:
+        return {"news_intent": next(intents), "news_missing_slots": ()}
+
+    graph = build_graph(
+        checkpointer=InMemorySaver(),
+        router=news_router,
+        news_guardrail=scripted_guardrail,
+    )
+    config = {"configurable": {"thread_id": "news-stale-impact"}}
+
+    replies = []
+    for utterance in ("삼성전자 뉴스 영향 알려줘", "오늘 증시 뉴스는?"):
+        result = await graph.ainvoke(
+            {"messages": [HumanMessage(content=utterance)], "iteration": 0},
+            config=config,
+            context=request_context(),
+        )
+        replies.append(result["messages"][-1].text)
+
+    assert "**영향 분석" in replies[0]
+    # 체크포인터에 남은 이전 턴 영향 분석이 일반 뉴스 응답에 섞이면 안 된다.
+    assert "영향 분석" not in replies[1]
+    assert "1. 차세대 HBM 공개" in replies[1]
+
+
 async def test_news_request_does_not_call_mcp_tools(monkeypatch) -> None:
     forbid_agent_llm(monkeypatch)
     install_news_doubles(monkeypatch)
