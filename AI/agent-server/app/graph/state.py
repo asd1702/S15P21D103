@@ -101,6 +101,37 @@ class NewsSummary(BaseModel):
     articles: tuple[NewsArticleSummary, ...] = ()
 
 
+NewsImpactDirection = Literal["POSITIVE", "NEGATIVE", "MIXED", "NEUTRAL", "UNCERTAIN"]
+NewsImpactConfidence = Literal["LOW", "MEDIUM"]
+NewsImpactHorizon = Literal["SHORT_TERM", "MEDIUM_TERM", "UNSPECIFIED"]
+NewsImpactCaveat = Annotated[str, Field(min_length=1, max_length=400)]
+
+
+class NewsImpactFactor(BaseModel):
+    """기사 근거가 연결된 잠재적 영향 요인."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    factor: str = Field(min_length=1, max_length=300)
+    direction: NewsImpactDirection
+    horizon: NewsImpactHorizon
+    rationale: str = Field(min_length=1, max_length=800)
+    article_numbers: tuple[PositiveInt, ...] = Field(min_length=1)
+
+
+class NewsImpactAnalysis(BaseModel):
+    """검증된 뉴스 요약을 근거로 한 구조화 영향 분석."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target: str = Field(min_length=1, max_length=300)
+    overall_direction: NewsImpactDirection
+    confidence: NewsImpactConfidence
+    summary: str = Field(min_length=1, max_length=1_000)
+    factors: tuple[NewsImpactFactor, ...] = ()
+    caveats: tuple[NewsImpactCaveat, ...] = Field(min_length=1)
+
+
 class NewsState(TypedDict, total=False):
     """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
@@ -110,6 +141,7 @@ class NewsState(TypedDict, total=False):
     news_articles: tuple[NewsArticle, ...]
     news_filter_stats: NewsFilterStats
     news_summary: NewsSummary
+    news_impact: NewsImpactAnalysis
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
