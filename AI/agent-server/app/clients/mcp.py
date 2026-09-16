@@ -78,6 +78,13 @@ STOCK_IDENTIFICATION_TOOL_NAMES = frozenset({"search_stock"})
 # 추세·투자의견 Tool은 후속 단계에서 별도로 바인딩한다.
 STOCK_QUOTE_TOOL_NAMES = frozenset({"get_stock_quote"})
 
+# 기간 추세와 증권사 투자의견은 각각 전용 MCP Tool에서 조회한다. 전체 종목 분석
+# ToolNode는 시세 Tool까지 합친 세 Tool만 받아 다른 기능 Tool 호출을 차단한다.
+STOCK_TREND_OPINION_TOOL_NAMES = frozenset(
+    {"get_price_history", "get_investment_opinion"}
+)
+STOCK_ANALYSIS_DATA_TOOL_NAMES = STOCK_QUOTE_TOOL_NAMES | STOCK_TREND_OPINION_TOOL_NAMES
+
 # 주문 Intent가 명시된 뒤에는 해당 요청에 필요한 최소 Tool만 LLM에 노출한다.
 # UNKNOWN과 지원하지 않는 취소·정정 요청에는 주문 승인안 생성 Tool을 주지 않는다.
 ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
@@ -201,6 +208,16 @@ def tools_for_stock_identification(tools: Sequence[BaseTool]) -> list[BaseTool]:
 def tools_for_stock_quote(tools: Sequence[BaseTool]) -> list[BaseTool]:
     """종목 시세·기본정보 단계에서 사용할 get_stock_quote Tool만 반환한다."""
     return [tool for tool in tools if tool.name in STOCK_QUOTE_TOOL_NAMES]
+
+
+def tools_for_stock_trend_opinion(tools: Sequence[BaseTool]) -> list[BaseTool]:
+    """기간 추세·투자의견 단계에 필요한 두 Tool만 반환한다."""
+    return [tool for tool in tools if tool.name in STOCK_TREND_OPINION_TOOL_NAMES]
+
+
+def tools_for_stock_analysis_data(tools: Sequence[BaseTool]) -> list[BaseTool]:
+    """식별 이후 종목 분석 데이터 조회에 필요한 세 Tool만 반환한다."""
+    return [tool for tool in tools if tool.name in STOCK_ANALYSIS_DATA_TOOL_NAMES]
 
 
 async def load_mcp_tools(settings: Settings | None = None) -> list[BaseTool]:
