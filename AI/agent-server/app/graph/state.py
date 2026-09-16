@@ -1,7 +1,7 @@
 """그래프 상태와 요청별 런타임 컨텍스트."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
@@ -58,12 +58,36 @@ class NewsIntent(BaseModel):
         return self
 
 
+class NewsArticle(BaseModel):
+    """검증과 중복 제거를 통과한 개별 뉴스 기사."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1)
+    published_at: datetime
+    publisher: str = Field(min_length=1)
+    url: str = Field(min_length=1)
+    summary: str | None = Field(default=None, min_length=1)
+
+
+class NewsFilterStats(BaseModel):
+    """필터 단계에서 제외한 후보 수와 사유별 집계."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_count: int = Field(ge=0)
+    accepted_count: int = Field(ge=0)
+    rejected: dict[str, int] = Field(default_factory=dict)
+
+
 class NewsState(TypedDict, total=False):
     """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
 
     news_intent: NewsIntent | None
     news_search_query: str
     news_search_result: WebSearchResult
+    news_articles: tuple[NewsArticle, ...]
+    news_filter_stats: NewsFilterStats
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
