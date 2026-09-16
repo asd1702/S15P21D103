@@ -1,15 +1,67 @@
 """그래프 상태와 요청별 런타임 컨텍스트."""
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from app.schemas import Env, OrderApproval
 
 Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight"]
+
+NewsIntentKind = Literal[
+    "STOCK_NEWS",
+    "MARKET_NEWS",
+    "TOPIC_NEWS",
+    "IMPACT_ANALYSIS",
+    "UNKNOWN",
+]
+NewsSort = Literal["LATEST", "RELEVANCE"]
+NewsKeyword = Annotated[str, Field(min_length=1)]
+
+
+class NewsIntent(BaseModel):
+    """뉴스 기능의 구조화된 사용자 의도.
+
+    STOCK_NEWS는 특정 종목, MARKET_NEWS는 국내 주식시장 전반, TOPIC_NEWS는
+    산업·정책·키워드 관련 기사 조회를 뜻한다. IMPACT_ANALYSIS는 특정 기사나
+    앞선 대화의 뉴스가 종목·시장에 미칠 영향을 분석하는 요청이다. 뉴스 요청은
+    맞지만 어느 유형인지 확정할 수 없으면 UNKNOWN으로 보존한다.
+
+    종목과 검색 조건은 사용자가 밝힌 값만 기록하며 누락된 값은 후속 노드가
+    확인한다. 날짜는 ISO 8601 날짜로 정규화하고 기사 수는 한 요청에서 최대
+    10건으로 제한한다.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: NewsIntentKind
+    origin_utterance: str = Field(min_length=1)
+    stock: str | None = Field(default=None, min_length=1)
+    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
+    keywords: tuple[NewsKeyword, ...] = ()
+    date_from: date | None = None
+    date_to: date | None = None
+    limit: int = Field(default=3, ge=1, le=10)
+    sort: NewsSort = "LATEST"
+
+    @model_validator(mode="after")
+    def validate_search_period(self) -> NewsIntent:
+        """검색 시작일이 종료일보다 늦은 요청을 거부한다."""
+        if self.date_from is not None and self.date_to is not None:
+            if self.date_from > self.date_to:
+                raise ValueError("date_from은 date_to보다 늦을 수 없습니다.")
+        return self
+
+
+class NewsState(TypedDict, total=False):
+    """뉴스 하위 그래프가 GraphState에 추가로 기록하는 값."""
+
+    news_intent: NewsIntent | None
+
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
 
@@ -100,7 +152,7 @@ class RequestContext:
     trace_id: str
 
 
-class GraphState(OrderState, PortfolioState, total=False):
+class GraphState(OrderState, PortfolioState, NewsState, total=False):
     """노드 간에 공유되는 상태.
 
     messages는 add_messages 리듀서로 누적된다. 지금은 도구가 없지만,
