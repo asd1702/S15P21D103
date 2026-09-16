@@ -352,6 +352,74 @@ class ChatServiceTest {
                 .containsEntry("reason", "DATABASE_ERROR");
     }
 
+    @Test
+    @DisplayName("삭제에 성공하면 chat_delete_completed 로그를 남긴다")
+    void logsDeleteCompleted() {
+        given(chatRepository.softDelete(eq(7L), eq(USER_ID), any(LocalDateTime.class))).willReturn(1);
+
+        chatService.delete(USER_ID, 7L);
+
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.INFO);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_delete_completed")
+                .containsEntry("chatId", "7");
+    }
+
+    @Test
+    @DisplayName("바뀐 행이 없으면 RESOURCE_NOT_FOUND 로 바꾸고 WARN 로그를 남긴다")
+    void mapsNothingDeletedToResourceNotFound() {
+        given(chatRepository.softDelete(anyLong(), anyLong(), any(LocalDateTime.class))).willReturn(0);
+
+        assertThatThrownBy(() -> chatService.delete(USER_ID, 7L))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND)
+                );
+
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_delete_failed")
+                .containsEntry("reason", "CHAT_NOT_FOUND")
+                .containsEntry("chatId", "7");
+    }
+
+    @Test
+    @DisplayName("삭제 중 DB 연결 실패면 SERVICE_UNAVAILABLE 로 바꾸고 chat_delete_failed 로그를 남긴다")
+    void deleteMapsDatabaseUnavailableToServiceUnavailable() {
+        given(chatRepository.softDelete(anyLong(), anyLong(), any(LocalDateTime.class)))
+                .willThrow(new CannotCreateTransactionException("could not open connection"));
+
+        assertThatThrownBy(() -> chatService.delete(USER_ID, 7L))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE)
+                );
+
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_delete_failed")
+                .containsEntry("reason", "DATABASE_UNAVAILABLE")
+                .containsEntry("exception_type", "CannotCreateTransactionException");
+        assertThat(event.getThrowableProxy()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("삭제 중 그 밖의 DB 오류면 INTERNAL_ERROR 로 바꾸고 chat_delete_failed 로그를 남긴다")
+    void deleteMapsOtherDataAccessFailureToInternalError() {
+        given(chatRepository.softDelete(anyLong(), anyLong(), any(LocalDateTime.class)))
+                .willThrow(new InvalidDataAccessResourceUsageException("bad grammar"));
+
+        assertThatThrownBy(() -> chatService.delete(USER_ID, 7L))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR)
+                );
+
+        assertThat(keyValues(singleEvent()))
+                .containsEntry("event", "chat_delete_failed")
+                .containsEntry("reason", "DATABASE_ERROR");
+    }
+
     private void givenSavedWithId(Long chatId) {
         given(chatRepository.saveAndFlush(any(Chat.class))).willAnswer(invocation -> {
             Chat chat = invocation.getArgument(0);
