@@ -9,6 +9,7 @@ interface ChatComposerProps {
   placeholder: string;
   disabled?: boolean;
   isSubmitting?: boolean;
+  maxLength?: number;
   className?: string;
 }
 
@@ -19,6 +20,7 @@ export default function ChatComposer({
   placeholder,
   disabled = false,
   isSubmitting = false,
+  maxLength,
   className = "",
 }: ChatComposerProps) {
   const canSubmit = !disabled && !isSubmitting && value.trim() !== "";
@@ -63,6 +65,7 @@ export default function ChatComposer({
         aria-label={placeholder}
         disabled={disabled}
         readOnly={isSubmitting}
+        maxLength={maxLength}
       />
       <button
         type="button"

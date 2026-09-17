@@ -18,12 +18,27 @@ export interface CreateChatRoomRequest {
 
 export type CreateChatRoomResponse = ChatRoom;
 
+export type MessageRole = "USER" | "ASSISTANT";
+
 export interface ChatMessage {
-  id: number;
-  role: "user" | "assistant";
+  messageId: number;
+  chatId: number;
+  role: MessageRole;
   content: string;
   createdAt: string;
 }
+
+export interface ChatMessagePage {
+  messages: ChatMessage[];
+  nextCursor: number | null;
+  hasNext: boolean;
+}
+
+export interface SendChatMessageRequest {
+  content: string;
+}
+
+export const MESSAGE_MAX_LENGTH = 4000;
 
 const PAGE_SIZE = 20;
 
@@ -50,3 +65,30 @@ export const createChatRoom = (
 
 export const deleteChatRoom = (chatId: number): Promise<void> =>
   authorizedRequest<void>(`/v1/chats/${chatId}`, { method: "DELETE" });
+
+export const getChatMessages = (
+  chatId: number,
+  cursor?: number | null,
+): Promise<ChatMessagePage> => {
+  const params = new URLSearchParams({ size: String(PAGE_SIZE) });
+
+  if (cursor) {
+    params.set("cursor", String(cursor));
+  }
+
+  return authorizedRequest<ChatMessagePage>(
+    `/v1/chats/${chatId}/messages?${params}`,
+  );
+};
+
+export const sendChatMessage = (
+  chatId: number,
+  content: string,
+): Promise<ChatMessage> => {
+  const payload: SendChatMessageRequest = { content };
+
+  return authorizedRequest<ChatMessage>(`/v1/chats/${chatId}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+};
