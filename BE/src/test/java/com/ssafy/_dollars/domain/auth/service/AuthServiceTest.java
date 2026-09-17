@@ -5,6 +5,7 @@ import com.ssafy._dollars.domain.auth.dto.response.GoogleTokenResponse;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleUserInfo;
 import com.ssafy._dollars.domain.auth.dto.response.LoginResult;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
+import com.ssafy._dollars.domain.auth.repository.RefreshTokenRepository;
 import com.ssafy._dollars.domain.user.entity.Provider;
 import com.ssafy._dollars.domain.user.entity.Role;
 import com.ssafy._dollars.domain.user.entity.User;
@@ -38,6 +39,8 @@ class AuthServiceTest {
     UserRepository userRepository;
     @Mock
     JwtProvider jwtProvider;
+    @Mock
+    RefreshTokenRepository refreshTokenRepository;   // 없으면 @InjectMocks 가 null 을 넣어 issueRefreshToken 에서 NPE
 
     @InjectMocks
     AuthService authService;
@@ -87,6 +90,29 @@ class AuthServiceTest {
         then(userRepository).should(never()).save(any());
         then(jwtProvider).should().createAccessToken(7L, Role.USER);
         assertThat(result.user().getName()).isEqualTo("기존이름");   // 구글 이름으로 덮어쓰지 않음
+    }
+
+    @Test
+    @DisplayName("탈퇴한 사용자가 같은 구글 계정으로 다시 오면 행을 되살리고 개인정보를 다시 채운다")
+    void deletedUser_isReactivated() {
+        // UNIQUE(provider, provider_user_id) 라 새 행을 만들 수 없다. 탈퇴 때 지운 이메일·이름·사진을
+        // 구글이 지금 준 값으로 채운다.
+        GoogleUserInfo info = new GoogleUserInfo("sub-1", "back@gmail.com", "돌아온이", "http://img/new");
+        User withdrawn = withId(User.builder()
+                .provider(Provider.GOOGLE).providerUserId("sub-1").name("옛이름").email("old@gmail.com").build(), 7L);
+        withdrawn.withdraw();
+        given(googleOAuthClient.getUserInfo("google-access")).willReturn(info);
+        given(userRepository.findByProviderAndProviderUserId(Provider.GOOGLE, "sub-1"))
+                .willReturn(Optional.of(withdrawn));
+
+        LoginResult result = authService.loginWithGoogle(CODE);
+
+        then(userRepository).should(never()).save(any());
+        assertThat(result.user().isDeleted()).isFalse();
+        assertThat(result.user().getName()).isEqualTo("돌아온이");
+        assertThat(result.user().getEmail()).isEqualTo("back@gmail.com");
+        assertThat(result.user().getProfileImg()).isEqualTo("http://img/new");
+        then(jwtProvider).should().createAccessToken(7L, Role.USER);
     }
 
     @Test
