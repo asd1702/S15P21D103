@@ -28,14 +28,3 @@
   font-weight: var(--font-bold);
   color: var(--color-text-primary);
 }
-
-.loginBtn {
-  font-size: var(--text-md);
-  font-weight: var(--font-medium);
-  color: var(--color-text-primary);
-  background-color: var(--color-primary);
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
