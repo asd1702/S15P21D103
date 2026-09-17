@@ -4,6 +4,10 @@ spring:
     username: testuser
     password: test1234
 
+  data:
+    redis:
+      password: test1234
+
   jpa:
     hibernate:
       ddl-auto: validate
