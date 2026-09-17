@@ -148,6 +148,19 @@ class ChatRepositoryTest {
         return chatRepository.findById(chatId).orElseThrow();
     }
 
+    @Test
+    @DisplayName("내 방이면서 삭제되지 않았을 때만 존재한다고 판단한다")
+    void existsOnlyForOwnActiveChat() {
+        Chat mine = save(ME, "내 방", false);
+        Chat others = save(OTHER, "남의 방", false);
+        Chat deleted = save(ME, "지운 방", true);
+
+        assertThat(chatRepository.existsByIdAndUserIdAndDeletedFalse(mine.getId(), ME)).isTrue();
+        assertThat(chatRepository.existsByIdAndUserIdAndDeletedFalse(others.getId(), ME)).isFalse();
+        assertThat(chatRepository.existsByIdAndUserIdAndDeletedFalse(deleted.getId(), ME)).isFalse();
+        assertThat(chatRepository.existsByIdAndUserIdAndDeletedFalse(999_999L, ME)).isFalse();
+    }
+
     private Chat save(Long userId, String title, boolean deleted) {
         Chat chat = Chat.builder()
                 .userId(userId)
