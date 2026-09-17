@@ -36,6 +36,11 @@ interface ChatSidebarProps {
   openMenuChatId: number | null;
   onOpenRoomMenu: (room: ChatRoom, anchor: HTMLElement) => void;
   onCloseRoomMenu: () => void;
+  editing: { chatId: number; initialTitle: string } | null;
+  renameErrorChatId: number | null;
+  onSubmitRoomTitle: (room: ChatRoom, title: string) => void;
+  onCancelRoomEdit: () => void;
+  onRetryRoomRename: (room: ChatRoom) => void;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
   onCollapse: () => void;
@@ -61,6 +66,11 @@ export default function ChatSidebar({
   openMenuChatId,
   onOpenRoomMenu,
   onCloseRoomMenu,
+  editing,
+  renameErrorChatId,
+  onSubmitRoomTitle,
+  onCancelRoomEdit,
+  onRetryRoomRename,
   onSelectRoom,
   onNewChat,
   onCollapse,
@@ -185,9 +195,16 @@ export default function ChatSidebar({
                   room={room}
                   isActive={room.chatId === activeChatId}
                   isMenuOpen={room.chatId === openMenuChatId}
+                  editingTitle={
+                    editing?.chatId === room.chatId ? editing.initialTitle : null
+                  }
+                  hasRenameError={room.chatId === renameErrorChatId}
                   onSelect={onSelectRoom}
                   onOpenMenu={onOpenRoomMenu}
                   onCloseMenu={onCloseRoomMenu}
+                  onSubmitTitle={onSubmitRoomTitle}
+                  onCancelEdit={onCancelRoomEdit}
+                  onRetryRename={onRetryRoomRename}
                 />
               ))}
             </ul>

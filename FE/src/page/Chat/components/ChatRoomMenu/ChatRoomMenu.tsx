@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import type { ChatRoom } from "../../api/chatApi";
 import style from "./ChatRoomMenu.module.css";
 
@@ -10,6 +10,7 @@ const OFFSCREEN = -9999;
 interface ChatRoomMenuProps {
   room: ChatRoom;
   anchor: HTMLElement;
+  onRename: (room: ChatRoom) => void;
   onDelete: (room: ChatRoom) => void;
   onClose: () => void;
 }
@@ -17,6 +18,7 @@ interface ChatRoomMenuProps {
 export default function ChatRoomMenu({
   room,
   anchor,
+  onRename,
   onDelete,
   onClose,
 }: ChatRoomMenuProps) {
@@ -97,6 +99,15 @@ export default function ChatRoomMenu({
       role="menu"
       aria-label={`${room.chatTitle} 메뉴`}
     >
+      <button
+        type="button"
+        role="menuitem"
+        className={style.renameItem}
+        onClick={() => onRename(room)}
+      >
+        <Pencil size={16} />
+        이름 변경
+      </button>
       <button
         type="button"
         role="menuitem"

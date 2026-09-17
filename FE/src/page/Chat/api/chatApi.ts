@@ -40,6 +40,12 @@ export interface SendChatMessageRequest {
 
 export const MESSAGE_MAX_LENGTH = 4000;
 
+export const CHAT_TITLE_MAX_LENGTH = 50;
+
+export interface UpdateChatRoomTitleRequest {
+  chatTitle: string;
+}
+
 const PAGE_SIZE = 20;
 
 export const getChatRooms = (cursor?: number | null): Promise<ChatRoomPage> => {
@@ -65,6 +71,18 @@ export const createChatRoom = (
 
 export const deleteChatRoom = (chatId: number): Promise<void> =>
   authorizedRequest<void>(`/v1/chats/${chatId}`, { method: "DELETE" });
+
+export const updateChatRoomTitle = (
+  chatId: number,
+  chatTitle: string,
+): Promise<ChatRoom> => {
+  const payload: UpdateChatRoomTitleRequest = { chatTitle };
+
+  return authorizedRequest<ChatRoom>(`/v1/chats/${chatId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+};
 
 export const getChatMessages = (
   chatId: number,
