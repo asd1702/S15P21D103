@@ -6,6 +6,7 @@ import com.ssafy._dollars.domain.auth.dto.response.LoginResult;
 import com.ssafy._dollars.domain.auth.dto.response.RefreshResponse;
 import com.ssafy._dollars.domain.auth.dto.response.RefreshResult;
 import com.ssafy._dollars.domain.auth.service.AuthService;
+import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -18,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Optional;
+
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(value = "/api/v1/auth", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -27,6 +30,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final RefreshTokenCookies refreshTokenCookies;
+    private final SseEmitterRegistry sseEmitterRegistry;
 
     @PostMapping("/google")
     public ResponseEntity<LoginResponse> oauthGoogle(@RequestBody @Valid GoogleLogin request) {
@@ -52,8 +56,8 @@ public class AuthController {
     public ResponseEntity<Void> logout(
             @CookieValue(value = REFRESH_COOKIE, required = false) String refreshToken
     ) {
-        authService.logout(refreshToken);
-
+        Optional<Long> userId = authService.logout(refreshToken);
+        userId.ifPresent(sseEmitterRegistry::disconnect);
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.delete().toString())
                 .build();

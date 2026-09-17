@@ -20,6 +20,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 
 import com.ssafy._dollars.domain.auth.controller.RefreshTokenCookies;
+import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
 import com.ssafy._dollars.domain.user.dto.request.UserProfileUpdateRequest;
 import com.ssafy._dollars.domain.user.dto.response.UserProfileResponse;
 import com.ssafy._dollars.domain.user.entity.Provider;
@@ -43,6 +44,9 @@ class UserControllerTest {
 
     @Mock
     RefreshTokenCookies refreshTokenCookies;
+
+    @Mock
+    SseEmitterRegistry sseEmitterRegistry;
 
     @Test
     void returnsProfileForAuthenticatedUser() {
@@ -112,6 +116,7 @@ class UserControllerTest {
                 .contains("refreshToken=;")
                 .contains("Max-Age=0");
         verify(userWithdrawalService).withdraw(USER_ID);
+        verify(sseEmitterRegistry).disconnect(USER_ID);
     }
 
     @Test
@@ -120,11 +125,11 @@ class UserControllerTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.UNAUTHORIZED);
-        verifyNoInteractions(userWithdrawalService);
+        verifyNoInteractions(userWithdrawalService, sseEmitterRegistry);
     }
 
     private UserController controller() {
-        return new UserController(userProfileService, userWithdrawalService, refreshTokenCookies);
+        return new UserController(userProfileService, userWithdrawalService, refreshTokenCookies, sseEmitterRegistry);
     }
 
     private static Authentication principal(Long userId) {
