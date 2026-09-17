@@ -21,6 +21,8 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
             Pageable pageable
     );
 
+    boolean existsByIdAndUserIdAndDeletedFalse(Long id, Long userId);
+
     @Transactional
     @Modifying
     @Query("update Chat c set c.deleted = true, c.updatedAt = :now "
