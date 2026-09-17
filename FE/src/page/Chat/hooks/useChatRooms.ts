@@ -50,6 +50,20 @@ export const useChatRooms = () => {
     setRooms((prev) => prev.filter((room) => room.chatId !== chatId));
   }, []);
 
+  const updateRoomTitle = useCallback(
+    (chatId: number, chatTitle: string, expectedTitle?: string) => {
+      setRooms((prev) =>
+        prev.map((room) =>
+          room.chatId === chatId &&
+          (expectedTitle === undefined || room.chatTitle === expectedTitle)
+            ? { ...room, chatTitle }
+            : room,
+        ),
+      );
+    },
+    [],
+  );
+
   const loadMore = useCallback(async () => {
     if (isLoadingMoreRef.current || !hasNext || nextCursor === null) {
       return;
@@ -110,6 +124,7 @@ export const useChatRooms = () => {
     retry,
     addRoom,
     removeRoom,
+    updateRoomTitle,
     hasNext,
     isLoadingMore,
     loadMoreError,

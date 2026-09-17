@@ -13,6 +13,7 @@ import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
 import { useConversationScroll } from "../hooks/useConversationScroll";
 import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
+import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
@@ -65,6 +66,14 @@ export default function Chat() {
     anchor: HTMLElement;
   } | null>(null);
   const [roomToDelete, setRoomToDelete] = useState<ChatRoom | null>(null);
+  const [editing, setEditing] = useState<{
+    chatId: number;
+    initialTitle: string;
+  } | null>(null);
+  const [renameError, setRenameError] = useState<{
+    chatId: number;
+    title: string;
+  } | null>(null);
 
   const {
     rooms,
@@ -73,6 +82,7 @@ export default function Chat() {
     retry,
     addRoom,
     removeRoom,
+    updateRoomTitle,
     hasNext,
     isLoadingMore,
     loadMoreError,
@@ -90,6 +100,7 @@ export default function Chat() {
     error: deleteError,
     clearError: clearDeleteError,
   } = useDeleteChatRoom();
+  const { rename, renamingChatIds } = useRenameChatRoom();
   const {
     messages,
     isLoading: isMessagesLoading,
@@ -137,6 +148,74 @@ export default function Chat() {
     setMenuTarget(null);
   }, []);
 
+  const startRename = useCallback(
+    (room: ChatRoom) => {
+      setMenuTarget(null);
+
+      if (renamingChatIds.has(room.chatId)) {
+        return;
+      }
+
+      setRenameError((current) =>
+        current?.chatId === room.chatId ? null : current,
+      );
+      setEditing({ chatId: room.chatId, initialTitle: room.chatTitle });
+    },
+    [renamingChatIds],
+  );
+
+  const cancelRename = useCallback(() => {
+    setEditing(null);
+  }, []);
+
+  const submitRename = useCallback(
+    async (room: ChatRoom, requestedTitle: string) => {
+      setEditing(null);
+
+      const title = requestedTitle.trim();
+
+      if (title === "" || title === room.chatTitle) {
+        return;
+      }
+
+      setRenameError((current) =>
+        current?.chatId === room.chatId ? null : current,
+      );
+      updateRoomTitle(room.chatId, title);
+
+      const result = await rename(room.chatId, title);
+
+      if (result.status === "renamed") {
+        updateRoomTitle(room.chatId, result.room.chatTitle, title);
+        return;
+      }
+
+      if (result.status === "not-found") {
+        removeRoom(room.chatId);
+        setActiveChatId((current) => (current === room.chatId ? null : current));
+        return;
+      }
+
+      updateRoomTitle(room.chatId, room.chatTitle, title);
+
+      if (result.status === "failed") {
+        setRenameError({ chatId: room.chatId, title });
+      }
+    },
+    [rename, removeRoom, updateRoomTitle],
+  );
+
+  const retryRename = useCallback(
+    (room: ChatRoom) => {
+      const attemptedTitle =
+        renameError?.chatId === room.chatId ? renameError.title : room.chatTitle;
+
+      setRenameError(null);
+      setEditing({ chatId: room.chatId, initialTitle: attemptedTitle });
+    },
+    [renameError],
+  );
+
   const requestDelete = useCallback((room: ChatRoom) => {
     setMenuTarget(null);
     setRoomToDelete(room);
@@ -156,6 +235,8 @@ export default function Chat() {
 
     removeRoom(chatId);
     setActiveChatId((current) => (current === chatId ? null : current));
+    setEditing((current) => (current?.chatId === chatId ? null : current));
+    setRenameError((current) => (current?.chatId === chatId ? null : current));
     setRoomToDelete(null);
   }, [roomToDelete, deleteRoom, removeRoom]);
 
@@ -229,6 +310,11 @@ export default function Chat() {
           openMenuChatId={menuTarget?.room.chatId ?? null}
           onOpenRoomMenu={openRoomMenu}
           onCloseRoomMenu={closeRoomMenu}
+          editing={editing}
+          renameErrorChatId={renameError?.chatId ?? null}
+          onSubmitRoomTitle={submitRename}
+          onCancelRoomEdit={cancelRename}
+          onRetryRoomRename={retryRename}
           onSelectRoom={selectRoom}
           onNewChat={startNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
@@ -432,6 +518,7 @@ export default function Chat() {
         <ChatRoomMenu
           room={menuTarget.room}
           anchor={menuTarget.anchor}
+          onRename={startRename}
           onDelete={requestDelete}
           onClose={closeRoomMenu}
         />

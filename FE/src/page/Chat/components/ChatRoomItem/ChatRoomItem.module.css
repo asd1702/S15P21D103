@@ -1,3 +1,8 @@
+.container {
+  display: flex;
+  flex-direction: column;
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -67,6 +72,39 @@
 .menuButton:hover {
   background-color: var(--color-border);
   color: var(--color-text-primary);
+}
+
+.titleInput {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-background);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  outline: none;
+}
+
+.renameError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1) var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-error);
+}
+
+.renameRetry {
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-caption);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 @media (hover: none) {
