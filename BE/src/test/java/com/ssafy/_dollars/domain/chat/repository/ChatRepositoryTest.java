@@ -142,6 +142,48 @@ class ChatRepositoryTest {
         assertThat(slice.getContent()).extracting(Chat::getTitle).containsExactly("남길 방");
     }
 
+    @Test
+    @DisplayName("내 방 제목을 바꾸면 1을 돌려주고 updatedAt 이 갱신되며 삭제 상태는 그대로다")
+    void updatesOwnActiveChatTitle() {
+        Chat chat = save(ME, "옛 제목", false);
+        LocalDateTime now = LocalDateTime.of(2026, 9, 18, 9, 0);
+
+        int updated = chatRepository.updateTitle(chat.getId(), ME, "새 제목", now);
+
+        assertThat(updated).isEqualTo(1);
+        Chat reloaded = reload(chat.getId());
+        assertThat(reloaded.getTitle()).isEqualTo("새 제목");
+        assertThat(reloaded.getUpdatedAt()).isEqualTo(now);
+        assertThat(reloaded.isDeleted()).isFalse();
+    }
+
+    @Test
+    @DisplayName("남의 방과 삭제된 방은 제목이 바뀌지 않고 0을 돌려주며 삭제된 방은 되살아나지 않는다")
+    void doesNotUpdateOtherUsersOrDeletedChatTitle() {
+        Chat others = save(OTHER, "남의 제목", false);
+        Chat deleted = save(ME, "지운 방", true);
+
+        assertThat(chatRepository.updateTitle(others.getId(), ME, "탈취", LocalDateTime.now())).isZero();
+        assertThat(chatRepository.updateTitle(deleted.getId(), ME, "부활", LocalDateTime.now())).isZero();
+
+        assertThat(reload(others.getId()).getTitle()).isEqualTo("남의 제목");
+        Chat reloadedDeleted = reload(deleted.getId());
+        assertThat(reloadedDeleted.getTitle()).isEqualTo("지운 방");
+        assertThat(reloadedDeleted.isDeleted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("내 방이면서 삭제되지 않은 방만 조회된다")
+    void findsOnlyOwnActiveChat() {
+        Chat mine = save(ME, "내 방", false);
+        Chat others = save(OTHER, "남의 방", false);
+        Chat deleted = save(ME, "지운 방", true);
+
+        assertThat(chatRepository.findByIdAndUserIdAndDeletedFalse(mine.getId(), ME)).isPresent();
+        assertThat(chatRepository.findByIdAndUserIdAndDeletedFalse(others.getId(), ME)).isEmpty();
+        assertThat(chatRepository.findByIdAndUserIdAndDeletedFalse(deleted.getId(), ME)).isEmpty();
+    }
+
     private Chat reload(Long chatId) {
         entityManager.flush();
         entityManager.clear();

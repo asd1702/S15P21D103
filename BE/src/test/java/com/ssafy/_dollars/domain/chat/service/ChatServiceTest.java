@@ -36,6 +36,7 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -43,8 +44,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class ChatServiceTest {
@@ -417,6 +421,126 @@ class ChatServiceTest {
 
         assertThat(keyValues(singleEvent()))
                 .containsEntry("event", "chat_delete_failed")
+                .containsEntry("reason", "DATABASE_ERROR");
+    }
+
+    @Test
+    @DisplayName("제목 수정은 앞뒤 공백을 제거한 값으로 저장하고 로그에 제목을 남기지 않는다")
+    void updatesTitleWithStrippedValueWithoutLoggingTitle() {
+        given(chatRepository.updateTitle(eq(7L), eq(USER_ID), eq("계좌 123-456 분석"), any(LocalDateTime.class)))
+                .willReturn(1);
+        given(chatRepository.findByIdAndUserIdAndDeletedFalse(7L, USER_ID))
+                .willReturn(Optional.of(chat(7L, "계좌 123-456 분석")));
+
+        ChatResponse response = chatService.updateTitle(USER_ID, 7L, "  계좌 123-456 분석  ");
+
+        assertThat(response.chatTitle()).isEqualTo("계좌 123-456 분석");
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.INFO);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_title_update_completed")
+                .containsEntry("chatId", "7")
+                .containsEntry("titleLength", "13");
+        assertThat(loggedText(event)).doesNotContain("123-456").doesNotContain("분석");
+    }
+
+    @Test
+    @DisplayName("제목 길이는 사람이 보는 글자 수로 세어 이모지 50개는 통과하고 51개는 INVALID_INPUT 이다")
+    void countsTitleLengthByCodePoints() {
+        String fiftyEmoji = "😀".repeat(50);
+        given(chatRepository.updateTitle(eq(7L), eq(USER_ID), eq(fiftyEmoji), any(LocalDateTime.class)))
+                .willReturn(1);
+        given(chatRepository.findByIdAndUserIdAndDeletedFalse(7L, USER_ID))
+                .willReturn(Optional.of(chat(7L, fiftyEmoji)));
+
+        assertThat(chatService.updateTitle(USER_ID, 7L, fiftyEmoji).chatTitle()).isEqualTo(fiftyEmoji);
+
+        String fiftyOneEmoji = "😀".repeat(51);
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, fiftyOneEmoji))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT)
+                );
+        verify(chatRepository, never())
+                .updateTitle(anyLong(), anyLong(), eq(fiftyOneEmoji), any(LocalDateTime.class));
+    }
+
+    @Test
+    @DisplayName("공백뿐인 제목은 DB 를 건드리지 않고 INVALID_INPUT 이다")
+    void rejectsBlankTitleBeforeTouchingDatabase() {
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, "   "))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT)
+                );
+
+        verify(chatRepository, never()).updateTitle(anyLong(), anyLong(), anyString(), any(LocalDateTime.class));
+    }
+
+    @Test
+    @DisplayName("바뀐 행이 없으면 다시 조회하지 않고 RESOURCE_NOT_FOUND 와 WARN 로그를 남긴다")
+    void mapsNothingUpdatedToResourceNotFound() {
+        given(chatRepository.updateTitle(anyLong(), anyLong(), anyString(), any(LocalDateTime.class)))
+                .willReturn(0);
+
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, "새 제목"))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND)
+                );
+
+        verify(chatRepository, never()).findByIdAndUserIdAndDeletedFalse(anyLong(), anyLong());
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_title_update_failed")
+                .containsEntry("reason", "CHAT_NOT_FOUND")
+                .containsEntry("chatId", "7");
+    }
+
+    @Test
+    @DisplayName("수정 직후 방이 삭제돼 다시 조회되지 않으면 RESOURCE_NOT_FOUND 이다")
+    void mapsDeletedRightAfterUpdateToResourceNotFound() {
+        given(chatRepository.updateTitle(eq(7L), eq(USER_ID), eq("새 제목"), any(LocalDateTime.class)))
+                .willReturn(1);
+        given(chatRepository.findByIdAndUserIdAndDeletedFalse(7L, USER_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, "새 제목"))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND)
+                );
+    }
+
+    @Test
+    @DisplayName("제목 수정 중 DB 연결 실패면 SERVICE_UNAVAILABLE 로 바꾸고 ERROR 로그를 남긴다")
+    void titleUpdateMapsDatabaseUnavailableToServiceUnavailable() {
+        given(chatRepository.updateTitle(anyLong(), anyLong(), anyString(), any(LocalDateTime.class)))
+                .willThrow(new CannotCreateTransactionException("could not open connection"));
+
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, "새 제목"))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE)
+                );
+
+        ILoggingEvent event = singleEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+        assertThat(keyValues(event))
+                .containsEntry("event", "chat_title_update_failed")
+                .containsEntry("reason", "DATABASE_UNAVAILABLE")
+                .containsEntry("exception_type", "CannotCreateTransactionException");
+        assertThat(event.getThrowableProxy()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("제목 수정 중 그 밖의 DB 오류면 INTERNAL_ERROR 로 바꾼다")
+    void titleUpdateMapsOtherDataAccessFailureToInternalError() {
+        given(chatRepository.updateTitle(anyLong(), anyLong(), anyString(), any(LocalDateTime.class)))
+                .willThrow(new InvalidDataAccessResourceUsageException("bad grammar"));
+
+        assertThatThrownBy(() -> chatService.updateTitle(USER_ID, 7L, "새 제목"))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR)
+                );
+
+        assertThat(keyValues(singleEvent()))
+                .containsEntry("event", "chat_title_update_failed")
                 .containsEntry("reason", "DATABASE_ERROR");
     }
 

@@ -2,10 +2,12 @@ package com.ssafy._dollars.domain.chat.controller;
 
 import com.ssafy._dollars.domain.chat.dto.request.ChatCreate;
 import com.ssafy._dollars.domain.chat.dto.request.ChatListRequest;
+import com.ssafy._dollars.domain.chat.dto.request.ChatTitleUpdate;
 import com.ssafy._dollars.domain.chat.dto.response.ChatPageResponse;
 import com.ssafy._dollars.domain.chat.dto.response.ChatResponse;
 import com.ssafy._dollars.domain.chat.service.ChatService;
 import com.ssafy._dollars.global.response.ApiResponse;
+import com.ssafy._dollars.global.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -15,6 +17,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -51,6 +54,18 @@ public class ChatController {
                 request.cursor(),
                 request.sizeOrDefault()
         );
+
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PatchMapping("/{chatId}")
+    public ResponseEntity<ApiResponse<ChatResponse>> updateTitle(
+            @PathVariable Long chatId,
+            @RequestBody @Valid ChatTitleUpdate request,
+            Authentication authentication
+    ) {
+        Long userId = AuthenticatedUser.id(authentication);
+        ChatResponse response = chatService.updateTitle(userId, chatId, request.chatTitle());
 
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
