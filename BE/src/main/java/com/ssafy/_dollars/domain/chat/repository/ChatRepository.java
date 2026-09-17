@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Repository
 public interface ChatRepository extends JpaRepository<Chat, Long> {
@@ -23,6 +24,8 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
 
     boolean existsByIdAndUserIdAndDeletedFalse(Long id, Long userId);
 
+    Optional<Chat> findByIdAndUserIdAndDeletedFalse(Long id, Long userId);
+
     @Transactional
     @Modifying
     @Query("update Chat c set c.deleted = true, c.updatedAt = :now "
@@ -30,6 +33,17 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
     int softDelete(
             @Param("chatId") Long chatId,
             @Param("userId") Long userId,
+            @Param("now") LocalDateTime now
+    );
+
+    @Transactional
+    @Modifying
+    @Query("update Chat c set c.title = :title, c.updatedAt = :now "
+            + "where c.id = :chatId and c.userId = :userId and c.deleted = false")
+    int updateTitle(
+            @Param("chatId") Long chatId,
+            @Param("userId") Long userId,
+            @Param("title") String title,
             @Param("now") LocalDateTime now
     );
 }

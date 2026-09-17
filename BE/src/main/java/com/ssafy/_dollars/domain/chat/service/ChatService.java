@@ -20,6 +20,7 @@ import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -33,6 +34,7 @@ public class ChatService {
     private static final String CREATE_FAILED_EVENT = "chat_create_failed";
     private static final String LIST_FAILED_EVENT = "chat_list_failed";
     private static final String DELETE_FAILED_EVENT = "chat_delete_failed";
+    private static final String TITLE_UPDATE_FAILED_EVENT = "chat_title_update_failed";
 
     private final ChatRepository chatRepository;
 
@@ -62,6 +64,30 @@ public class ChatService {
         Long nextCursor = slice.hasNext() ? chats.get(chats.size() - 1).chatId() : null;
 
         return new ChatPageResponse(chats, nextCursor, slice.hasNext());
+    }
+
+    public ChatResponse updateTitle(Long userId, Long chatId, String requestedTitle) {
+        String title = requestedTitle.strip();
+        int titleLength = title.codePointCount(0, title.length());
+
+        if (titleLength == 0 || titleLength > TITLE_MAX_LENGTH) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+
+        if (updateTitleRow(userId, chatId, title) == 0) {
+            throw titleUpdateTargetNotFound(chatId);
+        }
+
+        Chat chat = findOwnedChat(userId, chatId)
+                .orElseThrow(() -> titleUpdateTargetNotFound(chatId));
+
+        log.atInfo()
+                .addKeyValue("event", "chat_title_update_completed")
+                .addKeyValue("chatId", chatId)
+                .addKeyValue("titleLength", titleLength)
+                .log("Chat title updated");
+
+        return ChatResponse.from(chat);
     }
 
     public void delete(Long userId, Long chatId) {
@@ -129,6 +155,39 @@ public class ChatService {
         } catch (DataAccessException exception) {
             throw failure(LIST_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
         }
+    }
+
+    private int updateTitleRow(Long userId, Long chatId, String title) {
+        try {
+            return chatRepository.updateTitle(chatId, userId, title, LocalDateTime.now());
+        } catch (TransientDataAccessException
+                 | DataAccessResourceFailureException
+                 | CannotCreateTransactionException exception) {
+            throw failure(TITLE_UPDATE_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException exception) {
+            throw failure(TITLE_UPDATE_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
+        }
+    }
+
+    private Optional<Chat> findOwnedChat(Long userId, Long chatId) {
+        try {
+            return chatRepository.findByIdAndUserIdAndDeletedFalse(chatId, userId);
+        } catch (TransientDataAccessException
+                 | DataAccessResourceFailureException
+                 | CannotCreateTransactionException exception) {
+            throw failure(TITLE_UPDATE_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException exception) {
+            throw failure(TITLE_UPDATE_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
+        }
+    }
+
+    private BusinessException titleUpdateTargetNotFound(Long chatId) {
+        log.atWarn()
+                .addKeyValue("event", TITLE_UPDATE_FAILED_EVENT)
+                .addKeyValue("reason", "CHAT_NOT_FOUND")
+                .addKeyValue("chatId", chatId)
+                .log("Chat title update rejected because the chat is missing or not owned by the user");
+        return new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
     private int softDelete(Long userId, Long chatId) {
