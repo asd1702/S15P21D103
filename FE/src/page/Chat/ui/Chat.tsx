@@ -1,8 +1,10 @@
 import { Fragment, useCallback, useState } from "react";
 import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
+import { SERVER_EVENT } from "../../../api/eventStream";
 import { useInfiniteScroll } from "../../../hooks/useInfiniteScroll";
 import { useLogout } from "../../../hooks/useLogout";
+import { useServerEvent } from "../../../hooks/useServerEvent";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
@@ -137,6 +139,8 @@ export default function Chat() {
     rootRef: messagesRef,
     onLoadMore: loadOlder,
   });
+
+  useServerEvent(SERVER_EVENT.RECONNECTED, retryMessages);
 
   const activeRoom = rooms.find((room) => room.chatId === activeChatId);
 

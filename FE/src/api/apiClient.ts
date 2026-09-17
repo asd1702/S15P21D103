@@ -103,10 +103,10 @@ const sendWithToken = (path: string, init: RequestInit, accessToken: string) =>
     },
   });
 
-export const authorizedRequest = async <T>(
+export const authorizedFetch = async (
   path: string,
   init: RequestInit = {},
-): Promise<T> => {
+): Promise<Response> => {
   let accessToken: string;
 
   try {
@@ -135,6 +135,15 @@ export const authorizedRequest = async <T>(
       throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
     }
   }
+
+  return response;
+};
+
+export const authorizedRequest = async <T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> => {
+  const response = await authorizedFetch(path, init);
 
   if (response.status === 204) {
     return undefined as T;
