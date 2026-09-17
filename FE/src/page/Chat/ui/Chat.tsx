@@ -1,15 +1,17 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
+import { useInfiniteScroll } from "../../../hooks/useInfiniteScroll";
 import { useLogout } from "../../../hooks/useLogout";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
 import DeleteChatDialog from "../components/DeleteChatDialog/DeleteChatDialog";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
-import type { ChatRoom } from "../api/chatApi";
+import { MESSAGE_MAX_LENGTH, type ChatRoom } from "../api/chatApi";
 import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
+import { useConversationScroll } from "../hooks/useConversationScroll";
 import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
@@ -24,13 +26,32 @@ const SUGGESTIONS = [
 
 const formatDateLabel = (isoString: string) => {
   const date = new Date(isoString);
+  const today = new Date();
 
-  if (date.toDateString() === new Date().toDateString()) {
+  if (date.toDateString() === today.toDateString()) {
     return "오늘";
+  }
+
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+
+  if (date.toDateString() === yesterday.toDateString()) {
+    return "어제";
+  }
+
+  if (date.getFullYear() !== today.getFullYear()) {
+    return date.toLocaleDateString("ko-KR", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
   }
 
   return date.toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
 };
+
+const isSameDay = (left: string, right: string) =>
+  new Date(left).toDateString() === new Date(right).toDateString();
 
 export default function Chat() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(
@@ -38,6 +59,7 @@ export default function Chat() {
   );
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const [replyDraft, setReplyDraft] = useState("");
   const [menuTarget, setMenuTarget] = useState<{
     room: ChatRoom;
     anchor: HTMLElement;
@@ -68,7 +90,20 @@ export default function Chat() {
     error: deleteError,
     clearError: clearDeleteError,
   } = useDeleteChatRoom();
-  const { messages, addMessage } = useChatMessages(activeChatId);
+  const {
+    messages,
+    isLoading: isMessagesLoading,
+    error: messagesError,
+    retry: retryMessages,
+    hasOlder,
+    isLoadingOlder,
+    olderError,
+    loadOlder,
+    isSending,
+    send,
+    resend,
+    isAwaitingReply,
+  } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
   const {
     width,
@@ -79,8 +114,20 @@ export default function Chat() {
     MAX_WIDTH,
   } = useSidebarWidth();
 
+  const messagesRef = useConversationScroll(
+    activeChatId,
+    messages,
+    isAwaitingReply,
+  );
+  const olderSentinelRef = useInfiniteScroll({
+    hasNext: hasOlder,
+    isLoading: isLoadingOlder,
+    disabled: isMessagesLoading || Boolean(olderError),
+    rootRef: messagesRef,
+    onLoadMore: loadOlder,
+  });
+
   const activeRoom = rooms.find((room) => room.chatId === activeChatId);
-  const isAwaitingReply = messages[messages.length - 1]?.role === "user";
 
   const openRoomMenu = useCallback((room: ChatRoom, anchor: HTMLElement) => {
     setMenuTarget({ room, anchor });
@@ -117,9 +164,17 @@ export default function Chat() {
     clearDeleteError();
   }, [clearDeleteError]);
 
+  const selectRoom = (chatId: number) => {
+    if (chatId !== activeChatId) {
+      setReplyDraft("");
+    }
+    setActiveChatId(chatId);
+  };
+
   const startNewChat = () => {
     setActiveChatId(null);
     setDraft("");
+    setReplyDraft("");
     clearError();
   };
 
@@ -136,13 +191,22 @@ export default function Chat() {
       chatTitle: room.chatTitle,
       createdAt: room.createdAt,
     });
-    addMessage(room.chatId, {
-      role: "user",
-      content: message,
-      createdAt: new Date().toISOString(),
-    });
     setActiveChatId(room.chatId);
+    setReplyDraft("");
     setDraft("");
+    send(room.chatId, message);
+  };
+
+  const submitReply = () => {
+    const content = replyDraft.trim();
+
+    if (activeChatId === null || content === "") {
+      return;
+    }
+
+    if (send(activeChatId, content)) {
+      setReplyDraft("");
+    }
   };
 
   return (
@@ -165,7 +229,7 @@ export default function Chat() {
           openMenuChatId={menuTarget?.room.chatId ?? null}
           onOpenRoomMenu={openRoomMenu}
           onCloseRoomMenu={closeRoomMenu}
-          onSelectRoom={setActiveChatId}
+          onSelectRoom={selectRoom}
           onNewChat={startNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
           onLogout={logout}
@@ -207,6 +271,7 @@ export default function Chat() {
               onSubmit={submitNewChat}
               placeholder="사달라에게 투자 관련 요청을 말해보세요"
               isSubmitting={isCreating}
+              maxLength={MESSAGE_MAX_LENGTH}
             />
 
             {createError && (
@@ -259,36 +324,85 @@ export default function Chat() {
               </div>
             </header>
 
-            <div className={style.messages}>
+            <div className={style.messages} ref={messagesRef}>
               <div className={style.messagesInner}>
-                {messages.length === 0 ? (
+                {hasOlder && (
+                  <div className={style.olderSlot}>
+                    {olderError ? (
+                      <>
+                        <span>{olderError}</span>
+                        <button
+                          type="button"
+                          className={style.inlineRetry}
+                          onClick={loadOlder}
+                        >
+                          다시 시도
+                        </button>
+                      </>
+                    ) : isLoadingOlder ? (
+                      <span role="status">이전 대화를 불러오는 중…</span>
+                    ) : (
+                      <div
+                        className={style.olderSentinel}
+                        ref={olderSentinelRef}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {messagesError && (
+                  <div className={style.conversationError} role="alert">
+                    <span>{messagesError}</span>
+                    <button
+                      type="button"
+                      className={style.inlineRetry}
+                      onClick={retryMessages}
+                    >
+                      다시 시도
+                    </button>
+                  </div>
+                )}
+
+                {messages.length > 0 ? (
+                  <ul className={style.messageList}>
+                    {messages.map((message, index) => (
+                      <Fragment key={message.key}>
+                        {(index === 0 ||
+                          !isSameDay(
+                            messages[index - 1].createdAt,
+                            message.createdAt,
+                          )) && (
+                          <li className={style.dateDivider}>
+                            {formatDateLabel(message.createdAt)}
+                          </li>
+                        )}
+                        <ChatMessageItem message={message} onResend={resend} />
+                      </Fragment>
+                    ))}
+                  </ul>
+                ) : isMessagesLoading ? (
+                  <p className={style.emptyConversation} role="status">
+                    대화를 불러오고 있어요…
+                  </p>
+                ) : messagesError ? null : (
                   <p className={style.emptyConversation}>
                     아직 대화 내용이 없어요.
                   </p>
-                ) : (
-                  <>
-                    <p className={style.dateDivider}>
-                      {formatDateLabel(messages[0].createdAt)}
-                    </p>
-                    <ul className={style.messageList}>
-                      {messages.map((message) => (
-                        <ChatMessageItem key={message.id} message={message} />
-                      ))}
-                    </ul>
-                    {isAwaitingReply && (
-                      <div className={style.pending} role="status">
-                        <img className={style.pendingLogo} src={logo} alt="" />
-                        <span className={style.pendingDots} aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                        <span className={style.pendingText}>
-                          답변을 준비하고 있어요
-                        </span>
-                      </div>
-                    )}
-                  </>
+                )}
+
+                {isAwaitingReply && (
+                  <div className={style.pending} role="status">
+                    <img className={style.pendingLogo} src={logo} alt="" />
+                    <span className={style.pendingDots} aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <span className={style.pendingText}>
+                      답변을 준비하고 있어요
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
@@ -296,11 +410,12 @@ export default function Chat() {
             <div className={style.conversationFooter}>
               <div className={style.conversationFooterInner}>
                 <ChatComposer
-                  value=""
-                  onChange={() => {}}
-                  onSubmit={() => {}}
+                  value={replyDraft}
+                  onChange={setReplyDraft}
+                  onSubmit={submitReply}
                   placeholder="추가로 궁금한 점을 말해보세요"
-                  disabled
+                  isSubmitting={isSending}
+                  maxLength={MESSAGE_MAX_LENGTH}
                 />
                 <p className={style.conversationNote}>
                   사달라는 투자 정보와 주식 매매를 돕는 서비스입니다. 매매를
