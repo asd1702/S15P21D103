@@ -5,6 +5,7 @@ import RedirectIfAuthenticated from "./components/RedirectIfAuthenticated/Redire
 import RequireAuth from "./components/RequireAuth/RequireAuth";
 import { useAuthStorageSync } from "./hooks/useAuthStorageSync";
 import Main from "./page/Main/ui/Main";
+import Company from "./page/Company/ui/company";
 import Login from "./page/Login/ui/Login";
 import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
 import Chat from "./page/Chat/ui/Chat";
@@ -61,6 +62,7 @@ function App() {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
+          <Route path="company" element={<Company />} />
         </Route>
 
         <Route element={<RedirectIfAuthenticated />}>
