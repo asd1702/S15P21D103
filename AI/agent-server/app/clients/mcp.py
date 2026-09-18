@@ -112,11 +112,11 @@ ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
 
 # 포트폴리오 수치는 서로 다른 의미를 가지므로 Intent마다 한 Tool만 호출한다.
 # UNKNOWN은 계좌 전체를 불필요하게 조회하지 않도록 Tool을 두지 않는다.
-PORTFOLIO_INTENT_TOOL_NAMES: dict[PortfolioIntentKind, frozenset[str]] = {
-    "BALANCE": frozenset({"get_account_balance"}),
-    "HOLDINGS": frozenset({"get_holdings"}),
-    "ANALYSIS": frozenset({"analyze_portfolio"}),
-    "UNKNOWN": frozenset(),
+PORTFOLIO_INTENT_TOOL_NAME: dict[PortfolioIntentKind, str | None] = {
+    "BALANCE": "get_account_balance",
+    "HOLDINGS": "get_holdings",
+    "ANALYSIS": "analyze_portfolio",
+    "UNKNOWN": None,
 }
 
 

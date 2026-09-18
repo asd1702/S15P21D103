@@ -426,6 +426,12 @@ class StockAnalysisState(TypedDict, total=False):
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]
+PortfolioErrorCode = Literal[
+    "INTENT_FAILED",
+    "TOOL_REQUIRED",
+    "TOOL_MISMATCH",
+    "TOOL_FAILED",
+]
 
 
 class PortfolioIntent(BaseModel):
@@ -448,9 +454,14 @@ class PortfolioIntent(BaseModel):
 
 
 class PortfolioState(TypedDict, total=False):
-    """포트폴리오 하위 그래프가 GraphState에 추가로 기록하는 값."""
+    """포트폴리오 하위 그래프가 GraphState에 추가로 기록하는 값.
+
+    portfolio_error는 Intent 추출 실패와 Tool 결과 검증 실패를 사용자 문구와
+    분리해 보존한다. 체크포인터에 남은 이전 턴의 값은 Guardrail 진입에서 지운다.
+    """
 
     portfolio_intent: PortfolioIntent | None
+    portfolio_error: PortfolioErrorCode | None
 
 
 OrderIntentKind = Literal[
