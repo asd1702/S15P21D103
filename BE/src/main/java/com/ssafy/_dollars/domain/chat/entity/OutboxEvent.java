@@ -148,6 +148,7 @@ public class OutboxEvent {
         status = OutboxEventStatus.PUBLISHING;
         lockedBy = workerId;
         lockedUntil = lockUntil;
+        // attemptCount also acts as the claim generation for stale publisher fencing.
         attemptCount++;
     }
 
@@ -169,6 +170,7 @@ public class OutboxEvent {
         }
         lockedBy = workerId;
         lockedUntil = lockUntil;
+        // attemptCount also acts as the claim generation for stale publisher fencing.
         attemptCount++;
     }
 

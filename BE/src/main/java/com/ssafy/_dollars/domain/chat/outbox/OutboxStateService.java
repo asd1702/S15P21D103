@@ -22,10 +22,10 @@ public class OutboxStateService {
     private final Clock clock;
 
     @Transactional
-    public void markPublished(Long outboxId, String owner) {
+    public void markPublished(Long outboxId, String owner, int attemptCount) {
         outboxEventRepository.findByIdForUpdate(outboxId).ifPresentOrElse(event -> {
-            if (!isOwnedPublishing(event, owner)) {
-                logStaleResult(event, owner);
+            if (!isCurrentClaim(event, owner, attemptCount)) {
+                logStaleResult(event, owner, attemptCount);
                 return;
             }
             event.markPublished(LocalDateTime.now(clock));
@@ -41,15 +41,21 @@ public class OutboxStateService {
         }, () -> log.atWarn()
                 .addKeyValue("event", "outbox_stale_result_ignored")
                 .addKeyValue("outboxId", outboxId)
-                .addKeyValue("lockedBy", owner)
+                .addKeyValue("claimedOwner", owner)
+                .addKeyValue("claimedAttempt", attemptCount)
                 .log("Outbox publish result ignored because event is missing"));
     }
 
     @Transactional
-    public void handleFailure(Long outboxId, String owner, Throwable failure) {
+    public void handleFailure(
+            Long outboxId,
+            String owner,
+            int attemptCount,
+            Throwable failure
+    ) {
         outboxEventRepository.findByIdForUpdate(outboxId).ifPresentOrElse(event -> {
-            if (!isOwnedPublishing(event, owner)) {
-                logStaleResult(event, owner);
+            if (!isCurrentClaim(event, owner, attemptCount)) {
+                logStaleResult(event, owner, attemptCount);
                 return;
             }
 
@@ -83,7 +89,8 @@ public class OutboxStateService {
         }, () -> log.atWarn()
                 .addKeyValue("event", "outbox_stale_result_ignored")
                 .addKeyValue("outboxId", outboxId)
-                .addKeyValue("lockedBy", owner)
+                .addKeyValue("claimedOwner", owner)
+                .addKeyValue("claimedAttempt", attemptCount)
                 .log("Outbox publish failure ignored because event is missing"));
     }
 
@@ -101,21 +108,33 @@ public class OutboxStateService {
                 : calculated;
     }
 
-    private boolean isOwnedPublishing(OutboxEvent event, String owner) {
+    private boolean isCurrentClaim(
+            OutboxEvent event,
+            String owner,
+            int attemptCount
+    ) {
         return event.getStatus() == OutboxEventStatus.PUBLISHING
                 && owner != null
-                && owner.equals(event.getLockedBy());
+                && owner.equals(event.getLockedBy())
+                && event.getAttemptCount() == attemptCount;
     }
 
-    private void logStaleResult(OutboxEvent event, String owner) {
+    private void logStaleResult(
+            OutboxEvent event,
+            String owner,
+            int attemptCount
+    ) {
         log.atWarn()
                 .addKeyValue("event", "outbox_stale_result_ignored")
                 .addKeyValue("outboxId", event.getOutboxId())
                 .addKeyValue("eventId", event.getEventId())
                 .addKeyValue("eventType", event.getEventType())
                 .addKeyValue("topic", event.getTopic())
-                .addKeyValue("attemptCount", event.getAttemptCount())
-                .addKeyValue("lockedBy", owner)
+                .addKeyValue("status", event.getStatus())
+                .addKeyValue("claimedOwner", owner)
+                .addKeyValue("currentOwner", event.getLockedBy())
+                .addKeyValue("claimedAttempt", attemptCount)
+                .addKeyValue("currentAttempt", event.getAttemptCount())
                 .log("Stale outbox publish result ignored");
     }
 }

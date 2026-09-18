@@ -58,7 +58,7 @@ class OutboxStateServiceTest {
         OutboxEvent event = claimed("pod-a", 1);
         given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
 
-        stateService.markPublished(10L, "pod-a");
+        stateService.markPublished(10L, "pod-a", 1);
 
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHED);
         assertThat(event.getPublishedAt()).isEqualTo(NOW);
@@ -70,7 +70,7 @@ class OutboxStateServiceTest {
         OutboxEvent event = claimed("pod-b", 2);
         given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
 
-        stateService.markPublished(10L, "pod-a");
+        stateService.markPublished(10L, "pod-a", 1);
 
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
         assertThat(event.getLockedBy()).isEqualTo("pod-b");
@@ -81,7 +81,7 @@ class OutboxStateServiceTest {
         OutboxEvent event = claimed("pod-b", 2);
         given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
 
-        stateService.handleFailure(10L, "pod-a", new RuntimeException("stale failure"));
+        stateService.handleFailure(10L, "pod-a", 1, new RuntimeException("stale failure"));
 
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
         assertThat(event.getLockedBy()).isEqualTo("pod-b");
@@ -89,11 +89,37 @@ class OutboxStateServiceTest {
     }
 
     @Test
+    void ignoresStaleSuccessFromOlderAttemptOfSameOwner() {
+        OutboxEvent event = claimed("pod-a", 2);
+        given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
+
+        stateService.markPublished(10L, "pod-a", 1);
+
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(event.getAttemptCount()).isEqualTo(2);
+        assertThat(event.getPublishedAt()).isNull();
+    }
+
+    @Test
+    void ignoresStaleFailureFromOlderAttemptOfSameOwner() {
+        OutboxEvent event = claimed("pod-a", 2);
+        LocalDateTime availableAtBefore = event.getAvailableAt();
+        given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
+
+        stateService.handleFailure(10L, "pod-a", 1, new RuntimeException("stale failure"));
+
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(event.getAttemptCount()).isEqualTo(2);
+        assertThat(event.getAvailableAt()).isEqualTo(availableAtBefore);
+        assertThat(event.getFailedAt()).isNull();
+    }
+
+    @Test
     void schedulesExponentialRetryBeforeMaximumAttempts() {
         OutboxEvent event = claimed("pod-a", 1);
         given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
 
-        stateService.handleFailure(10L, "pod-a", new RuntimeException("broker down"));
+        stateService.handleFailure(10L, "pod-a", 1, new RuntimeException("broker down"));
 
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PENDING);
         assertThat(event.getAvailableAt()).isEqualTo(NOW.plusSeconds(1));
@@ -106,7 +132,7 @@ class OutboxStateServiceTest {
         OutboxEvent event = claimed("pod-a", 2);
         given(outboxEventRepository.findByIdForUpdate(10L)).willReturn(Optional.of(event));
 
-        stateService.handleFailure(10L, "pod-a", new RuntimeException("broker down"));
+        stateService.handleFailure(10L, "pod-a", 2, new RuntimeException("broker down"));
 
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.FAILED);
         assertThat(event.getFailedAt()).isEqualTo(NOW);

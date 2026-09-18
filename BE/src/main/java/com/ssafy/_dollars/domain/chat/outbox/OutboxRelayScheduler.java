@@ -26,15 +26,19 @@ public class OutboxRelayScheduler {
             claimService.claim().forEach(this::publishOne);
         } catch (Exception exception) {
             log.atError()
-                    .addKeyValue("event", "outbox_claim_failed")
-                    .log("Outbox claim failed", exception);
+                    .addKeyValue("event", "outbox_relay_iteration_failed")
+                    .log("Outbox relay iteration failed", exception);
         }
     }
 
     private void publishOne(ClaimedOutboxEvent event) {
         try {
             publisher.publish(event);
-            stateService.markPublished(event.outboxId(), event.lockedBy());
+            stateService.markPublished(
+                    event.outboxId(),
+                    event.lockedBy(),
+                    event.attemptCount()
+            );
         } catch (Exception exception) {
             log.atWarn()
                     .addKeyValue("event", "outbox_publish_failed")
@@ -45,7 +49,12 @@ public class OutboxRelayScheduler {
                     .addKeyValue("attemptCount", event.attemptCount())
                     .addKeyValue("lockedBy", event.lockedBy())
                     .log("Outbox event publish failed", exception);
-            stateService.handleFailure(event.outboxId(), event.lockedBy(), exception);
+            stateService.handleFailure(
+                    event.outboxId(),
+                    event.lockedBy(),
+                    event.attemptCount(),
+                    exception
+            );
         }
     }
 }
