@@ -291,7 +291,15 @@ class MessageServiceTest {
     private void givenSavedWithId(Long messageId) {
         given(aiJobRepository.findActiveByChatIdForUpdate(CHAT_ID)).willReturn(Optional.empty());
         given(aiContextSnapshotFactory.create(eq(CHAT_ID), any(Message.class)))
-                .willReturn(new AiContextSnapshot(null, List.of(), null));
+                .willReturn(new AiContextSnapshot(
+                        null,
+                        List.of(),
+                        new com.ssafy._dollars.domain.chat.ai.AiContextMessage(
+                                messageId,
+                                MessageRole.USER.name(),
+                                CONTENT
+                        )
+                ));
         given(messageRepository.save(any(Message.class))).willAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             ReflectionTestUtils.setField(message, "id", messageId);

@@ -18,6 +18,7 @@ import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -37,6 +38,7 @@ public class ChatService {
     private static final String TITLE_UPDATE_FAILED_EVENT = "chat_title_update_failed";
 
     private final ChatRepository chatRepository;
+    private final Clock clock;
 
     public ChatResponse create(Long userId, String message) {
         String title = createTitle(message);
@@ -159,7 +161,7 @@ public class ChatService {
 
     private int updateTitleRow(Long userId, Long chatId, String title) {
         try {
-            return chatRepository.updateTitle(chatId, userId, title, LocalDateTime.now());
+            return chatRepository.updateTitle(chatId, userId, title, LocalDateTime.now(clock));
         } catch (TransientDataAccessException
                  | DataAccessResourceFailureException
                  | CannotCreateTransactionException exception) {
@@ -192,7 +194,7 @@ public class ChatService {
 
     private int softDelete(Long userId, Long chatId) {
         try {
-            return chatRepository.softDelete(chatId, userId, LocalDateTime.now());
+            return chatRepository.softDelete(chatId, userId, LocalDateTime.now(clock));
         } catch (TransientDataAccessException
                  | DataAccessResourceFailureException
                  | CannotCreateTransactionException exception) {

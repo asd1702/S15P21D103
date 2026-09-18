@@ -166,6 +166,8 @@ class MessageIntegrationTest {
                 .andExpect(jsonPath("$.error.code").value("CHAT_AI_JOB_IN_PROGRESS"));
 
         assertThat(messageRepository.findAll()).hasSize(1);
+        assertThat(aiJobRepository.findAll()).hasSize(1);
+        assertThat(outboxEventRepository.findAll()).isEmpty();
     }
 
     @Test

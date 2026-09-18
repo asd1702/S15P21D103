@@ -1,6 +1,7 @@
 package com.ssafy._dollars.domain.chat.ai;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 public record AiResponseRequestedEvent(
@@ -13,6 +14,15 @@ public record AiResponseRequestedEvent(
         Long aiJobId,
         Payload payload
 ) {
+    public AiResponseRequestedEvent {
+        Objects.requireNonNull(eventId, "eventId");
+        Objects.requireNonNull(eventType, "eventType");
+        Objects.requireNonNull(occurredAt, "occurredAt");
+        Objects.requireNonNull(producer, "producer");
+        Objects.requireNonNull(chatId, "chatId");
+        Objects.requireNonNull(aiJobId, "aiJobId");
+        Objects.requireNonNull(payload, "payload");
+    }
 
     public record Payload(
             Long userId,
@@ -20,5 +30,11 @@ public record AiResponseRequestedEvent(
             Instant deadlineAt,
             AiContextSnapshot context
     ) {
+        public Payload {
+            Objects.requireNonNull(userId, "userId");
+            Objects.requireNonNull(userMessageId, "userMessageId");
+            Objects.requireNonNull(deadlineAt, "deadlineAt");
+            Objects.requireNonNull(context, "context");
+        }
     }
 }

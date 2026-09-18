@@ -33,7 +33,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -65,7 +67,10 @@ class ChatServiceTest {
 
     @BeforeEach
     void setUp() {
-        chatService = new ChatService(chatRepository);
+        chatService = new ChatService(
+                chatRepository,
+                Clock.fixed(LocalDateTime.of(2026, 9, 18, 4, 30).toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        );
         appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
