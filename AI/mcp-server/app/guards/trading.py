@@ -36,8 +36,16 @@ async def check_killswitch() -> None:
 
 
 def check_whitelist(symbol: str) -> None:
-    """② 개발 중에는 지정 종목만 허용한다."""
+    """② 개발 중에는 지정 종목만 허용한다.
+
+    💰 **비어 있으면 제한 없음**이다. "빈 목록 = 아무것도 허용 안 함"으로 두면
+    `DEV_SYMBOL_WHITELIST=` 로 껐을 때 전 종목이 `SYMBOL_NOT_ALLOWED` 로 막히는데,
+    끄려던 사람의 의도와 정반대다. 목록 전체를 잠그려면 `TRADING_ENABLED=false`
+    (킬스위치)를 쓴다 — 그게 "전부 막기"의 정식 수단이다.
+    """
     if not settings.dev_mode:
+        return
+    if not settings.whitelist:
         return
     if symbol not in settings.whitelist:
         raise ToolError(
