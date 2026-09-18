@@ -54,6 +54,10 @@ ai:
       max-attempts: ${AI_OUTBOX_RELAY_MAX_ATTEMPTS:10}
       base-backoff: ${AI_OUTBOX_RELAY_BASE_BACKOFF:1s}
       max-backoff: ${AI_OUTBOX_RELAY_MAX_BACKOFF:60s}
+  job-watchdog:
+    enabled: ${AI_JOB_WATCHDOG_ENABLED:false}
+    fixed-delay-ms: ${AI_JOB_WATCHDOG_DELAY_MS:5000}
+    batch-size: ${AI_JOB_WATCHDOG_BATCH_SIZE:50}
 
 oauth:
   google:

@@ -1,11 +1,14 @@
 package com.ssafy._dollars.domain.chat.repository;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import com.ssafy._dollars.domain.chat.entity.AiJob;
 import com.ssafy._dollars.domain.chat.entity.AiJobStatus;
+import com.ssafy._dollars.domain.chat.watchdog.ExpiredAiJobCandidate;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -38,4 +41,15 @@ public interface AiJobRepository extends JpaRepository<AiJob, Long> {
             + "and j.status in (com.ssafy._dollars.domain.chat.entity.AiJobStatus.REQUESTED, "
             + "com.ssafy._dollars.domain.chat.entity.AiJobStatus.PROCESSING)")
     Optional<AiJob> findActiveByChatIdForUpdate(@Param("chatId") Long chatId);
+
+    @Query("select j.aiJobId as aiJobId, j.chatId as chatId "
+            + "from AiJob j "
+            + "where j.status in :statuses "
+            + "and j.deadlineAt <= :now "
+            + "order by j.deadlineAt asc, j.aiJobId asc")
+    List<ExpiredAiJobCandidate> findExpiredActiveCandidates(
+            @Param("statuses") Collection<AiJobStatus> statuses,
+            @Param("now") java.time.LocalDateTime now,
+            Pageable pageable
+    );
 }
