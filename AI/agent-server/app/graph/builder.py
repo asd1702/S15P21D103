@@ -35,13 +35,18 @@ from app.graph.nodes.news_impact import news_impact_node
 from app.graph.nodes.news_render import news_render_node
 from app.graph.nodes.news_search import news_search_node
 from app.graph.nodes.news_summary import news_summary_node
-from app.graph.nodes.portfolio_error import guard_portfolio_entry
+from app.graph.nodes.portfolio_error import guard_portfolio_entry, guard_portfolio_narrative
 from app.graph.nodes.portfolio_guardrail import (
     portfolio_guardrail_node,
     portfolio_guardrail_reply_node,
     should_block_portfolio,
 )
-from app.graph.nodes.portfolio_render import portfolio_result_guardrail_node
+from app.graph.nodes.portfolio_narrative import portfolio_narrative_node
+from app.graph.nodes.portfolio_render import (
+    portfolio_render_node,
+    portfolio_result_guardrail_node,
+    should_explain_portfolio,
+)
 from app.graph.nodes.portfolio_tools import portfolio_tool_call_node
 from app.graph.nodes.router import route_node
 from app.graph.nodes.stock_analysis_prompt import stock_analysis_prompt_node
@@ -136,6 +141,7 @@ def build_graph(
     router: Callable = route_node,
     order_guardrail: Callable = order_guardrail_node,
     portfolio_guardrail: Callable = portfolio_guardrail_node,
+    portfolio_narrative: Callable = portfolio_narrative_node,
     news_guardrail: Callable = news_guardrail_node,
     stock_intent: Callable = stock_analysis_intent_node,
     stock_prompt: Callable = stock_analysis_prompt_node,
@@ -160,6 +166,8 @@ def build_graph(
     graph.add_node("portfolio_tool_call", portfolio_tool_call_node)
     graph.add_node("portfolio_tools", ToolNode(grouped_tools["portfolio"]))
     graph.add_node("portfolio_result_guardrail", portfolio_result_guardrail_node)
+    graph.add_node("portfolio_narrative", guard_portfolio_narrative(portfolio_narrative))
+    graph.add_node("portfolio_render", portfolio_render_node)
 
     graph.add_node("insight_agent", create_agent_node("insight", grouped_tools["insight"]))
     graph.add_node("insight_tools", ToolNode(grouped_tools["insight"]))
@@ -226,7 +234,16 @@ def build_graph(
     graph.add_edge("portfolio_guardrail_reply", END)
     graph.add_edge("portfolio_tool_call", "portfolio_tools")
     graph.add_edge("portfolio_tools", "portfolio_result_guardrail")
-    graph.add_edge("portfolio_result_guardrail", END)
+    graph.add_conditional_edges(
+        "portfolio_result_guardrail",
+        should_explain_portfolio,
+        {
+            True: "portfolio_narrative",
+            False: "portfolio_render",
+        },
+    )
+    graph.add_edge("portfolio_narrative", "portfolio_render")
+    graph.add_edge("portfolio_render", END)
 
     graph.add_conditional_edges(
         "news_guardrail",

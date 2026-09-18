@@ -9,10 +9,29 @@ from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.nodes.portfolio_guardrail import UNKNOWN_PORTFOLIO_REPLY
 from app.graph.nodes.portfolio_render import (
     EMPTY_HOLDINGS_REPLY,
+    portfolio_render_node,
     portfolio_result_guardrail_node,
+    render_portfolio_reply,
     render_portfolio_tool_result,
+    should_explain_portfolio,
 )
-from app.graph.state import PortfolioIntent
+from app.graph.state import PortfolioIntent, PortfolioNarrative, PortfolioSignals
+
+NARRATIVE = PortfolioNarrative(
+    overview="상위 종목 비중이 높은 구성으로 확인됩니다.",
+    concentration_comment="삼성전자에 쏠림이 두드러집니다.",
+    cash_comment="현금 보유는 중간 수준입니다.",
+    performance_comment="종목 간 성과 편차가 있습니다.",
+    caveats=("업종은 반영하지 않습니다.",),
+)
+SIGNALS = PortfolioSignals(
+    position_count_band="LOW",
+    top_weight_band="HIGH",
+    heavy_position_band="MODERATE",
+    cash_band="MODERATE",
+    overall_result="PROFIT",
+    spread="MIXED",
+)
 
 TOOL_REQUIRED_REPLY = PORTFOLIO_ERROR_REPLIES["TOOL_REQUIRED"]
 TOOL_MISMATCH_REPLY = PORTFOLIO_ERROR_REPLIES["TOOL_MISMATCH"]
@@ -353,7 +372,7 @@ def test_unverifiable_result_falls_back_to_safe_reply(message):
     assert result.error == "TOOL_REQUIRED"
 
 
-async def test_result_node_records_the_failure_cause_alongside_the_reply():
+async def test_result_node_stores_figures_and_failure_cause_without_replying():
     ok_state = balance_state(
         tool_result("get_account_balance", {"ok": True, "data": BALANCE_DATA})
     )
@@ -364,7 +383,101 @@ async def test_result_node_records_the_failure_cause_alongside_the_reply():
     rendered = await portfolio_result_guardrail_node(ok_state)
     rejected = await portfolio_result_guardrail_node(bad_state)
 
+    # 응답은 정성 설명까지 끝난 뒤 portfolio_render_node가 만든다.
+    assert "messages" not in rendered
     assert rendered["portfolio_error"] is None
-    assert "예수금: 1,000원" in rendered["messages"][0].text
+    assert "예수금: 1,000원" in rendered["portfolio_figures"]
+    # 계좌 요약에는 설명할 구성이 없으므로 신호를 만들지 않는다.
+    assert rendered["portfolio_signals"] is None
     assert rejected["portfolio_error"] == "TOOL_REQUIRED"
-    assert rejected["messages"][0].text == TOOL_REQUIRED_REPLY
+    assert rejected["portfolio_figures"] == TOOL_REQUIRED_REPLY
+
+
+async def test_result_node_clears_the_previous_turn_narrative():
+    state = analysis_state(analysis_data())
+    state["portfolio_narrative"] = NARRATIVE
+
+    result = await portfolio_result_guardrail_node(state)
+
+    assert result["portfolio_narrative"] is None
+
+
+def test_only_verified_analysis_results_reach_the_narrative_model():
+    figures = {"portfolio_figures": "총 평가금액: 1원"}
+    signals = SIGNALS
+
+    assert should_explain_portfolio({**figures, "portfolio_signals": signals}) is True
+    assert should_explain_portfolio({**figures, "portfolio_signals": None}) is False
+    assert (
+        should_explain_portfolio(
+            {**figures, "portfolio_signals": signals, "portfolio_error": "TOOL_REQUIRED"}
+        )
+        is False
+    )
+
+
+def test_reply_puts_verified_figures_before_the_narrative():
+    reply = render_portfolio_reply(
+        {"portfolio_figures": "총 평가금액: 10,000,000원", "portfolio_narrative": NARRATIVE}
+    )
+    lines = reply.splitlines()
+
+    assert lines[0] == "총 평가금액: 10,000,000원"
+    assert "구성 요약" in lines
+    assert "집중도" in lines
+    assert "현금" in lines
+    assert "성과 편차" in lines
+    assert "- 업종은 반영하지 않습니다." in lines
+    # 수치는 코드가 만든 첫 줄에만 있어야 한다.
+    assert reply.index("10,000,000원") < reply.index("구성 요약")
+
+
+def test_reply_omits_sections_the_model_left_out():
+    narrative = NARRATIVE.model_copy(update={"cash_comment": None})
+
+    lines = render_portfolio_reply(
+        {"portfolio_figures": "총 평가금액: 1원", "portfolio_narrative": narrative}
+    ).splitlines()
+
+    assert "현금" not in lines
+    assert "집중도" in lines
+
+
+def test_narrative_failure_keeps_the_verified_figures():
+    reply = render_portfolio_reply(
+        {
+            "portfolio_figures": "총 평가금액: 10,000,000원",
+            "portfolio_error": "NARRATIVE_FAILED",
+            "portfolio_narrative": None,
+        }
+    )
+
+    assert reply.startswith("총 평가금액: 10,000,000원")
+    assert PORTFOLIO_ERROR_REPLIES["NARRATIVE_FAILED"] in reply
+
+
+@pytest.mark.parametrize("code", ["TOOL_REQUIRED", "TOOL_MISMATCH", "TOOL_FAILED"])
+def test_rejected_result_is_not_decorated_with_a_narrative(code):
+    reply = render_portfolio_reply(
+        {
+            "portfolio_figures": PORTFOLIO_ERROR_REPLIES[code],
+            "portfolio_error": code,
+            "portfolio_narrative": NARRATIVE,
+        }
+    )
+
+    assert reply == PORTFOLIO_ERROR_REPLIES[code]
+
+
+def test_missing_figures_fall_back_to_a_safe_reply():
+    assert render_portfolio_reply({}) == TOOL_REQUIRED_REPLY
+
+
+async def test_render_node_emits_a_single_reply_without_tool_calls():
+    result = await portfolio_render_node(
+        {"portfolio_figures": "총 평가금액: 1원", "portfolio_narrative": NARRATIVE}
+    )
+
+    [message] = result["messages"]
+    assert message.text.startswith("총 평가금액: 1원")
+    assert not message.tool_calls
