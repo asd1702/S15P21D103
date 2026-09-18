@@ -46,6 +46,33 @@ class OutboxEventTest {
         assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHED);
     }
 
+    @Test
+    void reclaimsOnlyExpiredPublishingLease() {
+        OutboxEvent event = newEvent();
+        event.claim("worker-1", NOW.plusMinutes(1));
+
+        event.reclaimExpired("worker-2", NOW.plusMinutes(2), NOW.plusMinutes(3));
+
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(event.getLockedBy()).isEqualTo("worker-2");
+        assertThat(event.getLockedUntil()).isEqualTo(NOW.plusMinutes(3));
+        assertThat(event.getAttemptCount()).isEqualTo(2);
+    }
+
+    @Test
+    void rejectsReclaimBeforeLeaseExpiry() {
+        OutboxEvent event = newEvent();
+        event.claim("worker-1", NOW.plusMinutes(1));
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> event.reclaimExpired(
+                        "worker-2",
+                        NOW,
+                        NOW.plusMinutes(2)
+                ));
+        assertThat(event.getLockedBy()).isEqualTo("worker-1");
+    }
+
     private OutboxEvent newEvent() {
         return OutboxEvent.builder()
                 .eventId(UUID.randomUUID())

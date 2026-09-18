@@ -17,6 +17,30 @@ spring:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
       timeout: ${REDIS_TIMEOUT:2s}
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+
+ai:
+  outbox:
+    relay:
+      enabled: ${AI_OUTBOX_RELAY_ENABLED:false}
+      instance-id: ${OUTBOX_RELAY_INSTANCE_ID:${HOSTNAME:local}}
+      poll-delay-ms: ${AI_OUTBOX_RELAY_POLL_DELAY_MS:500}
+      batch-size: ${AI_OUTBOX_RELAY_BATCH_SIZE:1}
+      lease-duration: ${AI_OUTBOX_RELAY_LEASE_DURATION:30s}
+      publish-timeout: ${AI_OUTBOX_RELAY_PUBLISH_TIMEOUT:12s}
+      max-attempts: ${AI_OUTBOX_RELAY_MAX_ATTEMPTS:10}
+      base-backoff: ${AI_OUTBOX_RELAY_BASE_BACKOFF:1s}
+      max-backoff: ${AI_OUTBOX_RELAY_MAX_BACKOFF:60s}
+
 oauth:
   google:
     client-id: ${GOOGLE_CLIENT_ID}

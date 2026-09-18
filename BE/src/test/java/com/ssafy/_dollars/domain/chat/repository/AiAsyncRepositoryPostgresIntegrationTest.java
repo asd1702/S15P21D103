@@ -4,9 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -19,6 +25,8 @@ import com.ssafy._dollars.domain.chat.entity.AiJobEvent;
 import com.ssafy._dollars.domain.chat.entity.AiJobStatus;
 import com.ssafy._dollars.domain.chat.entity.OutboxEvent;
 import com.ssafy._dollars.domain.chat.entity.OutboxEventStatus;
+import com.ssafy._dollars.domain.chat.outbox.ClaimedOutboxEvent;
+import com.ssafy._dollars.domain.chat.outbox.OutboxClaimService;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +36,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
@@ -35,7 +45,7 @@ import org.springframework.test.context.ActiveProfiles;
 @EnabledIfEnvironmentVariable(named = "TEST_POSTGRES_URL", matches = ".+")
 class AiAsyncRepositoryPostgresIntegrationTest {
 
-    private static final LocalDateTime NOW = LocalDateTime.now().withNano(0);
+    private static final LocalDateTime NOW = LocalDateTime.now(Clock.systemUTC()).withNano(0);
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -48,6 +58,12 @@ class AiAsyncRepositoryPostgresIntegrationTest {
 
     @Autowired
     private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
+    private OutboxClaimService outboxClaimService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private Long userId;
     private Long chatId;
@@ -190,6 +206,106 @@ class AiAsyncRepositoryPostgresIntegrationTest {
         assertThat(reloaded.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHED);
         assertThat(reloaded.getAttemptCount()).isEqualTo(2);
         assertThat(reloaded.getEventBody().get("chatId").asLong()).isEqualTo(chatId);
+    }
+
+    @Test
+    void claimsPendingAndReclaimsExpiredLeasesButSkipsFutureOrActiveRows() {
+        UUID pendingId = UUID.randomUUID();
+        outboxEventIds.add(pendingId);
+        OutboxEvent pending = outboxEvent(pendingId, NOW.minusMinutes(1));
+        OutboxEvent savedPending = outboxEventRepository.saveAndFlush(pending);
+
+        List<ClaimedOutboxEvent> claimed = outboxClaimService.claim();
+
+        assertThat(claimed).hasSize(1);
+        OutboxEvent reloadedPending = outboxEventRepository.findById(savedPending.getOutboxId()).orElseThrow();
+        assertThat(reloadedPending.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(reloadedPending.getLockedBy()).isNotBlank();
+        assertThat(reloadedPending.getLockedUntil()).isAfter(NOW);
+        assertThat(reloadedPending.getAttemptCount()).isEqualTo(1);
+
+        UUID futureId = UUID.randomUUID();
+        outboxEventIds.add(futureId);
+        outboxEventRepository.saveAndFlush(outboxEvent(futureId, NOW.plusMinutes(10)));
+        assertThat(outboxClaimService.claim()).isEmpty();
+
+        UUID expiredId = UUID.randomUUID();
+        outboxEventIds.add(expiredId);
+        OutboxEvent expired = outboxEvent(expiredId, NOW);
+        expired.claim("pod-a", NOW.minusMinutes(1));
+        OutboxEvent savedExpired = outboxEventRepository.saveAndFlush(expired);
+
+        List<ClaimedOutboxEvent> reclaimed = outboxClaimService.claim();
+
+        assertThat(reclaimed).hasSize(1);
+        OutboxEvent reloadedExpired = outboxEventRepository.findById(savedExpired.getOutboxId()).orElseThrow();
+        assertThat(reloadedExpired.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(reloadedExpired.getLockedBy()).isNotEqualTo("pod-a");
+        assertThat(reloadedExpired.getAttemptCount()).isEqualTo(2);
+    }
+
+    @Test
+    void skipsAnOutboxRowLockedByAnotherRelayTransaction() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        outboxEventIds.add(eventId);
+        OutboxEvent saved = outboxEventRepository.saveAndFlush(outboxEvent(eventId, NOW.minusMinutes(1)));
+        CountDownLatch firstTransactionLocked = new CountDownLatch(1);
+        CountDownLatch releaseFirstTransaction = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<Integer> first = executor.submit(() -> new TransactionTemplate(transactionManager)
+                    .execute(status -> {
+                        List<OutboxEvent> rows = outboxEventRepository.findClaimableForUpdate(NOW, 1);
+                        assertThat(rows).hasSize(1);
+                        assertThat(rows.get(0).getOutboxId()).isEqualTo(saved.getOutboxId());
+                        firstTransactionLocked.countDown();
+                        await(releaseFirstTransaction);
+                        rows.get(0).claim("pod-a", NOW.plusMinutes(1));
+                        return rows.size();
+                    }));
+
+            assertThat(firstTransactionLocked.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<Integer> second = executor.submit(() -> new TransactionTemplate(transactionManager)
+                    .execute(status -> {
+                        List<OutboxEvent> rows = outboxEventRepository.findClaimableForUpdate(NOW, 1);
+                        releaseFirstTransaction.countDown();
+                        return rows.size();
+                    }));
+
+            assertThat(second.get(5, TimeUnit.SECONDS)).isZero();
+            assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+        } finally {
+            releaseFirstTransaction.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting for concurrent claim test");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("concurrent claim test interrupted", exception);
+        }
+    }
+
+    private OutboxEvent outboxEvent(UUID eventId, LocalDateTime availableAt) {
+        return OutboxEvent.builder()
+                .eventId(eventId)
+                .aggregateType("AI_JOB")
+                .aggregateId(1L)
+                .topic(AiKafkaTopics.REQUEST)
+                .messageKey("1")
+                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
+                .eventVersion((short) 1)
+                .eventBody(JsonNodeFactory.instance.objectNode()
+                        .put("eventId", eventId.toString()))
+                .availableAt(availableAt)
+                .build();
     }
 
     private AiJob saveRequested(Long messageId, UUID requestEventId) {

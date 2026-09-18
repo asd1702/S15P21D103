@@ -141,13 +141,32 @@ public class OutboxEvent {
     }
 
     public void claim(String workerId, LocalDateTime lockUntil) {
-        // TODO PART 3: reclaim expired PUBLISHING rows atomically in the
-        // bounded FOR UPDATE SKIP LOCKED claim flow.
         requireStatus(OutboxEventStatus.PENDING);
         if (workerId == null || workerId.isBlank() || lockUntil == null) {
             throw new IllegalArgumentException("workerId and lockUntil are required");
         }
         status = OutboxEventStatus.PUBLISHING;
+        lockedBy = workerId;
+        lockedUntil = lockUntil;
+        attemptCount++;
+    }
+
+    public void reclaimExpired(
+            String workerId,
+            LocalDateTime now,
+            LocalDateTime lockUntil
+    ) {
+        requireStatus(OutboxEventStatus.PUBLISHING);
+        Objects.requireNonNull(now, "now");
+        if (lockedUntil == null || lockedUntil.isAfter(now)) {
+            throw new IllegalStateException("outbox event lease has not expired");
+        }
+        if (workerId == null || workerId.isBlank() || lockUntil == null) {
+            throw new IllegalArgumentException("workerId and lockUntil are required");
+        }
+        if (!lockUntil.isAfter(now)) {
+            throw new IllegalArgumentException("lockUntil must be after now");
+        }
         lockedBy = workerId;
         lockedUntil = lockUntil;
         attemptCount++;
@@ -159,6 +178,7 @@ public class OutboxEvent {
         lockedBy = null;
         lockedUntil = null;
         failedAt = null;
+        lastErrorCode = null;
         status = OutboxEventStatus.PUBLISHED;
     }
 

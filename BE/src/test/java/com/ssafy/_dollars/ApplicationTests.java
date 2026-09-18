@@ -6,20 +6,27 @@ import java.time.Clock;
 import java.time.ZoneOffset;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@TestPropertySource(properties = "ai.outbox.relay.enabled=false")
 class ApplicationTests {
 
 	@Autowired
 	private Clock clock;
 
+	@Autowired
+	private ApplicationContext applicationContext;
+
 	@Test
 	void contextLoads() {
 		assertThat(clock.getZone()).isEqualTo(ZoneOffset.UTC);
+		assertThat(applicationContext.containsBean("outboxRelayScheduler")).isFalse();
 	}
 
 }
