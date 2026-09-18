@@ -20,12 +20,57 @@ export type CreateChatRoomResponse = ChatRoom;
 
 export type MessageRole = "USER" | "ASSISTANT";
 
+export type OrderSide = "BUY" | "SELL";
+
+export type OrderType = "LIMIT" | "MARKET";
+
+export type ApprovalStatus =
+  | "READY"
+  | "EXPIRED"
+  | "SUPERSEDED"
+  | "SUBMITTED"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "REJECTED"
+  | "CANCELED";
+
+export interface OrderApproval {
+  approvalId: string;
+  env: string;
+  symbol: string;
+  name: string;
+  side: OrderSide;
+  qty: number;
+  orderType: OrderType;
+  price: number | null;
+  estimatedAmount: number;
+  isEstimate: boolean;
+  referencePrice: number | null;
+  worstCaseAmount: number | null;
+  isFullSell: boolean;
+  profitLoss: number | null;
+  profitLossRate: number | null;
+  warnings: string[];
+  expiresAt: string;
+  status: ApprovalStatus;
+  orderId: string | null;
+  filledQty?: number | null;
+  filledPrice?: number | null;
+  reason?: string | null;
+}
+
 export interface ChatMessage {
   messageId: number;
   chatId: number;
   role: MessageRole;
   content: string;
   createdAt: string;
+  approval: OrderApproval | null;
+}
+
+export interface ConfirmOrderResponse {
+  orderId: string;
+  status: ApprovalStatus;
 }
 
 export interface ChatMessagePage {
@@ -98,6 +143,14 @@ export const getChatMessages = (
     `/v1/chats/${chatId}/messages?${params}`,
   );
 };
+
+export const confirmOrder = (
+  approvalId: string,
+): Promise<ConfirmOrderResponse> =>
+  authorizedRequest<ConfirmOrderResponse>("/v1/orders", {
+    method: "POST",
+    body: JSON.stringify({ approvalId }),
+  });
 
 export const sendChatMessage = (
   chatId: number,

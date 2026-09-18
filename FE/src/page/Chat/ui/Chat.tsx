@@ -117,6 +117,9 @@ export default function Chat() {
     resend,
     isAwaitingReply,
     replyError,
+    submitOrder,
+    submittingApprovalIds,
+    orderErrors,
   } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
   const {
@@ -468,7 +471,20 @@ export default function Chat() {
                             {formatDateLabel(message.createdAt)}
                           </li>
                         )}
-                        <ChatMessageItem message={message} onResend={resend} />
+                        <ChatMessageItem
+                          message={message}
+                          onResend={resend}
+                          isSubmittingOrder={
+                            message.approval !== null &&
+                            submittingApprovalIds.has(message.approval.approvalId)
+                          }
+                          orderError={
+                            message.approval === null
+                              ? ""
+                              : (orderErrors[message.approval.approvalId] ?? "")
+                          }
+                          onConfirmOrder={submitOrder}
+                        />
                       </Fragment>
                     ))}
                   </ul>

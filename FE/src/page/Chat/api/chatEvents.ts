@@ -1,31 +1,165 @@
-import type { ChatMessage, MessageRole } from "./chatApi";
+import type {
+  ApprovalStatus,
+  ChatMessage,
+  MessageRole,
+  OrderApproval,
+  OrderSide,
+  OrderType,
+} from "./chatApi";
 
 const ROLES: readonly MessageRole[] = ["USER", "ASSISTANT"];
+const SIDES: readonly OrderSide[] = ["BUY", "SELL"];
+const ORDER_TYPES: readonly OrderType[] = ["LIMIT", "MARKET"];
+const STATUSES: readonly ApprovalStatus[] = [
+  "READY",
+  "EXPIRED",
+  "SUPERSEDED",
+  "SUBMITTED",
+  "PARTIALLY_FILLED",
+  "FILLED",
+  "REJECTED",
+  "CANCELED",
+];
 
-const isRole = (value: unknown): value is MessageRole =>
-  typeof value === "string" && ROLES.includes(value as MessageRole);
+export interface OrderUpdate {
+  chatId: number;
+  messageId: number;
+  approvalId: string;
+  status: ApprovalStatus;
+  orderId: string | null;
+  filledQty: number | null;
+  filledPrice: number | null;
+  reason: string | null;
+}
 
-export const parseChatMessage = (data: unknown): ChatMessage | null => {
-  if (typeof data !== "object" || data === null) {
+const isOneOf = <T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): value is T => typeof value === "string" && allowed.includes(value as T);
+
+const optionalNumber = (value: unknown): number | null =>
+  typeof value === "number" ? value : null;
+
+const optionalString = (value: unknown): string | null =>
+  typeof value === "string" ? value : null;
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+
+export const parseOrderApproval = (data: unknown): OrderApproval | null => {
+  const source = asRecord(data);
+
+  if (source === null) {
     return null;
   }
 
-  const { messageId, chatId, role, content, createdAt } = data as Record<
-    string,
-    unknown
-  >;
+  const { approvalId, symbol, side, qty, orderType, estimatedAmount, expiresAt, status } =
+    source;
+
+  if (typeof approvalId !== "string" || typeof symbol !== "string") {
+    return null;
+  }
+
+  if (!isOneOf(side, SIDES) || !isOneOf(orderType, ORDER_TYPES)) {
+    return null;
+  }
+
+  if (typeof qty !== "number" || typeof estimatedAmount !== "number") {
+    return null;
+  }
+
+  if (typeof expiresAt !== "string" || !isOneOf(status, STATUSES)) {
+    return null;
+  }
+
+  return {
+    approvalId,
+    env: typeof source.env === "string" ? source.env : "demo",
+    symbol,
+    name: typeof source.name === "string" ? source.name : symbol,
+    side,
+    qty,
+    orderType,
+    price: optionalNumber(source.price),
+    estimatedAmount,
+    isEstimate: source.isEstimate === true,
+    referencePrice: optionalNumber(source.referencePrice),
+    worstCaseAmount: optionalNumber(source.worstCaseAmount),
+    isFullSell: source.isFullSell === true,
+    profitLoss: optionalNumber(source.profitLoss),
+    profitLossRate: optionalNumber(source.profitLossRate),
+    warnings: Array.isArray(source.warnings)
+      ? source.warnings.filter(
+          (warning): warning is string => typeof warning === "string",
+        )
+      : [],
+    expiresAt,
+    status,
+    orderId: optionalString(source.orderId),
+    filledQty: optionalNumber(source.filledQty),
+    filledPrice: optionalNumber(source.filledPrice),
+    reason: optionalString(source.reason),
+  };
+};
+
+export const parseChatMessage = (data: unknown): ChatMessage | null => {
+  const source = asRecord(data);
+
+  if (source === null) {
+    return null;
+  }
+
+  const { messageId, chatId, role, content, createdAt } = source;
 
   if (typeof messageId !== "number" || typeof chatId !== "number") {
     return null;
   }
 
   if (
-    !isRole(role) ||
+    !isOneOf(role, ROLES) ||
     typeof content !== "string" ||
     typeof createdAt !== "string"
   ) {
     return null;
   }
 
-  return { messageId, chatId, role, content, createdAt };
+  return {
+    messageId,
+    chatId,
+    role,
+    content,
+    createdAt,
+    approval: parseOrderApproval(source.approval),
+  };
+};
+
+export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
+  const source = asRecord(data);
+
+  if (source === null) {
+    return null;
+  }
+
+  const { chatId, messageId, approvalId, status } = source;
+
+  if (typeof chatId !== "number" || typeof messageId !== "number") {
+    return null;
+  }
+
+  if (typeof approvalId !== "string" || !isOneOf(status, STATUSES)) {
+    return null;
+  }
+
+  return {
+    chatId,
+    messageId,
+    approvalId,
+    status,
+    orderId: optionalString(source.orderId),
+    filledQty: optionalNumber(source.filledQty),
+    filledPrice: optionalNumber(source.filledPrice),
+    reason: optionalString(source.reason),
+  };
 };
