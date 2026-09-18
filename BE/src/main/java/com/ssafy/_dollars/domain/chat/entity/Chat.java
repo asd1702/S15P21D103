@@ -30,6 +30,9 @@ public class Chat extends BaseTimeEntity {
     @Column(name = "chat_title", nullable = false, length = 50)
     private String title;
 
+    @Column(name = "thread_id", length = 64)
+    private String threadId;
+
     @Column(name = "is_deleted", nullable = false)
     private boolean deleted;
 

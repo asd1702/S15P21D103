@@ -38,6 +38,15 @@ public interface AiJobRepository extends JpaRepository<AiJob, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select j from AiJob j "
             + "where j.chatId = :chatId "
+            + "and j.userMessageId = :userMessageId")
+    Optional<AiJob> findByChatIdAndUserMessageIdForUpdate(
+            @Param("chatId") Long chatId,
+            @Param("userMessageId") Long userMessageId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select j from AiJob j "
+            + "where j.chatId = :chatId "
             + "and j.status in (com.ssafy._dollars.domain.chat.entity.AiJobStatus.REQUESTED, "
             + "com.ssafy._dollars.domain.chat.entity.AiJobStatus.PROCESSING)")
     Optional<AiJob> findActiveByChatIdForUpdate(@Param("chatId") Long chatId);

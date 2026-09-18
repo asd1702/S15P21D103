@@ -18,6 +18,7 @@ import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
 import com.ssafy._dollars.domain.chat.repository.OutboxEventRepository;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -36,12 +37,12 @@ import org.springframework.data.domain.SliceImpl;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.time.Clock;
-import java.time.ZoneOffset;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,6 +81,9 @@ class MessageServiceTest {
     @Mock
     AiResponseRequestedEventFactory aiResponseRequestedEventFactory;
 
+    @Mock
+    OrderApprovalService orderApprovalService;
+
     private MessageService messageService;
     private final Logger logger = (Logger) LoggerFactory.getLogger(MessageService.class);
     private ListAppender<ILoggingEvent> appender;
@@ -93,8 +97,12 @@ class MessageServiceTest {
                 outboxEventRepository,
                 aiContextSnapshotFactory,
                 aiResponseRequestedEventFactory,
-                Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+                Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC),
+                orderApprovalService
         );
+        lenient()
+                .when(orderApprovalService.findByMessageIds(any()))
+                .thenReturn(Map.of());
         appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);

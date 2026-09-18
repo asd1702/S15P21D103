@@ -14,6 +14,8 @@ import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
 import com.ssafy._dollars.domain.chat.repository.OutboxEventRepository;
+import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -27,13 +29,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -51,6 +54,7 @@ public class MessageService {
     private final AiContextSnapshotFactory aiContextSnapshotFactory;
     private final AiResponseRequestedEventFactory aiResponseRequestedEventFactory;
     private final Clock clock;
+    private final OrderApprovalService orderApprovalService;
 
     @Transactional
     public MessageResponse send(Long userId, Long chatId, String content) {
@@ -145,9 +149,9 @@ public class MessageService {
         long cursorId = cursor == null ? Long.MAX_VALUE : cursor;
         Slice<Message> slice = findMessages(chatId, cursorId, size);
 
-        List<MessageResponse> newestFirst = slice.getContent().stream()
+        List<MessageResponse> newestFirst = withApprovals(slice.getContent().stream()
                 .map(MessageResponse::from)
-                .toList();
+                .toList());
         Long nextCursor = slice.hasNext()
                 ? newestFirst.get(newestFirst.size() - 1).messageId()
                 : null;
@@ -156,6 +160,24 @@ public class MessageService {
         Collections.reverse(oldestFirst);
 
         return new MessagePageResponse(oldestFirst, nextCursor, slice.hasNext());
+    }
+
+    private List<MessageResponse> withApprovals(List<MessageResponse> messages) {
+        List<Long> messageIds = messages.stream()
+                .map(MessageResponse::messageId)
+                .toList();
+        Map<Long, OrderApprovalResponse> approvals = orderApprovalService.findByMessageIds(messageIds);
+
+        if (approvals.isEmpty()) {
+            return messages;
+        }
+
+        return messages.stream()
+                .map(message -> {
+                    OrderApprovalResponse approval = approvals.get(message.messageId());
+                    return approval == null ? message : message.withApproval(approval);
+                })
+                .toList();
     }
 
     private void verifyChatOwner(Long userId, Long chatId, String failedEvent) {

@@ -3,6 +3,7 @@ package com.ssafy._dollars.global.config;
 import com.ssafy._dollars.domain.auth.jwt.JwtAuthenticationFilter;
 import com.ssafy._dollars.global.security.JwtAccessDeniedHandler;
 import com.ssafy._dollars.global.security.JwtAuthenticationEntryPoint;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -68,6 +69,7 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(
                         auth -> auth
+                                .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                                 .requestMatchers(PUBLIC_URLS).permitAll()
                                 .anyRequest().authenticated()
                 )
