@@ -6,13 +6,14 @@ import com.ssafy._dollars.domain.chat.entity.MessageRole;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
 import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
@@ -49,8 +50,20 @@ class AiReplyServiceTest {
     @Mock
     SseEmitterRegistry sseEmitterRegistry;
 
-    @InjectMocks
-    AiReplyService aiReplyService;
+    @Mock
+    OrderApprovalService orderApprovalService;
+
+    private AiReplyService aiReplyService;
+
+    @BeforeEach
+    void setUp() {
+        aiReplyService = new AiReplyService(
+                chatRepository,
+                messageRepository,
+                sseEmitterRegistry,
+                orderApprovalService
+        );
+    }
 
     @Test
     @DisplayName("AI 답변을 ASSISTANT 메시지로 저장하고 SSE 로 전달한다")
