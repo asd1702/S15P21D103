@@ -478,10 +478,11 @@ export default function Chat() {
                             message.approval !== null &&
                             submittingApprovalIds.has(message.approval.approvalId)
                           }
-                          orderError={
+                          orderFailure={
                             message.approval === null
-                              ? ""
-                              : (orderErrors[message.approval.approvalId] ?? "")
+                              ? null
+                              : (orderErrors[message.approval.approvalId] ??
+                                null)
                           }
                           onConfirmOrder={submitOrder}
                         />

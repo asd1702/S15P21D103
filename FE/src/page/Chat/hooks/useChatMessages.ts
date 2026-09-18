@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "../../../api/apiClient";
 import { SERVER_EVENT } from "../../../api/eventStream";
 import { useServerEvent } from "../../../hooks/useServerEvent";
 import {
@@ -14,6 +15,11 @@ const LOAD_OLDER_FAILED_MESSAGE = "이전 대화를 불러오지 못했어요.";
 const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 확인해주세요.";
 const REPLY_TIMEOUT_MS = 60000;
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
+
+export interface OrderFailure {
+  message: string;
+  code: string;
+}
 
 export type MessageStatus = "sending" | "sent" | "failed";
 
@@ -98,7 +104,9 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [submittingApprovalIds, setSubmittingApprovalIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
-  const [orderErrors, setOrderErrors] = useState<Record<string, string>>({});
+  const [orderErrors, setOrderErrors] = useState<Record<string, OrderFailure>>(
+    {},
+  );
   const sendingRef = useRef(new Set<number>());
   const isLoadingOlderRef = useRef(false);
 
@@ -260,7 +268,8 @@ export const useChatMessages = (activeChatId: number | null) => {
             caught instanceof Error && caught.message
               ? caught.message
               : ORDER_FAILED_MESSAGE;
-          setOrderErrors((prev) => ({ ...prev, [approvalId]: message }));
+          const code = caught instanceof ApiError ? (caught.code ?? "") : "";
+          setOrderErrors((prev) => ({ ...prev, [approvalId]: { message, code } }));
         })
         .finally(() => {
           setSubmittingApprovalIds((prev) => {
