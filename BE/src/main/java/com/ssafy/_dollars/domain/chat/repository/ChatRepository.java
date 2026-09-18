@@ -38,6 +38,16 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
 
     @Transactional
     @Modifying
+    @Query("update Chat c set c.threadId = :threadId, c.updatedAt = :now "
+            + "where c.id = :chatId and c.deleted = false and c.threadId is null")
+    int bindThreadId(
+            @Param("chatId") Long chatId,
+            @Param("threadId") String threadId,
+            @Param("now") LocalDateTime now
+    );
+
+    @Transactional
+    @Modifying
     @Query("update Chat c set c.title = :title, c.updatedAt = :now "
             + "where c.id = :chatId and c.userId = :userId and c.deleted = false")
     int updateTitle(
