@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.graph.nodes.portfolio_narrative import PortfolioNarrativeError
 from app.graph.state import GraphState, PortfolioErrorCode
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ PORTFOLIO_ERROR_REPLIES: dict[PortfolioErrorCode, str] = {
     # MCP가 {"ok": false} 봉투로 돌려준 실패다. 사용자 문구는 MCP가 준 안전한
     # error.message를 그대로 쓰므로 이 값은 표시되지 않는 기본값이다.
     "TOOL_FAILED": "계좌 조회에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+    # 검증된 집계 수치는 이미 표시했으므로 설명만 빠졌다고 알린다.
+    "NARRATIVE_FAILED": "구성 설명을 만들지 못했습니다. 검증된 집계 결과만 보여드립니다.",
 }
 
 # langgraph의 노드 프로토콜과 build_graph의 주입 파라미터에 맞춰 느슨하게 둔다.
@@ -60,5 +63,24 @@ def guard_portfolio_entry(node: PortfolioNode) -> PortfolioNode:
             )
             return {"portfolio_intent": None, "portfolio_error": "INTENT_FAILED"}
         return {**result, "portfolio_error": None}
+
+    return guarded
+
+
+def guard_portfolio_narrative(node: PortfolioNode) -> PortfolioNode:
+    """정성 설명 실패 시 검증된 집계 결과를 보존하고 렌더링으로 진행한다."""
+
+    async def guarded(state: GraphState) -> dict[str, Any]:
+        if state.get("portfolio_error") is not None:
+            return {}
+        try:
+            return await _call(node, state)
+        except PortfolioNarrativeError:
+            logger.exception(
+                "portfolio node failed (node=%s, code=%s)",
+                getattr(node, "__name__", type(node).__name__),
+                "NARRATIVE_FAILED",
+            )
+            return {"portfolio_error": "NARRATIVE_FAILED", "portfolio_narrative": None}
 
     return guarded

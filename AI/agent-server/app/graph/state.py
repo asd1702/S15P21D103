@@ -431,7 +431,12 @@ PortfolioErrorCode = Literal[
     "TOOL_REQUIRED",
     "TOOL_MISMATCH",
     "TOOL_FAILED",
+    "NARRATIVE_FAILED",
 ]
+PortfolioBand = Literal["LOW", "MODERATE", "HIGH"]
+PortfolioResultDirection = Literal["PROFIT", "LOSS", "FLAT"]
+PortfolioSpread = Literal["ALL_PROFIT", "ALL_LOSS", "MIXED", "NONE"]
+PortfolioCaveat = Annotated[str, Field(min_length=1, max_length=300)]
 
 
 class PortfolioIntent(BaseModel):
@@ -453,6 +458,41 @@ class PortfolioIntent(BaseModel):
     symbol: str | None = Field(default=None, min_length=1)
 
 
+class PortfolioSignals(BaseModel):
+    """집계 결과에서 코드가 뽑은 구성 신호.
+
+    정성 설명 모델에는 이 라벨만 넘기고 금액·비중·수익률은 넘기지 않는다. 모델이
+    수치를 다시 쓰거나 계산할 입력 자체를 주지 않기 위해서다.
+
+    각 값은 MCP가 이미 계산한 수치 하나를 임계값과 비교하거나 개수를 센 결과이며,
+    비중·손익·수익률을 더하거나 빼서 만든 값은 없다.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    position_count_band: PortfolioBand
+    top_weight_band: PortfolioBand
+    heavy_position_band: PortfolioBand
+    cash_band: PortfolioBand
+    overall_result: PortfolioResultDirection
+    spread: PortfolioSpread
+    top_weight_name: str | None = Field(default=None, min_length=1)
+    top_gainer_name: str | None = Field(default=None, min_length=1)
+    top_loser_name: str | None = Field(default=None, min_length=1)
+
+
+class PortfolioNarrative(BaseModel):
+    """검증된 집계 신호만 근거로 생성한 포트폴리오 구성의 정성 설명."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    overview: str = Field(min_length=1, max_length=500)
+    concentration_comment: str | None = Field(default=None, min_length=1, max_length=300)
+    cash_comment: str | None = Field(default=None, min_length=1, max_length=300)
+    performance_comment: str | None = Field(default=None, min_length=1, max_length=300)
+    caveats: tuple[PortfolioCaveat, ...] = Field(min_length=1, max_length=3)
+
+
 class PortfolioState(TypedDict, total=False):
     """포트폴리오 하위 그래프가 GraphState에 추가로 기록하는 값.
 
@@ -462,6 +502,9 @@ class PortfolioState(TypedDict, total=False):
 
     portfolio_intent: PortfolioIntent | None
     portfolio_error: PortfolioErrorCode | None
+    portfolio_figures: str | None
+    portfolio_signals: PortfolioSignals | None
+    portfolio_narrative: PortfolioNarrative | None
 
 
 OrderIntentKind = Literal[

@@ -13,6 +13,7 @@ from mcp.types import Tool as MCPTool
 
 from app.graph.builder import build_graph
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
+from app.graph.nodes.portfolio_narrative import create_portfolio_narrative_node
 from app.graph.state import (
     OrderIntent,
     PortfolioIntent,
@@ -97,6 +98,8 @@ def test_graph_compiles_with_feature_nodes():
         "portfolio_tool_call",
         "portfolio_tools",
         "portfolio_result_guardrail",
+        "portfolio_narrative",
+        "portfolio_render",
         "insight_agent",
         "insight_tools",
         "capture_order_approval",
@@ -277,6 +280,45 @@ PORTFOLIO_ANALYSIS_DATA = {
 }
 
 
+def analysis_position(symbol: str, name: str, weight: float, rate: float) -> dict:
+    return {
+        "symbol": symbol,
+        "name": name,
+        "weight": weight,
+        "evalAmount": 420000,
+        "profitLoss": 70000,
+        "profitLossRate": rate,
+    }
+
+
+SAMSUNG_POSITION = analysis_position("005930", "삼성전자", 42.0, 20.0)
+HYNIX_POSITION = analysis_position("000660", "SK하이닉스", 30.0, -16.67)
+POPULATED_ANALYSIS_DATA = {
+    **PORTFOLIO_ANALYSIS_DATA,
+    "positions": [SAMSUNG_POSITION, HYNIX_POSITION],
+    "topGainer": SAMSUNG_POSITION,
+    "topLoser": HYNIX_POSITION,
+    "positionCount": 2,
+}
+NARRATIVE_PAYLOAD = {
+    "overview": "상위 종목 비중이 높은 구성으로 확인됩니다.",
+    "concentration_comment": "삼성전자에 쏠림이 두드러집니다.",
+    "cash_comment": "현금 보유는 중간 수준입니다.",
+    "performance_comment": "종목 간 성과 편차가 있습니다.",
+    "caveats": ["업종이나 상관관계는 반영하지 않습니다."],
+}
+
+
+def populated_portfolio_tools(calls: list[str]):
+    @tool
+    def analyze_portfolio() -> dict:
+        """서버에서 계산한 포트폴리오 집계를 조회한다."""
+        calls.append("analyze_portfolio")
+        return {"ok": True, "data": POPULATED_ANALYSIS_DATA}
+
+    return [analyze_portfolio]
+
+
 def forbid_agent_llm(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("포트폴리오 흐름은 agent LLM을 호출하면 안 된다")
@@ -447,6 +489,71 @@ async def test_unknown_portfolio_intent_stops_before_account_tool(monkeypatch):
     assert not any(
         isinstance(message, AIMessage) and message.tool_calls for message in result["messages"]
     )
+
+
+async def test_portfolio_analysis_appends_a_narrative_after_the_verified_figures(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+    captured: list = []
+
+    class FakeNarrativeModel:
+        async def ainvoke(self, messages):
+            captured.append(messages)
+            return NARRATIVE_PAYLOAD
+
+    intent = PortfolioIntent(kind="ANALYSIS", origin_utterance="포트폴리오 분석해줘")
+    graph = build_graph(
+        populated_portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+        portfolio_narrative=create_portfolio_narrative_node(FakeNarrativeModel()),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="포트폴리오 분석해줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    reply = result["messages"][-1].text
+    assert calls == ["analyze_portfolio"]
+    # 정성 설명을 붙여도 계좌 Tool은 한 번만 호출한다.
+    assert len(captured) == 1
+    assert reply.startswith("총 평가금액: 1,000,000원")
+    assert "삼성전자(005930): 비중 42.0%" in reply
+    assert "구성 요약" in reply
+    assert "삼성전자에 쏠림이 두드러집니다." in reply
+    assert "- 업종이나 상관관계는 반영하지 않습니다." in reply
+    assert result["portfolio_error"] is None
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_portfolio_narrative_failure_still_shows_the_verified_figures(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+
+    class BrokenNarrativeModel:
+        async def ainvoke(self, messages):
+            # 계약을 벗어난 구조화 출력이다.
+            return {"overview": "설명"}
+
+    intent = PortfolioIntent(kind="ANALYSIS", origin_utterance="포트폴리오 분석해줘")
+    graph = build_graph(
+        populated_portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+        portfolio_narrative=create_portfolio_narrative_node(BrokenNarrativeModel()),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="포트폴리오 분석해줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    reply = result["messages"][-1].text
+    assert reply.startswith("총 평가금액: 1,000,000원")
+    assert PORTFOLIO_ERROR_REPLIES["NARRATIVE_FAILED"] in reply
+    assert result["portfolio_error"] == "NARRATIVE_FAILED"
+    assert_tool_calls_are_answered(result["messages"])
 
 
 async def test_portfolio_intent_failure_answers_without_reaching_an_account_tool(monkeypatch):

@@ -15,7 +15,14 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.clients.mcp import PORTFOLIO_INTENT_TOOL_NAME
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.nodes.portfolio_guardrail import UNKNOWN_PORTFOLIO_REPLY
-from app.graph.state import GraphState, PortfolioErrorCode, PortfolioIntent
+from app.graph.nodes.portfolio_signals import extract_portfolio_signals
+from app.graph.state import (
+    GraphState,
+    PortfolioErrorCode,
+    PortfolioIntent,
+    PortfolioNarrative,
+    PortfolioSignals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +71,11 @@ REQUIRED_NUMERIC_FIELDS: dict[str, set[str]] = {
 
 @dataclass(frozen=True)
 class PortfolioRenderResult:
-    """사용자에게 보낼 문구와, 로그·상태에 남길 실패 원인."""
+    """표시할 수치 문구와, 로그·상태에 남길 실패 원인 및 구성 신호."""
 
     reply: str
     error: PortfolioErrorCode | None = None
+    signals: PortfolioSignals | None = None
 
 
 class PortfolioResultError(RuntimeError):
@@ -291,13 +299,63 @@ def render_portfolio_tool_result(state: GraphState) -> PortfolioRenderResult:
             "portfolio tool result rejected (kind=%s, code=%s)", intent.kind, exc.code
         )
         return PortfolioRenderResult(exc.reply, exc.code)
-    return PortfolioRenderResult(reply)
+    signals = extract_portfolio_signals(data) if intent.kind == "ANALYSIS" else None
+    return PortfolioRenderResult(reply, signals=signals)
 
 
 async def portfolio_result_guardrail_node(state: GraphState) -> dict[str, Any]:
-    """Tool 결과를 재계산 없이 사용자 응답으로 변환한다."""
+    """Tool 결과를 검증해 표시할 수치와 구성 신호만 남긴다.
+
+    사용자 응답은 정성 설명 단계까지 끝난 뒤 portfolio_render_node가 만든다.
+    """
     result = render_portfolio_tool_result(state)
     return {
-        "messages": [AIMessage(content=result.reply)],
+        "portfolio_figures": result.reply,
         "portfolio_error": result.error,
+        "portfolio_signals": result.signals,
+        # 체크포인터에 남은 이전 턴의 설명을 이번 응답에 재사용하지 않는다.
+        "portfolio_narrative": None,
     }
+
+
+def should_explain_portfolio(state: GraphState) -> bool:
+    """검증을 통과한 포트폴리오 집계에만 정성 설명 모델을 붙인다."""
+    return state.get("portfolio_error") is None and state.get("portfolio_signals") is not None
+
+
+def _narrative_lines(narrative: PortfolioNarrative) -> list[str]:
+    lines = ["", "구성 요약", narrative.overview]
+    for heading, comment in (
+        ("집중도", narrative.concentration_comment),
+        ("현금", narrative.cash_comment),
+        ("성과 편차", narrative.performance_comment),
+    ):
+        if comment is not None:
+            lines.extend(["", heading, comment])
+    lines.extend(["", "참고"])
+    lines.extend(f"- {caveat}" for caveat in narrative.caveats)
+    return lines
+
+
+def render_portfolio_reply(state: GraphState) -> str:
+    """검증된 수치를 먼저 보여주고 정성 설명을 뒤에 붙인다."""
+    figures = state.get("portfolio_figures")
+    error = state.get("portfolio_error")
+    if figures is None:
+        return PORTFOLIO_ERROR_REPLIES["TOOL_REQUIRED"]
+    if error is not None and error != "NARRATIVE_FAILED":
+        # 검증에 실패한 결과는 figures 자리에 이미 안내 문구가 들어 있다.
+        return figures
+
+    lines = [figures]
+    narrative = state.get("portfolio_narrative")
+    if narrative is not None:
+        lines.extend(_narrative_lines(narrative))
+    elif error == "NARRATIVE_FAILED":
+        lines.extend(["", PORTFOLIO_ERROR_REPLIES["NARRATIVE_FAILED"]])
+    return "\n".join(lines)
+
+
+async def portfolio_render_node(state: GraphState) -> dict[str, list[AIMessage]]:
+    """검증된 수치와 정성 설명을 하나의 사용자 응답으로 합친다."""
+    return {"messages": [AIMessage(content=render_portfolio_reply(state))]}

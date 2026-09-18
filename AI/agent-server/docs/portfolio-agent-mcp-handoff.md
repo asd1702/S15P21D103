@@ -25,7 +25,11 @@ router
          → portfolio_tool_call (Intent에 대응하는 Tool 호출을 코드로 생성)
            → portfolio_tools (MCP Tool 한 번 실행)
              → portfolio_result_guardrail
-               → Tool 이름·필드·타입 검증 후 MCP 숫자를 재계산 없이 표시 → 종료
+                  Tool 이름·필드·타입 검증, 표시할 수치 확정, 구성 신호 추출
+               ├─ ANALYSIS + 보유 종목 있음
+               │    → portfolio_narrative (구성 신호만으로 정성 설명 생성)
+               │      → portfolio_render → 종료
+               └─ 그 외 → portfolio_render → 종료
 ```
 
 Intent와 Tool의 대응 관계는 다음과 같다.
@@ -56,9 +60,36 @@ MCP 파트에서 장애를 추적할 때는 다음 코드로 원인을 구분할
 | `TOOL_REQUIRED` | Tool 결과의 필드 누락, 타입 불일치 또는 파싱 실패 | Agent 안내 문구 |
 | `TOOL_MISMATCH` | 요청한 Intent와 다른 Tool의 결과가 도착 | Agent 안내 문구 |
 | `TOOL_FAILED` | MCP가 `{"ok": false}` 봉투로 실패를 반환 | MCP의 `error.message` |
+| `NARRATIVE_FAILED` | 정성 설명 생성 실패 | 검증된 수치 + 설명 누락 안내 |
 
 `TOOL_FAILED`만 MCP가 보낸 문구를 그대로 사용자에게 전달하므로, `error.message`에
-계좌번호·토큰·원본 증권사 응답이 섞이면 그대로 노출된다.
+계좌번호·토큰·원본 증권사 응답이 섞이면 그대로 노출된다. `NARRATIVE_FAILED`는 검증된
+수치를 이미 표시한 뒤이므로 설명만 빼고 결과는 그대로 보여준다.
+
+### 2.1 ANALYSIS 정성 설명
+
+`analyze_portfolio` 결과가 검증을 통과하고 보유 종목이 있으면, 집계 수치 뒤에 구성에 대한
+정성 설명을 덧붙인다. MCP를 한 번 더 호출하지 않으며 같은 응답만 재사용한다.
+
+설명 모델에는 금액·비중·수익률을 넘기지 않고, 코드가 뽑은 라벨만 넘긴다.
+
+| 신호 | 산출 방식 |
+| --- | --- |
+| `position_count_band` | `positions` 개수를 임계값과 비교 |
+| `top_weight_band` | 최대 `weight` 하나를 임계값과 비교 |
+| `heavy_position_band` | `weight`가 기준 이상인 종목 **개수**를 셈 |
+| `cash_band` | `cashRatio`를 임계값과 비교 |
+| `overall_result` | `totalProfitLoss`의 **부호** |
+| `spread` | `topGainer`·`topLoser`의 `profitLossRate` **부호** |
+
+모두 MCP가 계산해 둔 값 하나를 비교하거나 개수를 센 결과이며, 비중·손익·수익률을 더하거나
+빼서 만든 값은 없다. 따라서 §2의 "합산·차감·곱셈·나눗셈·반올림을 하지 않는다"가 그대로
+유지된다. 상위 두 종목 비중 합이나 최고·최저 수익률 격차는 덧셈·뺄셈이 필요하므로 쓰지
+않았고, 대신 개수와 부호로 같은 성질을 표현한다.
+
+업종·섹터·상관관계는 `analyze_portfolio` 응답에 없으므로 설명에 포함하지 않는다. 섹터
+쏠림(예: 반도체 종목 둘이 합쳐 큰 비중)은 현재 구조로 감지할 수 없다. 필요해지면 MCP가
+섹터 비중이나 집중도 지표를 함께 반환해야 한다.
 
 ## 3. MCP 담당자 전달사항
 
