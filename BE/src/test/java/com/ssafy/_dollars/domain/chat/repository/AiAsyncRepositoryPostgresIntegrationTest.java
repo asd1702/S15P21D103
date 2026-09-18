@@ -9,6 +9,11 @@ import java.util.List;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ssafy._dollars.domain.chat.constant.AiEventProducers;
+import com.ssafy._dollars.domain.chat.constant.AiEventTypes;
+import com.ssafy._dollars.domain.chat.constant.AiKafkaTopics;
+import com.ssafy._dollars.domain.chat.constant.AiJobTerminalCodes;
 import com.ssafy._dollars.domain.chat.entity.AiJob;
 import com.ssafy._dollars.domain.chat.entity.AiJobEvent;
 import com.ssafy._dollars.domain.chat.entity.AiJobStatus;
@@ -94,7 +99,7 @@ class AiAsyncRepositoryPostgresIntegrationTest {
         assertThatThrownBy(() -> aiJobRepository.saveAndFlush(second))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
-        first.fail("AI_JOB_TIMEOUT", NOW.plusMinutes(1));
+        first.fail(AiJobTerminalCodes.AI_JOB_TIMEOUT, NOW.plusMinutes(1));
         aiJobRepository.saveAndFlush(first);
 
         AiJob afterTerminal = AiJob.requested(
@@ -119,9 +124,9 @@ class AiAsyncRepositoryPostgresIntegrationTest {
         AiJobEvent event = AiJobEvent.builder()
                 .eventId(eventId)
                 .aiJobId(job.getAiJobId())
-                .eventType("AI_JOB_REQUESTED")
+                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
                 .eventVersion((short) 1)
-                .producer("BACKEND")
+                .producer(AiEventProducers.BACKEND)
                 .payload(JsonNodeFactory.instance.objectNode().put("promptLength", 5))
                 .occurredAt(NOW)
                 .recordedAt(NOW)
@@ -138,9 +143,9 @@ class AiAsyncRepositoryPostgresIntegrationTest {
         AiJobEvent duplicate = AiJobEvent.builder()
                 .eventId(eventId)
                 .aiJobId(job.getAiJobId())
-                .eventType("AI_JOB_REQUESTED")
+                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
                 .eventVersion((short) 1)
-                .producer("BACKEND")
+                .producer(AiEventProducers.BACKEND)
                 .payload(JsonNodeFactory.instance.objectNode())
                 .occurredAt(NOW)
                 .recordedAt(NOW)
@@ -153,15 +158,22 @@ class AiAsyncRepositoryPostgresIntegrationTest {
     void persistsOutboxStateTransitionsAndJsonEnvelope() {
         UUID eventId = UUID.randomUUID();
         outboxEventIds.add(eventId);
+        ObjectNode eventBody = JsonNodeFactory.instance.objectNode()
+                .put("eventId", eventId.toString())
+                .put("eventType", AiEventTypes.AI_RESPONSE_REQUESTED)
+                .put("eventVersion", 1)
+                .put("producer", AiEventProducers.BACKEND)
+                .put("chatId", chatId)
+                .put("aiJobId", 1L);
         OutboxEvent outbox = OutboxEvent.builder()
                 .eventId(eventId)
                 .aggregateType("AI_JOB")
                 .aggregateId(1L)
-                .topic("ai.response.requested")
+                .topic(AiKafkaTopics.REQUEST)
                 .messageKey("1")
-                .eventType("AI_RESPONSE_REQUESTED")
+                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
                 .eventVersion((short) 1)
-                .eventBody(JsonNodeFactory.instance.objectNode().put("chatId", chatId))
+                .eventBody(eventBody)
                 .availableAt(NOW)
                 .build();
 

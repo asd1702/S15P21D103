@@ -141,6 +141,8 @@ public class OutboxEvent {
     }
 
     public void claim(String workerId, LocalDateTime lockUntil) {
+        // TODO PART 3: reclaim expired PUBLISHING rows atomically in the
+        // bounded FOR UPDATE SKIP LOCKED claim flow.
         requireStatus(OutboxEventStatus.PENDING);
         if (workerId == null || workerId.isBlank() || lockUntil == null) {
             throw new IllegalArgumentException("workerId and lockUntil are required");

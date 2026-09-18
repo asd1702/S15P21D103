@@ -7,6 +7,9 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.ssafy._dollars.domain.chat.constant.AiEventProducers;
+import com.ssafy._dollars.domain.chat.constant.AiEventTypes;
+import com.ssafy._dollars.domain.chat.constant.AiKafkaTopics;
 
 import org.junit.jupiter.api.Test;
 
@@ -48,11 +51,14 @@ class OutboxEventTest {
                 .eventId(UUID.randomUUID())
                 .aggregateType("AI_JOB")
                 .aggregateId(10L)
-                .topic("ai.response.requested")
+                .topic(AiKafkaTopics.REQUEST)
                 .messageKey("10")
-                .eventType("AI_RESPONSE_REQUESTED")
+                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
                 .eventVersion((short) 1)
-                .eventBody(JsonNodeFactory.instance.objectNode().put("aiJobId", 10L))
+                .eventBody(JsonNodeFactory.instance.objectNode()
+                        .put("eventType", AiEventTypes.AI_RESPONSE_REQUESTED)
+                        .put("producer", AiEventProducers.BACKEND)
+                        .put("aiJobId", 10L))
                 .availableAt(NOW)
                 .build();
     }

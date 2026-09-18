@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import com.ssafy._dollars.domain.chat.constant.AiJobTerminalCodes;
+
 import org.junit.jupiter.api.Test;
 
 class AiJobTest {
@@ -29,12 +31,12 @@ class AiJobTest {
     @Test
     void rejectsTransitionsFromTerminalState() {
         AiJob job = AiJob.requested(10L, 20L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
-        job.fail("AI_JOB_TIMEOUT", NOW.plusMinutes(1));
+        job.fail(AiJobTerminalCodes.AI_JOB_TIMEOUT, NOW.plusMinutes(1));
 
         assertThatIllegalStateException()
                 .isThrownBy(() -> job.markProcessing(NOW.plusMinutes(2)));
         assertThatIllegalStateException()
-                .isThrownBy(() -> job.cancel("USER_CANCELLED", NOW.plusMinutes(2)));
+                .isThrownBy(() -> job.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusMinutes(2)));
     }
 
     @Test
