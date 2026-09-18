@@ -1,8 +1,10 @@
 import { Fragment, useCallback, useState } from "react";
 import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
 import logo from "../../../assets/logo.svg";
+import { SERVER_EVENT } from "../../../api/eventStream";
 import { useInfiniteScroll } from "../../../hooks/useInfiniteScroll";
 import { useLogout } from "../../../hooks/useLogout";
+import { useServerEvent } from "../../../hooks/useServerEvent";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
@@ -114,6 +116,7 @@ export default function Chat() {
     send,
     resend,
     isAwaitingReply,
+    replyError,
   } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
   const {
@@ -137,6 +140,8 @@ export default function Chat() {
     rootRef: messagesRef,
     onLoadMore: loadOlder,
   });
+
+  useServerEvent(SERVER_EVENT.RECONNECTED, retryMessages);
 
   const activeRoom = rooms.find((room) => room.chatId === activeChatId);
 
@@ -488,6 +493,19 @@ export default function Chat() {
                     <span className={style.pendingText}>
                       답변을 준비하고 있어요
                     </span>
+                  </div>
+                )}
+
+                {replyError && (
+                  <div className={style.conversationError} role="alert">
+                    <span>{replyError}</span>
+                    <button
+                      type="button"
+                      className={style.inlineRetry}
+                      onClick={retryMessages}
+                    >
+                      다시 불러오기
+                    </button>
                   </div>
                 )}
               </div>
