@@ -6,10 +6,18 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ssafy._dollars.domain.chat.dto.response.MessagePageResponse;
 import com.ssafy._dollars.domain.chat.dto.response.MessageResponse;
+import com.ssafy._dollars.domain.chat.ai.AiContextSnapshot;
+import com.ssafy._dollars.domain.chat.ai.AiContextSnapshotFactory;
+import com.ssafy._dollars.domain.chat.ai.AiResponseRequestedEventFactory;
+import com.ssafy._dollars.domain.chat.entity.AiJob;
+import com.ssafy._dollars.domain.chat.entity.Chat;
 import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
+import com.ssafy._dollars.domain.chat.entity.OutboxEvent;
+import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.chat.repository.OutboxEventRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -31,6 +39,9 @@ import org.springframework.transaction.CannotCreateTransactionException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,6 +51,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,6 +60,7 @@ class MessageServiceTest {
     private static final Long USER_ID = 1L;
     private static final Long CHAT_ID = 10L;
     private static final String CONTENT = "내 계좌 123-456 으로 삼성전자 5주 매수해줘";
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 9, 18, 4, 30);
 
     @Mock
     ChatRepository chatRepository;
@@ -55,13 +68,33 @@ class MessageServiceTest {
     @Mock
     MessageRepository messageRepository;
 
+    @Mock
+    AiJobRepository aiJobRepository;
+
+    @Mock
+    OutboxEventRepository outboxEventRepository;
+
+    @Mock
+    AiContextSnapshotFactory aiContextSnapshotFactory;
+
+    @Mock
+    AiResponseRequestedEventFactory aiResponseRequestedEventFactory;
+
     private MessageService messageService;
     private final Logger logger = (Logger) LoggerFactory.getLogger(MessageService.class);
     private ListAppender<ILoggingEvent> appender;
 
     @BeforeEach
     void setUp() {
-        messageService = new MessageService(chatRepository, messageRepository);
+        messageService = new MessageService(
+                chatRepository,
+                messageRepository,
+                aiJobRepository,
+                outboxEventRepository,
+                aiContextSnapshotFactory,
+                aiResponseRequestedEventFactory,
+                Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC)
+        );
         appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -82,7 +115,7 @@ class MessageServiceTest {
         MessageResponse response = messageService.send(USER_ID, CHAT_ID, CONTENT);
 
         ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
-        verify(messageRepository).saveAndFlush(captor.capture());
+        verify(messageRepository).save(captor.capture());
         assertThat(captor.getValue().getChatId()).isEqualTo(CHAT_ID);
         assertThat(captor.getValue().getRole()).isEqualTo(MessageRole.USER);
         assertThat(captor.getValue().getContent()).isEqualTo(CONTENT);
@@ -90,6 +123,9 @@ class MessageServiceTest {
         assertThat(response.messageId()).isEqualTo(100L);
         assertThat(response.chatId()).isEqualTo(CHAT_ID);
         assertThat(response.role()).isEqualTo(MessageRole.USER);
+        verify(chatRepository, never()).existsByIdAndUserIdAndDeletedFalse(CHAT_ID, USER_ID);
+        verify(aiJobRepository).findActiveByChatIdForUpdate(CHAT_ID);
+        verify(outboxEventRepository).save(any(OutboxEvent.class));
     }
 
     @Test
@@ -120,7 +156,7 @@ class MessageServiceTest {
                         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND)
                 );
 
-        verify(messageRepository, never()).saveAndFlush(any(Message.class));
+        verify(messageRepository, never()).save(any(Message.class));
         ILoggingEvent event = singleEvent();
         assertThat(event.getLevel()).isEqualTo(Level.WARN);
         assertThat(keyValues(event))
@@ -132,7 +168,7 @@ class MessageServiceTest {
     @Test
     @DisplayName("방 확인 중 DB 연결 실패면 SERVICE_UNAVAILABLE 로 바꾸고 ERROR 로그를 남긴다")
     void mapsOwnershipCheckFailureToServiceUnavailable() {
-        given(chatRepository.existsByIdAndUserIdAndDeletedFalse(CHAT_ID, USER_ID))
+        given(chatRepository.findOwnedActiveByIdForUpdate(CHAT_ID, USER_ID))
                 .willThrow(new CannotCreateTransactionException("could not open connection"));
 
         assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT))
@@ -153,7 +189,7 @@ class MessageServiceTest {
     @DisplayName("저장 중 그 밖의 DB 오류면 INTERNAL_ERROR 로 바꾸고 ERROR 로그를 남긴다")
     void mapsSaveFailureToInternalError() {
         givenChatOwned(true);
-        given(messageRepository.saveAndFlush(any(Message.class)))
+        given(messageRepository.save(any(Message.class)))
                 .willThrow(new InvalidDataAccessResourceUsageException("bad grammar"));
 
         assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT))
@@ -240,15 +276,38 @@ class MessageServiceTest {
     }
 
     private void givenChatOwned(boolean owned) {
-        given(chatRepository.existsByIdAndUserIdAndDeletedFalse(CHAT_ID, USER_ID)).willReturn(owned);
+        lenient().when(chatRepository.existsByIdAndUserIdAndDeletedFalse(CHAT_ID, USER_ID)).thenReturn(owned);
+        if (owned) {
+            Chat chat = Chat.builder().userId(USER_ID).title("test").build();
+            ReflectionTestUtils.setField(chat, "id", CHAT_ID);
+            lenient().when(chatRepository.findOwnedActiveByIdForUpdate(CHAT_ID, USER_ID))
+                    .thenReturn(Optional.of(chat));
+        } else {
+            lenient().when(chatRepository.findOwnedActiveByIdForUpdate(CHAT_ID, USER_ID))
+                    .thenReturn(Optional.empty());
+        }
     }
 
     private void givenSavedWithId(Long messageId) {
-        given(messageRepository.saveAndFlush(any(Message.class))).willAnswer(invocation -> {
+        given(aiJobRepository.findActiveByChatIdForUpdate(CHAT_ID)).willReturn(Optional.empty());
+        given(aiContextSnapshotFactory.create(eq(CHAT_ID), any(Message.class)))
+                .willReturn(new AiContextSnapshot(null, List.of(), null));
+        given(messageRepository.save(any(Message.class))).willAnswer(invocation -> {
             Message message = invocation.getArgument(0);
             ReflectionTestUtils.setField(message, "id", messageId);
             return message;
         });
+        given(aiJobRepository.save(any(AiJob.class))).willAnswer(invocation -> {
+            AiJob job = invocation.getArgument(0);
+            ReflectionTestUtils.setField(job, "aiJobId", 200L);
+            return job;
+        });
+        given(aiResponseRequestedEventFactory.create(
+                any(), any(AiJob.class), eq(USER_ID), any(Message.class),
+                any(AiContextSnapshot.class), any(LocalDateTime.class), any(LocalDateTime.class)
+        )).willReturn(org.mockito.Mockito.mock(OutboxEvent.class));
+        given(outboxEventRepository.save(any(OutboxEvent.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
     }
 
     private static Message message(Long messageId, String content) {

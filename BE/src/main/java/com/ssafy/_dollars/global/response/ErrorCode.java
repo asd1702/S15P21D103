@@ -19,6 +19,8 @@ public enum ErrorCode {
     ACCOUNT_ALREADY_CONNECTED(HttpStatus.CONFLICT, "이미 연결된 계좌가 있습니다."),
     ACCOUNT_CONNECTION_IN_PROGRESS(HttpStatus.CONFLICT, "계좌 연동이 진행 중입니다."),
     ACCOUNT_OPERATION_IN_PROGRESS(HttpStatus.CONFLICT, "계좌 관련 작업이 진행 중입니다."),
+    CHAT_AI_JOB_IN_PROGRESS(HttpStatus.CONFLICT, "현재 대화에서 AI 응답 작업이 진행 중입니다."),
+    AI_CONTEXT_TOO_LARGE(HttpStatus.BAD_REQUEST, "AI 요청 컨텍스트가 너무 큽니다."),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해주세요."),
     TOKEN_REFRESH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "토큰을 조회할 수 없습니다. 잠시 후 다시 시도해주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다."),
