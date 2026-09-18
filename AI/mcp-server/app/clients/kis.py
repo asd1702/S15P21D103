@@ -150,9 +150,16 @@ TR_CCLD_RECENT = "TTTC0081R"
 TR_CCLD_OLD = "CTSC9215R"
 CCLD_SPLIT_DAYS = 90
 
-# 💰 레이트리밋은 HTTP 429 가 아니라 **500 + msg_cd=EGW00201** 로 온다.
+# 💰 레이트리밋은 HTTP 429 가 아니라 **500 + msg_cd** 로 온다.
 # 상태 코드만 보면 UPSTREAM_ERROR(재시도 불가)로 잘못 매핑된다.
-MSG_RATE_LIMITED = "EGW00201"
+#
+# 💰 **코드가 하나가 아니다.** 같은 "초당 거래건수 초과"를 KIS 가 다른 코드로 보낸다.
+# EGW00215 는 실연동 중 inquire-balance 2연타로 실측했다 (2026-09-18) — 하나만
+# 보고 있어서 사용자에게 "증권사 시스템 문제"로 보이고 재시도 안내가 나가지 않았다.
+#   EGW00201  초당 거래건수를 초과하였습니다
+#   EGW00215  원장에서 허용 가능한 초당 거래건수를 초과하였습니다
+#   EGW00133  거래건수 초과 (토큰 발급 경로에서 관측)
+MSG_RATE_LIMITED = frozenset({"EGW00201", "EGW00215", "EGW00133"})
 
 _http: httpx.AsyncClient | None = None
 
@@ -250,6 +257,31 @@ class LiveKisClient:
         return {"CANO": self._cred.cano, "ACNT_PRDT_CD": self._cred.acnt_prdt_cd}
 
     async def _get(self, path: str, params: dict[str, str], tr_id: str) -> dict[str, Any]:
+        """💰 레이트리밋이면 **한 번만** 즉시 다시 부른다.
+
+        2026-09-18 실측 — `EGW00215` 는 우리 호출 속도와 무관하게 산발적으로 난다.
+        간격 없이 5연타는 전부 통과했는데 1.5초 간격에서 절반이 실패했다. 호출을
+        늦춰도 나아지지 않으므로 간격 제어는 답이 아니다. 대신 **즉시 재시도가
+        통한다** — 실패 응답이 73ms 로 빨리 오고, 바로 다시 부르면 성공했다.
+
+        🔒 **조회만 재시도한다.** 주문은 접수 여부를 알 수 없어 재시도가 중복 체결로
+        이어지는데, 이 클라이언트에는 주문 경로 자체가 없다(조회 9종). 주문을 여기에
+        추가하는 순간 이 재시도가 위험해지므로, 그때는 이 메서드를 나눠야 한다.
+
+        💰 **1회로 끝낸다.** 진짜 초당 제한(`EGW00201`)일 수도 있어 계속 두드리면
+        상황을 악화시킨다. 예산도 이유다 — agent 가 MCP 호출에 8초를 건다
+        (`mcp_timeout_seconds`). 재시도 대상이 **타임아웃이 아니라 빠른 실패 응답**
+        이라 비용이 작지만, 무한이면 그 전제가 깨진다.
+        """
+        try:
+            return await self._get_once(path, params, tr_id)
+        except ToolError as first:
+            if first.code is not ErrorCode.RATE_LIMITED:
+                raise
+        logger.info("KIS 레이트리밋 재시도", extra={"trId": tr_id})
+        return await self._get_once(path, params, tr_id)
+
+    async def _get_once(self, path: str, params: dict[str, str], tr_id: str) -> dict[str, Any]:
         started = time.perf_counter()
         try:
             res = await _http_client().get(path, params=params, headers=self._headers(tr_id))
@@ -275,7 +307,7 @@ class LiveKisClient:
 
         msg_cd = str(body.get("msg_cd") or "")
         # 💰 레이트리밋 판정이 상태 코드보다 **먼저**다. 500 으로 오기 때문이다.
-        if msg_cd == MSG_RATE_LIMITED:
+        if msg_cd in MSG_RATE_LIMITED:
             raise ToolError(ErrorCode.RATE_LIMITED)
         if res.status_code == 401:
             # 토큰 갱신은 Java 몫이다. MCP 는 발급할 수 없다.
