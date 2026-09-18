@@ -124,10 +124,11 @@ class AiAsyncRepositoryPostgresIntegrationTest {
         AiJobEvent event = AiJobEvent.builder()
                 .eventId(eventId)
                 .aiJobId(job.getAiJobId())
-                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
+                .eventType(AiEventTypes.AI_JOB_TIMED_OUT)
                 .eventVersion((short) 1)
                 .producer(AiEventProducers.BACKEND)
-                .payload(JsonNodeFactory.instance.objectNode().put("promptLength", 5))
+                .payload(JsonNodeFactory.instance.objectNode()
+                        .put("terminalCode", AiJobTerminalCodes.AI_JOB_TIMEOUT))
                 .occurredAt(NOW)
                 .recordedAt(NOW)
                 .build();
@@ -137,13 +138,14 @@ class AiAsyncRepositoryPostgresIntegrationTest {
 
         assertThat(reloaded.getExecutionId()).isNull();
         assertThat(reloaded.getSequenceNo()).isNull();
-        assertThat(reloaded.getPayload().get("promptLength").asInt()).isEqualTo(5);
+        assertThat(reloaded.getPayload().get("terminalCode").asText())
+                .isEqualTo(AiJobTerminalCodes.AI_JOB_TIMEOUT);
         assertThat(aiJobEventRepository.existsByEventId(eventId)).isTrue();
 
         AiJobEvent duplicate = AiJobEvent.builder()
                 .eventId(eventId)
                 .aiJobId(job.getAiJobId())
-                .eventType(AiEventTypes.AI_RESPONSE_REQUESTED)
+                .eventType(AiEventTypes.AI_JOB_TIMED_OUT)
                 .eventVersion((short) 1)
                 .producer(AiEventProducers.BACKEND)
                 .payload(JsonNodeFactory.instance.objectNode())
