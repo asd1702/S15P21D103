@@ -1,0 +1,186 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import type { OrderApproval } from "../../api/chatApi";
+import style from "./OrderApprovalCard.module.css";
+
+interface OrderApprovalCardProps {
+  approval: OrderApproval;
+  isSubmitting: boolean;
+  error: string;
+  onConfirm: (approvalId: string) => void;
+}
+
+const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
+
+const remainingLabel = (milliseconds: number) => {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+
+  return `${minutes}분 ${String(seconds).padStart(2, "0")}초 뒤 만료`;
+};
+
+const useRemaining = (expiresAt: string, active: boolean) => {
+  const deadline = useMemo(() => new Date(expiresAt).getTime(), [expiresAt]);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+
+  return deadline - now;
+};
+
+export default function OrderApprovalCard({
+  approval,
+  isSubmitting,
+  error,
+  onConfirm,
+}: OrderApprovalCardProps) {
+  const remaining = useRemaining(approval.expiresAt, approval.status === "READY");
+  const isExpired = approval.status === "EXPIRED" || remaining <= 0;
+  const isReady = approval.status === "READY" && !isExpired;
+  const isBuy = approval.side === "BUY";
+  const amountLabel = approval.isEstimate ? "예상 주문금액" : "주문금액";
+
+  const statusNotice = () => {
+    if (isSubmitting) {
+      return "주문을 전송하고 있어요.";
+    }
+
+    switch (approval.status) {
+      case "SUBMITTED":
+        return "주문을 전송했어요. 체결을 기다리는 중이에요.";
+      case "PARTIALLY_FILLED":
+        return `${approval.qty}주 중 ${approval.filledQty ?? 0}주 체결됐어요.`;
+      case "FILLED":
+        return approval.filledPrice
+          ? `${approval.qty}주 체결 완료 · ${won(approval.filledPrice * approval.qty)}`
+          : `${approval.qty}주 체결 완료`;
+      case "REJECTED":
+        return approval.reason ?? "주문이 거부됐어요.";
+      case "CANCELED":
+        return "주문이 취소됐어요.";
+      case "SUPERSEDED":
+        return "새 주문으로 대체됐어요.";
+      default:
+        return isExpired ? "만료되었어요. 다시 요청해 주세요." : "";
+    }
+  };
+
+  const notice = statusNotice();
+
+  return (
+    <div
+      className={`${style.card} ${approval.status === "SUPERSEDED" ? style.faded : ""}`}
+    >
+      <div className={style.header}>
+        <div className={style.stock}>
+          <span className={style.name}>{approval.name}</span>
+          <span className={style.symbol}>{approval.symbol}</span>
+        </div>
+        <div className={style.headerRight}>
+          <span
+            className={`${style.envBadge} ${approval.env === "real" ? style.envReal : ""}`}
+          >
+            {approval.env === "real" ? "실전투자" : "모의투자"}
+          </span>
+          {approval.referencePrice !== null && (
+            <span className={style.referencePrice}>
+              {won(approval.referencePrice)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <dl className={style.summary}>
+        <div className={style.summaryItem}>
+          <dt>구분</dt>
+          <dd className={isBuy ? style.buy : style.sell}>
+            {isBuy ? "매수" : "매도"}
+            <span className={style.orderType}>
+              {approval.orderType === "LIMIT" ? "지정가" : "시장가"}
+            </span>
+          </dd>
+        </div>
+        <div className={style.summaryItem}>
+          <dt>수량</dt>
+          <dd>
+            {approval.qty}주
+            {approval.isFullSell && (
+              <span className={style.fullSell}>보유 전량</span>
+            )}
+          </dd>
+        </div>
+        <div className={style.summaryItem}>
+          <dt>{amountLabel}</dt>
+          <dd>{won(approval.estimatedAmount)}</dd>
+        </div>
+      </dl>
+
+      {approval.orderType === "LIMIT" && approval.price !== null && (
+        <p className={style.detail}>주문 가격 {won(approval.price)}</p>
+      )}
+
+      {approval.worstCaseAmount !== null && (
+        <p className={style.detail}>
+          {isBuy
+            ? `최대 ${won(approval.worstCaseAmount)}까지 사용될 수 있어요.`
+            : `최소 ${won(approval.worstCaseAmount)}을 받게 될 수 있어요.`}
+        </p>
+      )}
+
+      {approval.profitLoss !== null && (
+        <p className={style.detail}>
+          예상 손익{" "}
+          <span className={approval.profitLoss >= 0 ? style.plus : style.minus}>
+            {approval.profitLoss >= 0 ? "+" : ""}
+            {won(approval.profitLoss)}
+            {approval.profitLossRate !== null &&
+              ` (${approval.profitLossRate > 0 ? "+" : ""}${approval.profitLossRate}%)`}
+          </span>
+        </p>
+      )}
+
+      {approval.warnings.length > 0 && (
+        <ul className={style.warnings}>
+          {approval.warnings.map((warning) => (
+            <li key={warning}>
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{warning}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className={style.footer}>
+        <span className={style.footerText} role={isReady ? "timer" : undefined}>
+          {isReady ? remainingLabel(remaining) : notice}
+        </span>
+        {isReady && (
+          <button
+            type="button"
+            className={style.confirmButton}
+            onClick={() => onConfirm(approval.approvalId)}
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "전송 중…" : "주문 확인하기"}
+          </button>
+        )}
+      </div>
+
+      {isReady && notice && <p className={style.detail}>{notice}</p>}
+
+      {error && (
+        <p className={style.error} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
