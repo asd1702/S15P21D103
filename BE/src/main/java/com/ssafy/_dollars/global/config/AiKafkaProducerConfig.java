@@ -20,6 +20,7 @@ public class AiKafkaProducerConfig {
             @Value("${spring.kafka.bootstrap-servers}") String bootstrapServers,
             @Value("${spring.kafka.producer.acks:all}") String acks,
             @Value("${spring.kafka.producer.properties.enable.idempotence:true}") boolean idempotence,
+            @Value("${spring.kafka.producer.properties.max.block.ms:5000}") int maxBlockMs,
             @Value("${spring.kafka.producer.properties.request.timeout.ms:5000}") int requestTimeoutMs,
             @Value("${spring.kafka.producer.properties.delivery.timeout.ms:10000}") int deliveryTimeoutMs
     ) {
@@ -29,6 +30,7 @@ public class AiKafkaProducerConfig {
         properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         properties.put(ProducerConfig.ACKS_CONFIG, acks);
         properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, idempotence);
+        properties.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, maxBlockMs);
         properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, requestTimeoutMs);
         properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, deliveryTimeoutMs);
         return new DefaultKafkaProducerFactory<>(properties);
