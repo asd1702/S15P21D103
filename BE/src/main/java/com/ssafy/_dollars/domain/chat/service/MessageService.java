@@ -6,6 +6,8 @@ import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +23,7 @@ import org.springframework.transaction.CannotCreateTransactionException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -32,6 +35,7 @@ public class MessageService {
 
     private final ChatRepository chatRepository;
     private final MessageRepository messageRepository;
+    private final OrderApprovalService orderApprovalService;
 
     public MessageResponse send(Long userId, Long chatId, String content) {
         verifyChatOwner(userId, chatId, SEND_FAILED_EVENT);
@@ -58,9 +62,9 @@ public class MessageService {
         long cursorId = cursor == null ? Long.MAX_VALUE : cursor;
         Slice<Message> slice = findMessages(chatId, cursorId, size);
 
-        List<MessageResponse> newestFirst = slice.getContent().stream()
+        List<MessageResponse> newestFirst = withApprovals(slice.getContent().stream()
                 .map(MessageResponse::from)
-                .toList();
+                .toList());
         Long nextCursor = slice.hasNext()
                 ? newestFirst.get(newestFirst.size() - 1).messageId()
                 : null;
@@ -69,6 +73,24 @@ public class MessageService {
         Collections.reverse(oldestFirst);
 
         return new MessagePageResponse(oldestFirst, nextCursor, slice.hasNext());
+    }
+
+    private List<MessageResponse> withApprovals(List<MessageResponse> messages) {
+        List<Long> messageIds = messages.stream()
+                .map(MessageResponse::messageId)
+                .toList();
+        Map<Long, OrderApprovalResponse> approvals = orderApprovalService.findByMessageIds(messageIds);
+
+        if (approvals.isEmpty()) {
+            return messages;
+        }
+
+        return messages.stream()
+                .map(message -> {
+                    OrderApprovalResponse approval = approvals.get(message.messageId());
+                    return approval == null ? message : message.withApproval(approval);
+                })
+                .toList();
     }
 
     private void verifyChatOwner(Long userId, Long chatId, String failedEvent) {

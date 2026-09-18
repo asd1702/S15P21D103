@@ -5,6 +5,9 @@ import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
+import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.domain.notification.service.SseEmitterRegistry;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
@@ -30,8 +33,19 @@ public class AiReplyService {
     private final ChatRepository chatRepository;
     private final MessageRepository messageRepository;
     private final SseEmitterRegistry sseEmitterRegistry;
+    private final OrderApprovalService orderApprovalService;
 
     public MessageResponse handleReply(Long userId, Long chatId, String threadId, String content) {
+        return handleReply(userId, chatId, threadId, content, null);
+    }
+
+    public MessageResponse handleReply(
+            Long userId,
+            Long chatId,
+            String threadId,
+            String content,
+            OrderApprovalCommand approval
+    ) {
         verifyChatOwner(userId, chatId);
 
         Message message = saveMessage(Message.builder()
@@ -42,7 +56,11 @@ public class AiReplyService {
 
         bindThread(chatId, threadId);
 
-        MessageResponse response = MessageResponse.from(message);
+        OrderApprovalResponse storedApproval = approval == null
+                ? null
+                : orderApprovalService.save(userId, chatId, message.getId(), approval);
+
+        MessageResponse response = MessageResponse.of(message, storedApproval);
         boolean delivered = sseEmitterRegistry.send(userId, REPLY_EVENT, response);
 
         log.atInfo()
@@ -51,6 +69,7 @@ public class AiReplyService {
                 .addKeyValue("messageId", message.getId())
                 .addKeyValue("contentLength", content.length())
                 .addKeyValue("delivered", delivered)
+                .addKeyValue("hasApproval", storedApproval != null)
                 .log("AI reply stored");
 
         return response;

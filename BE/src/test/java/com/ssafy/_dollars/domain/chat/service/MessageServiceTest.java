@@ -10,6 +10,7 @@ import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -55,13 +56,16 @@ class MessageServiceTest {
     @Mock
     MessageRepository messageRepository;
 
+    @Mock
+    OrderApprovalService orderApprovalService;
+
     private MessageService messageService;
     private final Logger logger = (Logger) LoggerFactory.getLogger(MessageService.class);
     private ListAppender<ILoggingEvent> appender;
 
     @BeforeEach
     void setUp() {
-        messageService = new MessageService(chatRepository, messageRepository);
+        messageService = new MessageService(chatRepository, messageRepository, orderApprovalService);
         appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);

@@ -1,5 +1,7 @@
 package com.ssafy._dollars.domain.chat.dto.request;
 
+import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -13,7 +15,10 @@ public record AiReplyCreate(
         String content,
 
         @Size(max = AiReplyCreate.THREAD_ID_MAX_LENGTH, message = "스레드 아이디는 64자를 넘을 수 없습니다.")
-        String threadId
+        String threadId,
+
+        @Valid
+        OrderApprovalCommand approval
 ) {
 
     public static final int CONTENT_MAX_LENGTH = 4000;

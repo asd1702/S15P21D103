@@ -35,7 +35,8 @@ public class DevAiReplyController {
                 userId,
                 request.chatId(),
                 request.threadId(),
-                request.content()
+                request.content(),
+                request.approval()
         );
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok(response));
