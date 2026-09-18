@@ -12,7 +12,7 @@ from mcp.types import CallToolResult, TextContent
 from mcp.types import Tool as MCPTool
 
 from app.graph.builder import build_graph
-from app.graph.nodes.portfolio import PORTFOLIO_TOOL_REQUIRED_REPLY
+from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.state import (
     OrderIntent,
     PortfolioIntent,
@@ -449,6 +449,33 @@ async def test_unknown_portfolio_intent_stops_before_account_tool(monkeypatch):
     )
 
 
+async def test_portfolio_intent_failure_answers_without_reaching_an_account_tool(monkeypatch):
+    """구조화 출력이 계약을 벗어나도 5xx가 아니라 안내 응답으로 끝나야 한다."""
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+
+    async def failing_guardrail(state):
+        PortfolioIntent.model_validate({"kind": "PROFIT", "origin_utterance": "음"})
+
+    graph = build_graph(
+        portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=failing_guardrail,
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="내 계좌 어때?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == PORTFOLIO_ERROR_REPLIES["INTENT_FAILED"]
+    assert result["portfolio_error"] == "INTENT_FAILED"
+    assert calls == []
+    assert not any(
+        isinstance(message, AIMessage) and message.tool_calls for message in result["messages"]
+    )
+
+
 async def test_portfolio_graph_fails_closed_when_intent_tool_is_not_loaded(monkeypatch):
     forbid_agent_llm(monkeypatch)
     intent = PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘")
@@ -462,7 +489,7 @@ async def test_portfolio_graph_fails_closed_when_intent_tool_is_not_loaded(monke
         context=request_context(),
     )
 
-    assert result["messages"][-1].text == PORTFOLIO_TOOL_REQUIRED_REPLY
+    assert result["messages"][-1].text == PORTFOLIO_ERROR_REPLIES["TOOL_REQUIRED"]
     assert_tool_calls_are_answered(result["messages"])
 
 

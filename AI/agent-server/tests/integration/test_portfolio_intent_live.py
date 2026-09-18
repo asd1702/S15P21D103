@@ -17,8 +17,9 @@ from langchain_core.messages import HumanMessage
 
 from app.clients.llm import get_llm
 from app.config import get_settings
-from app.graph.nodes.portfolio import PORTFOLIO_INTENT_PROMPT, should_block_portfolio
+from app.graph.nodes.portfolio_guardrail import should_block_portfolio
 from app.graph.state import PortfolioIntent
+from app.prompts.portfolio import PORTFOLIO_INTENT_PROMPT
 
 # GMS_API_KEY는 .env로 들어오므로 os.environ이 아니라 Settings에서 확인한다.
 pytestmark = pytest.mark.skipif(

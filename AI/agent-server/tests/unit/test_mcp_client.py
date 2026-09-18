@@ -11,7 +11,7 @@ from mcp.types import CallToolResult, TextContent
 from app.clients.mcp import (
     FEATURE_TOOL_NAMES,
     ORDER_INTENT_TOOL_NAMES,
-    PORTFOLIO_INTENT_TOOL_NAMES,
+    PORTFOLIO_INTENT_TOOL_NAME,
     REQUIRED_TOOL_NAMES,
     STOCK_ANALYSIS_DATA_TOOL_NAMES,
     STOCK_IDENTIFICATION_TOOL_NAMES,
@@ -79,21 +79,23 @@ def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
 
 
 @pytest.mark.parametrize(
-    ("intent_kind", "expected_names"),
+    ("intent_kind", "expected_name"),
     [
-        ("BALANCE", frozenset({"get_account_balance"})),
-        ("HOLDINGS", frozenset({"get_holdings"})),
-        ("ANALYSIS", frozenset({"analyze_portfolio"})),
-        ("UNKNOWN", frozenset()),
+        ("BALANCE", "get_account_balance"),
+        ("HOLDINGS", "get_holdings"),
+        ("ANALYSIS", "analyze_portfolio"),
+        # UNKNOWN은 계좌 전체를 불필요하게 조회하지 않도록 Tool을 두지 않는다.
+        ("UNKNOWN", None),
     ],
 )
-def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_names):
-    assert PORTFOLIO_INTENT_TOOL_NAMES[intent_kind] == expected_names
-    assert expected_names <= FEATURE_TOOL_NAMES["portfolio"]
+def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_name):
+    assert PORTFOLIO_INTENT_TOOL_NAME[intent_kind] == expected_name
+    if expected_name is not None:
+        assert expected_name in FEATURE_TOOL_NAMES["portfolio"]
 
 
 def test_every_portfolio_intent_kind_has_tool_mapping():
-    assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
+    assert set(PORTFOLIO_INTENT_TOOL_NAME) == set(get_args(PortfolioIntentKind))
 
 
 def test_stock_identification_binds_only_search_stock():

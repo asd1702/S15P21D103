@@ -47,6 +47,19 @@ Intent 분류 뒤에는 LLM을 호출하지 않는다. 세 계좌 Tool은 사용
 금액·수량·비중·손익·수익률은 MCP가 반환한 값을 문자열 형식으로만 바꾸어 표시하며,
 합산·차감·곱셈·나눗셈·반올림은 수행하지 않는다.
 
+실패는 사용자 문구와 분리해 `portfolio_error` 상태에 코드로 남기고 로그에 기록한다.
+MCP 파트에서 장애를 추적할 때는 다음 코드로 원인을 구분할 수 있다.
+
+| 코드 | 의미 | 사용자에게 보이는 문구 |
+| --- | --- | --- |
+| `INTENT_FAILED` | Intent 구조화 출력이 계약을 벗어남 | Agent 안내 문구 |
+| `TOOL_REQUIRED` | Tool 결과의 필드 누락, 타입 불일치 또는 파싱 실패 | Agent 안내 문구 |
+| `TOOL_MISMATCH` | 요청한 Intent와 다른 Tool의 결과가 도착 | Agent 안내 문구 |
+| `TOOL_FAILED` | MCP가 `{"ok": false}` 봉투로 실패를 반환 | MCP의 `error.message` |
+
+`TOOL_FAILED`만 MCP가 보낸 문구를 그대로 사용자에게 전달하므로, `error.message`에
+계좌번호·토큰·원본 증권사 응답이 섞이면 그대로 노출된다.
+
 ## 3. MCP 담당자 전달사항
 
 ### 3.1 유지가 필요한 Tool 계약

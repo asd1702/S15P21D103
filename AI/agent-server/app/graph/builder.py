@@ -35,13 +35,14 @@ from app.graph.nodes.news_impact import news_impact_node
 from app.graph.nodes.news_render import news_render_node
 from app.graph.nodes.news_search import news_search_node
 from app.graph.nodes.news_summary import news_summary_node
-from app.graph.nodes.portfolio import (
+from app.graph.nodes.portfolio_error import guard_portfolio_entry
+from app.graph.nodes.portfolio_guardrail import (
     portfolio_guardrail_node,
     portfolio_guardrail_reply_node,
-    portfolio_result_guardrail_node,
-    portfolio_tool_call_node,
     should_block_portfolio,
 )
+from app.graph.nodes.portfolio_render import portfolio_result_guardrail_node
+from app.graph.nodes.portfolio_tools import portfolio_tool_call_node
 from app.graph.nodes.router import route_node
 from app.graph.nodes.stock_analysis_prompt import stock_analysis_prompt_node
 from app.graph.nodes.stock_analysis_tools import stock_analysis_tool_call_node
@@ -154,7 +155,7 @@ def build_graph(
     graph.add_node("order_guardrail", order_guardrail)
     graph.add_node("order_guardrail_reply", order_guardrail_reply_node)
 
-    graph.add_node("portfolio_guardrail", portfolio_guardrail)
+    graph.add_node("portfolio_guardrail", guard_portfolio_entry(portfolio_guardrail))
     graph.add_node("portfolio_guardrail_reply", portfolio_guardrail_reply_node)
     graph.add_node("portfolio_tool_call", portfolio_tool_call_node)
     graph.add_node("portfolio_tools", ToolNode(grouped_tools["portfolio"]))
