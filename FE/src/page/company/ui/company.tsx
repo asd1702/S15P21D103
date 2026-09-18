@@ -62,6 +62,8 @@ export default function Company() {
             <CredentialForm
               credentials={setup.credentials}
               message={setup.message}
+              isSubmitting={setup.isSubmitting}
+              isConnected={setup.isConnected}
               onChange={setup.updateCredential}
               onSubmit={setup.submit}
             />
@@ -69,6 +71,7 @@ export default function Company() {
               className={style.textButton}
               type="button"
               onClick={() => setup.setStep("select")}
+              disabled={setup.isSubmitting || setup.isConnected}
             >
               증권사 다시 선택하기
             </button>
