@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
 import type { OrderApproval } from "../../api/chatApi";
+import type { OrderFailure } from "../../hooks/useChatMessages";
 import style from "./OrderApprovalCard.module.css";
+
+const ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED";
+const ACCOUNT_LINK_PATH = "/company";
 
 interface OrderApprovalCardProps {
   approval: OrderApproval;
   isSubmitting: boolean;
-  error: string;
+  failure: OrderFailure | null;
   onConfirm: (approvalId: string) => void;
 }
 
@@ -39,7 +44,7 @@ const useRemaining = (expiresAt: string, active: boolean) => {
 export default function OrderApprovalCard({
   approval,
   isSubmitting,
-  error,
+  failure,
   onConfirm,
 }: OrderApprovalCardProps) {
   const [isConfirming, setIsConfirming] = useState(false);
@@ -220,10 +225,20 @@ export default function OrderApprovalCard({
 
       {isReady && notice && <p className={style.detail}>{notice}</p>}
 
-      {error && (
-        <p className={style.error} role="alert">
-          {error}
-        </p>
+      {failure !== null && (
+        <div className={style.failure} role="alert">
+          <p className={style.error}>{failure.message}</p>
+          {failure.code === ACCOUNT_NOT_CONNECTED && (
+            <>
+              <p className={style.detail}>
+                주문하려면 증권사 계좌 연결이 필요해요.
+              </p>
+              <Link className={style.linkButton} to={ACCOUNT_LINK_PATH}>
+                계좌 연결하러 가기
+              </Link>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
