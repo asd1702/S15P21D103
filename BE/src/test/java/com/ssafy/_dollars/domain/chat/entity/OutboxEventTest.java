@@ -1,0 +1,59 @@
+package com.ssafy._dollars.domain.chat.entity;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+
+import org.junit.jupiter.api.Test;
+
+class OutboxEventTest {
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 9, 18, 12, 0);
+
+    @Test
+    void movesThroughClaimRetryAndFailureStates() {
+        OutboxEvent event = newEvent();
+
+        event.claim("worker-1", NOW.plusMinutes(1));
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHING);
+        assertThat(event.getAttemptCount()).isEqualTo(1);
+
+        event.releaseForRetry(NOW.plusMinutes(2), "KAFKA_TIMEOUT");
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PENDING);
+        assertThat(event.getLockedBy()).isNull();
+
+        event.claim("worker-2", NOW.plusMinutes(3));
+        event.markFailed(NOW.plusMinutes(4), "KAFKA_UNAVAILABLE");
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.FAILED);
+        assertThat(event.getFailedAt()).isEqualTo(NOW.plusMinutes(4));
+    }
+
+    @Test
+    void publishedStateCannotBeChangedAgain() {
+        OutboxEvent event = newEvent();
+        event.claim("worker-1", NOW.plusMinutes(1));
+        event.markPublished(NOW.plusMinutes(2));
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> event.claim("worker-2", NOW.plusMinutes(3)));
+        assertThat(event.getStatus()).isEqualTo(OutboxEventStatus.PUBLISHED);
+    }
+
+    private OutboxEvent newEvent() {
+        return OutboxEvent.builder()
+                .eventId(UUID.randomUUID())
+                .aggregateType("AI_JOB")
+                .aggregateId(10L)
+                .topic("ai.response.requested")
+                .messageKey("10")
+                .eventType("AI_RESPONSE_REQUESTED")
+                .eventVersion((short) 1)
+                .eventBody(JsonNodeFactory.instance.objectNode().put("aiJobId", 10L))
+                .availableAt(NOW)
+                .build();
+    }
+}
