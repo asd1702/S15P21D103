@@ -19,6 +19,12 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${AI_CHAT_EVENTS_GROUP_ID:backend-ai-events}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -30,6 +36,13 @@ spring:
         delivery.timeout.ms: 10000
 
 ai:
+  notifications:
+    enabled: ${AI_NOTIFICATIONS_ENABLED:false}
+    redis-channel: ${AI_NOTIFICATIONS_REDIS_CHANNEL:ai.chat.notifications}
+    sse-event-name: ${AI_NOTIFICATION_SSE_EVENT_NAME:ai-chat-event}
+  kafka:
+    chat-events-consumer:
+      enabled: ${AI_CHAT_EVENTS_CONSUMER_ENABLED:false}
   outbox:
     relay:
       enabled: ${AI_OUTBOX_RELAY_ENABLED:false}

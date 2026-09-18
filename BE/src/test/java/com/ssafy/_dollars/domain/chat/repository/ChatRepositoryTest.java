@@ -199,6 +199,17 @@ class ChatRepositoryTest {
                 .isEmpty();
     }
 
+    @Test
+    @DisplayName("AI event용 비관적 락 조회는 소유자나 삭제 여부와 무관하게 방을 잠근다")
+    void findsChatForUpdateWithoutOwnershipOrActiveFilter() {
+        Chat mine = save(ME, "내 방", false);
+        Chat deleted = save(ME, "삭제된 방", true);
+
+        assertThat(chatRepository.findByIdForUpdate(mine.getId())).isPresent();
+        assertThat(chatRepository.findByIdForUpdate(deleted.getId())).isPresent();
+        assertThat(chatRepository.findByIdForUpdate(999_999L)).isEmpty();
+    }
+
     private Chat reload(Long chatId) {
         entityManager.flush();
         entityManager.clear();

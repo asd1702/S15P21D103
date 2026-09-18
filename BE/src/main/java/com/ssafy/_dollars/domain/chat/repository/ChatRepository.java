@@ -40,6 +40,10 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
             @Param("userId") Long userId
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Chat c where c.id = :chatId")
+    Optional<Chat> findByIdForUpdate(@Param("chatId") Long chatId);
+
     @Transactional
     @Modifying
     @Query("update Chat c set c.deleted = true, c.updatedAt = :now "
