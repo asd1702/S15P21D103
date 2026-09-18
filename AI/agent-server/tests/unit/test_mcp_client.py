@@ -74,7 +74,9 @@ def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
     selected = tools_for_order_intent(tools, intent_kind)
 
     assert {tool.name for tool in selected} == expected_names
-    if intent_kind != "CREATE" and intent_kind is not None:
+    if intent_kind is not None:
+        # 승인안 Tool은 결정적 주문 경로만 호출한다. Agent에는 어떤 Intent에서도
+        # 바인딩하지 않는다.
         assert "create_order_draft" not in {tool.name for tool in selected}
 
 

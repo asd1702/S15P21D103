@@ -7,7 +7,6 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.graph.nodes.stock_identification import (
-    SEARCH_STOCK_LIMIT,
     STOCK_ANALYSIS_INTENT_PROMPT,
     create_stock_analysis_intent_node,
     missing_stock_analysis_slots,
@@ -17,6 +16,7 @@ from app.graph.nodes.stock_identification import (
     stock_search_result_node,
     stock_search_tool_call_node,
 )
+from app.graph.nodes.stock_search import SEARCH_STOCK_LIMIT
 from app.graph.state import GraphState, StockAnalysisIntent
 
 

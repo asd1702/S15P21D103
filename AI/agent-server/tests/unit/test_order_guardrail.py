@@ -2,8 +2,13 @@
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from pydantic import ValidationError
 
 from app.graph.nodes.order_guardrail import (
+    LIMIT_PRICE_QUESTION,
+    ORDER_INTENT_REQUIRED_REPLY,
+    ORDER_TYPE_HINT,
+    ORDER_TYPE_QUESTION,
     UNSUPPORTED_CANCEL_REPLY,
     UNSUPPORTED_FULL_BUY_REPLY,
     UNSUPPORTED_MODIFY_REPLY,
@@ -60,7 +65,8 @@ def test_incomplete_create_is_blocked_with_missing_slot_reply():
 
     assert should_block_order(state) is True
     assert render_order_guardrail_reply(state) == (
-        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가)."
+        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가). "
+        "시장가는 지금 가격으로 바로 체결되고, 지정가는 원하는 가격을 직접 정합니다."
     )
 
 
@@ -147,3 +153,69 @@ async def test_guardrail_extracts_intent_and_preserves_latest_user_utterance(mon
     assert result["order_intent"].origin_utterance == latest
     assert result["order_missing_slots"] == ("order_type",)
     assert [message.type for message in captured_messages[1:]] == ["human", "ai", "human"]
+
+
+def test_order_type_question_explains_both_choices_and_asks_for_price():
+    intent = create_intent(order_type=None)
+    state = {"order_intent": intent, "order_missing_slots": missing_order_slots(intent)}
+
+    reply = render_order_guardrail_reply(state)
+
+    assert reply == ORDER_TYPE_QUESTION
+    # 용어를 모르는 사용자가 고를 수 있도록 두 선택지의 뜻을 함께 알려준다.
+    assert "시장가" in reply and "지정가" in reply
+    assert "바로 체결" in reply
+    # 지정가를 고르면 가격이 곧바로 필요하므로 한 번에 물어 왕복을 줄인다.
+    assert "가격도 함께" in reply
+    assert "주문 유형" not in reply
+
+
+def test_limit_price_question_is_asked_on_its_own():
+    intent = create_intent(order_type="LIMIT", price=None)
+    state = {"order_intent": intent, "order_missing_slots": missing_order_slots(intent)}
+
+    assert render_order_guardrail_reply(state) == LIMIT_PRICE_QUESTION
+
+
+def test_multi_slot_reply_still_explains_the_order_type_choice():
+    intent = create_intent(quantity=None, order_type=None)
+    state = {"order_intent": intent, "order_missing_slots": missing_order_slots(intent)}
+
+    reply = render_order_guardrail_reply(state)
+
+    assert reply.startswith("주문을 준비하려면 다음 정보를 말씀해 주세요:")
+    assert reply.endswith(ORDER_TYPE_HINT)
+
+
+def test_multi_slot_reply_without_order_type_has_no_hint():
+    intent = create_intent(stock=None, side=None)
+    state = {"order_intent": intent, "order_missing_slots": missing_order_slots(intent)}
+
+    reply = render_order_guardrail_reply(state)
+
+    assert ORDER_TYPE_HINT not in reply
+
+
+def test_no_user_facing_reply_uses_internal_draft_vocabulary():
+    replies = [
+        ORDER_TYPE_QUESTION,
+        ORDER_TYPE_HINT,
+        LIMIT_PRICE_QUESTION,
+        ORDER_INTENT_REQUIRED_REPLY,
+        UNSUPPORTED_CANCEL_REPLY,
+        UNSUPPORTED_MODIFY_REPLY,
+        UNSUPPORTED_FULL_BUY_REPLY,
+    ]
+
+    assert not any("초안" in reply or "draft" in reply.lower() for reply in replies)
+
+
+@pytest.mark.parametrize("symbol", ["삼성전자", "5930", "0059301", "00593A"])
+def test_stock_name_is_rejected_in_the_symbol_field(symbol):
+    # 모델이 종목명을 코드 자리에 넣으면 다른 종목을 주문할 수 있다.
+    with pytest.raises(ValidationError):
+        create_intent(symbol=symbol)
+
+
+def test_six_digit_symbol_is_accepted():
+    assert create_intent(symbol="005930").symbol == "005930"

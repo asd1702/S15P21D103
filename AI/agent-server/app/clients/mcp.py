@@ -88,9 +88,10 @@ STOCK_ANALYSIS_DATA_TOOL_NAMES = STOCK_QUOTE_TOOL_NAMES | STOCK_TREND_OPINION_TO
 # 주문 Intent가 명시된 뒤에는 해당 요청에 필요한 최소 Tool만 LLM에 노출한다.
 # UNKNOWN과 지원하지 않는 취소·정정 요청에는 주문 승인안 생성 Tool을 주지 않는다.
 ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
+    # 주문 생성은 코드가 종목을 확정하고 승인안 Tool을 직접 호출하므로 Agent에는
+    # 승인안 Tool을 주지 않는다. 배선이 어긋나 Agent로 흘러도 LLM이 주문을 만들 수 없다.
     "CREATE": frozenset(
         {
-            "create_order_draft",
             "get_orderable_qty",
             "get_stock_quote",
             "search_stock",
@@ -109,6 +110,10 @@ ORDER_INTENT_TOOL_NAMES: dict[OrderIntentKind, frozenset[str]] = {
         }
     ),
 }
+
+# 결정적 주문 생성 단계에는 승인안 Tool 하나만 노출한다. 코드가 인자를 모두
+# 확정해 호출하므로 조회 Tool이 끼어들 여지를 두지 않는다.
+ORDER_DRAFT_TOOL_NAMES = frozenset({"create_order_draft"})
 
 # 포트폴리오 수치는 서로 다른 의미를 가지므로 Intent마다 한 Tool만 호출한다.
 # UNKNOWN은 계좌 전체를 불필요하게 조회하지 않도록 Tool을 두지 않는다.
@@ -198,6 +203,11 @@ def tools_for_order_intent(
     else:
         allowed = ORDER_INTENT_TOOL_NAMES[intent_kind]
     return [tool for tool in tools if tool.name in allowed]
+
+
+def tools_for_order_draft(tools: Sequence[BaseTool]) -> list[BaseTool]:
+    """결정적 주문 생성 단계에서 사용할 create_order_draft Tool만 반환한다."""
+    return [tool for tool in tools if tool.name in ORDER_DRAFT_TOOL_NAMES]
 
 
 def tools_for_stock_identification(tools: Sequence[BaseTool]) -> list[BaseTool]:

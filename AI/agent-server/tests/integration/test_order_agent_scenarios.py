@@ -57,6 +57,18 @@ class ScenarioLLM:
         return self.agent_replies.popleft()
 
 
+def search_stock_tool():
+    """주문 경로에서 코드가 부르는 search_stock 대역."""
+
+    @tool
+    def search_stock(query: str, limit: int = 5) -> dict:
+        """종목명으로 종목코드를 찾는다."""
+        table = {"삼성전자": [{"symbol": "005930", "name": "삼성전자", "market": "KOSPI"}]}
+        return {"ok": True, "data": {"results": table.get(query, [])}}
+
+    return search_stock
+
+
 def mq_request(
     message: str,
     *,
@@ -165,28 +177,11 @@ async def test_all_sell_runs_from_mq_envelope_to_confirmation(monkeypatch):
                 price=70_000,
             )
         ],
-        agent_replies=[
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {
-                            "symbol": "005930",
-                            "side": "SELL",
-                            "full_sell": True,
-                            "order_type": "LIMIT",
-                            "price": 70_000,
-                            "origin_utterance": utterance,
-                        },
-                        "id": "call-all-sell",
-                        "type": "tool_call",
-                    }
-                ],
-            )
-        ],
+        agent_replies=[],
     )
-    manager = install_real_graph(monkeypatch, llm, [create_order_draft])
+    manager = install_real_graph(
+        monkeypatch, llm, [search_stock_tool(), create_order_draft]
+    )
 
     outcome = await handle_message(mq_request(utterance), session_manager=manager)
 
@@ -210,7 +205,9 @@ async def test_all_sell_runs_from_mq_envelope_to_confirmation(monkeypatch):
         "price": 70_000,
         "origin_utterance": utterance,
     }
-    assert llm.bound_tool_names == [["create_order_draft"]]
+    # 종목 확정과 승인안 생성을 코드가 하므로 agent LLM은 호출되지 않는다.
+    assert llm.agent_calls == []
+    assert llm.bound_tool_names == []
 
 
 async def test_unsupported_all_buy_is_blocked_before_tool_execution(monkeypatch):
@@ -266,22 +263,11 @@ async def test_failed_order_tool_returns_safe_reply_without_approval(monkeypatch
                 order_type="MARKET",
             )
         ],
-        agent_replies=[
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {"symbol": "005930", "qty": 100},
-                        "id": "call-insufficient-funds",
-                        "type": "tool_call",
-                    }
-                ],
-            ),
-            AIMessage(content="주문 가능 금액이 부족합니다."),
-        ],
+        agent_replies=[],
     )
-    manager = install_real_graph(monkeypatch, llm, [create_order_draft])
+    manager = install_real_graph(
+        monkeypatch, llm, [search_stock_tool(), create_order_draft]
+    )
 
     outcome = await handle_message(mq_request(utterance), session_manager=manager)
 
@@ -289,7 +275,8 @@ async def test_failed_order_tool_returns_safe_reply_without_approval(monkeypatch
     assert outcome.response.status == "ok"
     assert outcome.response.result.reply == "주문 가능 금액이 부족합니다."
     assert outcome.response.result.approval is None
-    assert len(llm.agent_calls) == 2
+    # MCP error.message를 LLM 재호출 없이 그대로 전달한다.
+    assert llm.agent_calls == []
 
 
 async def test_checkpoint_carries_first_turn_into_completed_follow_up(monkeypatch):
@@ -333,21 +320,11 @@ async def test_checkpoint_carries_first_turn_into_completed_follow_up(monkeypatc
                 order_type="MARKET",
             ),
         ],
-        agent_replies=[
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {"symbol": "005930", "qty": 1},
-                        "id": "call-follow-up",
-                        "type": "tool_call",
-                    }
-                ],
-            )
-        ],
+        agent_replies=[],
     )
-    manager = install_real_graph(monkeypatch, llm, [create_order_draft])
+    manager = install_real_graph(
+        monkeypatch, llm, [search_stock_tool(), create_order_draft]
+    )
 
     first = await handle_message(
         mq_request(first_utterance, request_id=str(uuid4())),
@@ -359,7 +336,8 @@ async def test_checkpoint_carries_first_turn_into_completed_follow_up(monkeypatc
     )
 
     assert first.response.result.reply == (
-        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가)."
+        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가). "
+        "시장가는 지금 가격으로 바로 체결되고, 지정가는 원하는 가격을 직접 정합니다."
     )
     assert second.response.result.approval.approval_id == "approval-follow-up"
     second_guardrail_messages = llm.intent_calls[1]
