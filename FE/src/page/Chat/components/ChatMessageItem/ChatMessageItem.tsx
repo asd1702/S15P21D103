@@ -1,6 +1,9 @@
 import { AlertCircle, Check, Clock } from "lucide-react";
 import logo from "../../../../assets/logo.svg";
-import type { ConversationMessage } from "../../hooks/useChatMessages";
+import type {
+  ConversationMessage,
+  OrderFailure,
+} from "../../hooks/useChatMessages";
 import OrderApprovalCard from "../OrderApprovalCard/OrderApprovalCard";
 import style from "./ChatMessageItem.module.css";
 
@@ -8,7 +11,7 @@ interface ChatMessageItemProps {
   message: ConversationMessage;
   onResend: (message: ConversationMessage) => void;
   isSubmittingOrder?: boolean;
-  orderError?: string;
+  orderFailure?: OrderFailure | null;
   onConfirmOrder?: (approvalId: string) => void;
 }
 
@@ -22,7 +25,7 @@ export default function ChatMessageItem({
   message,
   onResend,
   isSubmittingOrder = false,
-  orderError = "",
+  orderFailure = null,
   onConfirmOrder,
 }: ChatMessageItemProps) {
   if (message.role === "ASSISTANT") {
@@ -35,7 +38,7 @@ export default function ChatMessageItem({
             <OrderApprovalCard
               approval={message.approval}
               isSubmitting={isSubmittingOrder}
-              error={orderError}
+              failure={orderFailure}
               onConfirm={onConfirmOrder}
             />
           )}
