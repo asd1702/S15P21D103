@@ -12,18 +12,12 @@ from langgraph.prebuilt import ToolNode
 
 from app.clients.mcp import (
     tools_by_feature,
+    tools_for_order_draft,
     tools_for_stock_analysis_data,
     tools_for_stock_identification,
 )
 from app.config import get_settings
 from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
-from app.graph.nodes.approval import capture_order_approval
-from app.graph.nodes.confirmation import order_confirmation_node
-from app.graph.nodes.guardrail import (
-    order_guardrail_node,
-    order_guardrail_reply_node,
-    should_block_order,
-)
 from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
@@ -35,6 +29,21 @@ from app.graph.nodes.news_impact import news_impact_node
 from app.graph.nodes.news_render import news_render_node
 from app.graph.nodes.news_search import news_search_node
 from app.graph.nodes.news_summary import news_summary_node
+from app.graph.nodes.order_approval import capture_order_approval
+from app.graph.nodes.order_confirmation import order_confirmation_node
+from app.graph.nodes.order_draft import order_draft_error_node, order_draft_tool_call_node
+from app.graph.nodes.order_guardrail import (
+    order_guardrail_node,
+    order_guardrail_reply_node,
+    should_block_order,
+)
+from app.graph.nodes.order_identification import (
+    has_resolved_order_stock,
+    order_identification_reply_node,
+    order_search_result_node,
+    order_search_tool_call_node,
+    order_user_symbol_node,
+)
 from app.graph.nodes.portfolio_error import guard_portfolio_entry, guard_portfolio_narrative
 from app.graph.nodes.portfolio_guardrail import (
     portfolio_guardrail_node,
@@ -129,6 +138,33 @@ def _after_agent(feature: Feature, max_iterations: int, state: GraphState) -> st
     return f"{feature}_tools"
 
 
+def _after_order_guardrail(state: GraphState) -> str:
+    """주문 생성만 결정적 경로로 보내고 조회 요청은 ReAct Agent에 맡긴다."""
+    intent = state.get("order_intent")
+    if intent is None or intent.kind != "CREATE":
+        return "order_agent"
+    if intent.stock is not None:
+        return "order_search_tool_call"
+    if intent.symbol is not None:
+        # 사용자가 직접 말한 종목코드는 추측이 아니므로 검색 없이 쓴다.
+        return "order_user_symbol"
+    # Guardrail이 이미 막는 상태다. Agent로 보내면 LLM이 종목을 추측해 승인안을
+    # 만들 수 있으므로 안내로 끝낸다.
+    return "order_guardrail_reply"
+
+
+def _after_order_identification(state: GraphState) -> str:
+    """종목이 확정된 주문만 승인안 생성으로 보낸다."""
+    return "order_draft_tool_call" if has_resolved_order_stock(state) else (
+        "order_identification_reply"
+    )
+
+
+def _after_order_draft(state: GraphState) -> str:
+    """승인안이 만들어졌으면 확인 응답으로, 실패했으면 사유 안내로 보낸다."""
+    return "order_confirmation" if state.get("approval") is not None else "order_draft_error"
+
+
 def _after_order_approval(state: GraphState) -> str:
     """승인안 생성 성공 시 결정적 확인 응답으로, 그 외에는 Agent로 보낸다."""
     return "order_confirmation" if state.get("approval") is not None else "order_agent"
@@ -160,6 +196,18 @@ def build_graph(
     graph.add_node("order_tools", ToolNode(grouped_tools["order"]))
     graph.add_node("order_guardrail", order_guardrail)
     graph.add_node("order_guardrail_reply", order_guardrail_reply_node)
+    graph.add_node("order_search_tool_call", order_search_tool_call_node)
+    graph.add_node(
+        "order_identification_tools",
+        ToolNode(tools_for_stock_identification(tools)),
+    )
+    graph.add_node("order_search_result", order_search_result_node)
+    graph.add_node("order_user_symbol", order_user_symbol_node)
+    graph.add_node("order_identification_reply", order_identification_reply_node)
+    graph.add_node("order_draft_tool_call", order_draft_tool_call_node)
+    graph.add_node("order_draft_tools", ToolNode(tools_for_order_draft(tools)))
+    graph.add_node("capture_order_draft", capture_order_approval)
+    graph.add_node("order_draft_error", order_draft_error_node)
 
     graph.add_node("portfolio_guardrail", guard_portfolio_entry(portfolio_guardrail))
     graph.add_node("portfolio_guardrail_reply", portfolio_guardrail_reply_node)
@@ -215,13 +263,43 @@ def build_graph(
     graph.add_edge("general_agent", END)
     graph.add_conditional_edges(
         "order_guardrail",
-        should_block_order,
+        lambda state: (
+            "order_guardrail_reply"
+            if should_block_order(state)
+            else _after_order_guardrail(state)
+        ),
         {
-            True: "order_guardrail_reply",
-            False: "order_agent",
+            "order_guardrail_reply": "order_guardrail_reply",
+            "order_search_tool_call": "order_search_tool_call",
+            "order_user_symbol": "order_user_symbol",
+            "order_agent": "order_agent",
         },
     )
     graph.add_edge("order_guardrail_reply", END)
+
+    graph.add_edge("order_search_tool_call", "order_identification_tools")
+    graph.add_edge("order_identification_tools", "order_search_result")
+    for identified in ("order_search_result", "order_user_symbol"):
+        graph.add_conditional_edges(
+            identified,
+            _after_order_identification,
+            {
+                "order_draft_tool_call": "order_draft_tool_call",
+                "order_identification_reply": "order_identification_reply",
+            },
+        )
+    graph.add_edge("order_identification_reply", END)
+    graph.add_edge("order_draft_tool_call", "order_draft_tools")
+    graph.add_edge("order_draft_tools", "capture_order_draft")
+    graph.add_conditional_edges(
+        "capture_order_draft",
+        _after_order_draft,
+        {
+            "order_confirmation": "order_confirmation",
+            "order_draft_error": "order_draft_error",
+        },
+    )
+    graph.add_edge("order_draft_error", END)
 
     graph.add_conditional_edges(
         "portfolio_guardrail",

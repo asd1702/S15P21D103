@@ -539,7 +539,8 @@ class OrderIntent(BaseModel):
     kind: OrderIntentKind
     origin_utterance: str = Field(min_length=1)
     stock: str | None = Field(default=None, min_length=1)
-    symbol: str | None = Field(default=None, min_length=1)
+    # 모델이 종목명을 코드 자리에 넣으면 다른 종목을 주문할 수 있으므로 형식을 고정한다.
+    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
     side: OrderSide | None = None
     quantity: OrderQuantity | None = None
     order_type: OrderType | None = None
@@ -549,10 +550,18 @@ class OrderIntent(BaseModel):
 
 
 class OrderState(TypedDict, total=False):
-    """주문 하위 그래프가 GraphState에 추가로 기록하는 값."""
+    """주문 하위 그래프가 GraphState에 추가로 기록하는 값.
+
+    종목 식별 값은 종목 분석과 같은 모델을 쓰되 상태 키는 분리한다. 한 대화에서
+    두 기능을 오갈 때 이전 기능이 확정한 종목이 다음 주문에 새어 들지 않게 한다.
+    """
 
     order_intent: OrderIntent | None
     order_missing_slots: tuple[OrderSlot, ...]
+    order_identification_status: StockIdentificationStatus
+    order_search_candidates: tuple[StockSearchCandidate, ...]
+    order_resolved_stock: ResolvedStock | None
+    order_identification_error: str | None
 
 
 @dataclass(frozen=True)

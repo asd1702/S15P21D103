@@ -1,15 +1,17 @@
 """종목 분석 Intent 추출과 search_stock 기반 종목 식별."""
 
 import json
-import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol, cast
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from pydantic import ValidationError
 
 from app.clients.llm import get_llm
 from app.config import get_settings
+from app.graph.nodes.stock_search import (
+    build_search_stock_call,
+    resolve_search_candidates,
+)
 from app.graph.state import (
     GraphState,
     ResolvedStock,
@@ -31,7 +33,6 @@ STOCK_ANALYSIS_INTENT_PROMPT = """사용자의 최신 종목 분석 요청을 �
 조회 기간을 명시하지 않았다면 period는 null로 두세요.
 요청에서 확인할 수 없는 값은 추측하지 말고 비워 두세요."""
 
-SEARCH_STOCK_LIMIT = 5
 
 
 class IntentModel(Protocol):
@@ -150,12 +151,7 @@ async def stock_search_tool_call_node(
     if intent is None or intent.stock is None or not should_search_stock(state):
         raise ValueError("종목 검색 Tool 호출에는 검색이 필요한 종목명이 있어야 합니다.")
 
-    tool_call = {
-        "name": "search_stock",
-        "args": {"query": intent.stock, "limit": SEARCH_STOCK_LIMIT},
-        "id": f"call_{uuid.uuid4().hex}",
-        "type": "tool_call",
-    }
+    tool_call = build_search_stock_call(intent.stock)
     return {"messages": [AIMessage(content="", tool_calls=[tool_call])]}
 
 
@@ -213,66 +209,17 @@ def resolve_stock_search_result(state: GraphState) -> GraphState:
         raise ValueError("종목 검색 결과 처리에는 종목명이 포함된 Intent가 필요합니다.")
 
     messages = state.get("messages", [])
-    if not messages or not isinstance(messages[-1], ToolMessage):
-        return _result_update("INVALID_RESULT")
-    message = messages[-1]
-    if message.name != "search_stock":
-        return _result_update("INVALID_RESULT")
-
-    payload = _tool_payload(message)
-    if payload is None:
-        return _result_update("INVALID_RESULT")
-    if payload.get("ok") is False:
-        error = payload.get("error")
-        error_message = error.get("message") if isinstance(error, Mapping) else None
-        return _result_update(
-            "SEARCH_FAILED",
-            error=error_message if isinstance(error_message, str) else None,
-        )
-    if payload.get("ok") is not True:
-        return _result_update("INVALID_RESULT")
-
-    data = payload.get("data")
-    raw_candidates = data.get("results") if isinstance(data, Mapping) else None
-    if not isinstance(raw_candidates, list):
-        return _result_update("INVALID_RESULT")
-    try:
-        candidates = tuple(
-            StockSearchCandidate.model_validate(candidate) for candidate in raw_candidates
-        )
-    except ValidationError:
-        return _result_update("INVALID_RESULT")
-    if len({candidate.symbol for candidate in candidates}) != len(candidates):
-        return _result_update("INVALID_RESULT")
-    if not candidates:
-        return _result_update("NOT_FOUND")
-
-    exact_name_matches = tuple(
-        candidate for candidate in candidates if candidate.name == intent.stock
+    resolution = resolve_search_candidates(
+        messages[-1] if messages else None,
+        stock=intent.stock,
+        symbol=intent.symbol,
     )
-    if intent.symbol is not None:
-        exact_identifier_matches = tuple(
-            candidate
-            for candidate in exact_name_matches
-            if candidate.symbol == intent.symbol
-        )
-        if len(exact_identifier_matches) == 1:
-            selected = exact_identifier_matches[0]
-            return _result_update(
-                "RESOLVED",
-                candidates=candidates,
-                resolved_stock=_resolved_from_candidate(selected),
-            )
-        return _result_update("MISMATCH", candidates=candidates)
-
-    if len(exact_name_matches) == 1:
-        selected = exact_name_matches[0]
-        return _result_update(
-            "RESOLVED",
-            candidates=candidates,
-            resolved_stock=_resolved_from_candidate(selected),
-        )
-    return _result_update("AMBIGUOUS", candidates=candidates)
+    return _result_update(
+        resolution.status,
+        candidates=resolution.candidates,
+        resolved_stock=resolution.resolved,
+        error=resolution.error,
+    )
 
 
 async def stock_search_result_node(state: GraphState) -> GraphState:
