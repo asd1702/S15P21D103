@@ -51,4 +51,48 @@ class AiJobTest {
                         .lastActivityAt(NOW)
                         .build());
     }
+
+    @Test
+    void allowsRequestedAndProcessingCancellation() {
+        AiJob requested = AiJob.requested(
+                10L, 20L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
+
+        requested.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(1));
+
+        assertThat(requested.getStatus()).isEqualTo(AiJobStatus.CANCELLED);
+        assertThat(requested.getTerminalCode()).isEqualTo(AiJobTerminalCodes.USER_CANCELLED);
+        assertThat(requested.getFinishedAt()).isEqualTo(NOW.plusSeconds(1));
+        assertThat(requested.getLastActivityAt()).isEqualTo(NOW.plusSeconds(1));
+
+        AiJob processing = AiJob.requested(
+                10L, 21L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
+        processing.markProcessing(NOW.plusSeconds(1));
+        processing.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(2));
+
+        assertThat(processing.getStatus()).isEqualTo(AiJobStatus.CANCELLED);
+        assertThat(processing.getTerminalCode()).isEqualTo(AiJobTerminalCodes.USER_CANCELLED);
+    }
+
+    @Test
+    void rejectsCancellationFromEveryTerminalState() {
+        AiJob completed = AiJob.requested(
+                10L, 20L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
+        completed.markProcessing(NOW.plusSeconds(1));
+        completed.complete(30L, NOW.plusSeconds(2));
+
+        AiJob failed = AiJob.requested(
+                10L, 21L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
+        failed.fail(AiJobTerminalCodes.AI_JOB_TIMEOUT, NOW.plusSeconds(1));
+
+        AiJob cancelled = AiJob.requested(
+                10L, 22L, UUID.randomUUID(), NOW.plusMinutes(5), NOW);
+        cancelled.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(1));
+
+        assertThatIllegalStateException()
+                .isThrownBy(() -> completed.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(3)));
+        assertThatIllegalStateException()
+                .isThrownBy(() -> failed.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(3)));
+        assertThatIllegalStateException()
+                .isThrownBy(() -> cancelled.cancel(AiJobTerminalCodes.USER_CANCELLED, NOW.plusSeconds(3)));
+    }
 }

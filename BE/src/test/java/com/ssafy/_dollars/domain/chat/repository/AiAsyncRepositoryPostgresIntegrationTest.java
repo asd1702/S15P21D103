@@ -39,6 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @ActiveProfiles("postgres-smoke")
@@ -131,6 +132,17 @@ class AiAsyncRepositoryPostgresIntegrationTest {
                 .get()
                 .extracting(AiJob::getAiJobId)
                 .isEqualTo(saved.getAiJobId());
+    }
+
+    @Test
+    @Transactional
+    void scopesPessimisticAiJobLookupToChatAndUserMessage() {
+        AiJob job = saveRequested(userMessageId, UUID.randomUUID());
+
+        assertThat(aiJobRepository.findByChatIdAndUserMessageIdForUpdate(chatId, userMessageId))
+                .contains(job);
+        assertThat(aiJobRepository.findByChatIdAndUserMessageIdForUpdate(chatId + 999_999L, userMessageId))
+                .isEmpty();
     }
 
     @Test
