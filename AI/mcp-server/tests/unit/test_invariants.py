@@ -85,11 +85,24 @@ async def test_킬스위치가_켜지면_주문이_막힌다() -> None:
     assert e.value.code is ErrorCode.TRADING_DISABLED
 
 
-def test_화이트리스트_외_종목은_거부된다() -> None:
+def test_화이트리스트_외_종목은_거부된다(monkeypatch: pytest.MonkeyPatch) -> None:
+    """💰 목록을 테스트가 직접 정한다. `.env` 값에 기대면 로컬 설정이 테스트를 바꾼다."""
+    monkeypatch.setattr(settings, "dev_symbol_whitelist", "005930")
+
     check_whitelist("005930")  # 통과해야 한다
     with pytest.raises(ToolError) as e:
         check_whitelist("035720")
     assert e.value.code is ErrorCode.SYMBOL_NOT_ALLOWED
+
+
+def test_빈_화이트리스트는_제한_없음이다(monkeypatch: pytest.MonkeyPatch) -> None:
+    """💰 빈 목록을 "아무것도 허용 안 함"으로 읽으면 끄려던 사람이 전 종목을 잠근다.
+
+    전부 막는 건 킬스위치(TRADING_ENABLED=false)의 역할이다. 이 가드는 "개발 중
+    특정 종목으로 좁히기"가 목적이고, 좁히지 않는 상태가 기본이어야 한다.
+    """
+    monkeypatch.setattr(settings, "dev_symbol_whitelist", "")
+    check_whitelist("035720")  # 아무 종목이나 통과한다
 
 
 def test_수량_금액_상한(monkeypatch: pytest.MonkeyPatch) -> None:
