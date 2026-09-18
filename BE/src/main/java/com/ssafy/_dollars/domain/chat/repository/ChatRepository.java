@@ -10,6 +10,9 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -25,6 +28,21 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
     boolean existsByIdAndUserIdAndDeletedFalse(Long id, Long userId);
 
     Optional<Chat> findByIdAndUserIdAndDeletedFalse(Long id, Long userId);
+
+    // AI chat workflows must acquire locks in the order Chat -> AiJob.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Chat c "
+            + "where c.id = :chatId "
+            + "and c.userId = :userId "
+            + "and c.deleted = false")
+    Optional<Chat> findOwnedActiveByIdForUpdate(
+            @Param("chatId") Long chatId,
+            @Param("userId") Long userId
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Chat c where c.id = :chatId")
+    Optional<Chat> findByIdForUpdate(@Param("chatId") Long chatId);
 
     @Transactional
     @Modifying

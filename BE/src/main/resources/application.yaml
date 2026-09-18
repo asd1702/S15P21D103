@@ -17,6 +17,48 @@ spring:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
       timeout: ${REDIS_TIMEOUT:2s}
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${AI_CHAT_EVENTS_GROUP_ID:backend-ai-events}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+
+ai:
+  notifications:
+    enabled: ${AI_NOTIFICATIONS_ENABLED:false}
+    redis-channel: ${AI_NOTIFICATIONS_REDIS_CHANNEL:ai.chat.notifications}
+    sse-event-name: ${AI_NOTIFICATION_SSE_EVENT_NAME:ai-chat-event}
+  kafka:
+    chat-events-consumer:
+      enabled: ${AI_CHAT_EVENTS_CONSUMER_ENABLED:false}
+  outbox:
+    relay:
+      enabled: ${AI_OUTBOX_RELAY_ENABLED:false}
+      instance-id: ${OUTBOX_RELAY_INSTANCE_ID:${HOSTNAME:local}}
+      poll-delay-ms: ${AI_OUTBOX_RELAY_POLL_DELAY_MS:500}
+      batch-size: ${AI_OUTBOX_RELAY_BATCH_SIZE:1}
+      lease-duration: ${AI_OUTBOX_RELAY_LEASE_DURATION:30s}
+      publish-timeout: ${AI_OUTBOX_RELAY_PUBLISH_TIMEOUT:12s}
+      max-attempts: ${AI_OUTBOX_RELAY_MAX_ATTEMPTS:10}
+      base-backoff: ${AI_OUTBOX_RELAY_BASE_BACKOFF:1s}
+      max-backoff: ${AI_OUTBOX_RELAY_MAX_BACKOFF:60s}
+  job-watchdog:
+    enabled: ${AI_JOB_WATCHDOG_ENABLED:false}
+    fixed-delay-ms: ${AI_JOB_WATCHDOG_DELAY_MS:5000}
+    batch-size: ${AI_JOB_WATCHDOG_BATCH_SIZE:50}
+
 oauth:
   google:
     client-id: ${GOOGLE_CLIENT_ID}

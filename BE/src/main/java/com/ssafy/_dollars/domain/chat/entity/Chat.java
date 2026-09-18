@@ -46,4 +46,8 @@ public class Chat extends BaseTimeEntity {
     public void changeTitle(String title) {
         this.title = title;
     }
+
+    public void delete() {
+        this.deleted = true;
+    }
 }

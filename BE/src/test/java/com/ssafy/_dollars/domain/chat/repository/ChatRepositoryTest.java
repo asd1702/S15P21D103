@@ -184,6 +184,32 @@ class ChatRepositoryTest {
         assertThat(chatRepository.findByIdAndUserIdAndDeletedFalse(deleted.getId(), ME)).isEmpty();
     }
 
+    @Test
+    @DisplayName("비관적 락 조회는 내 활성 채팅만 반환한다")
+    void findsOwnedActiveChatForUpdate() {
+        Chat mine = save(ME, "잠글 방", false);
+        Chat others = save(OTHER, "남의 방", false);
+        Chat deleted = save(ME, "지운 방", true);
+
+        assertThat(chatRepository.findOwnedActiveByIdForUpdate(mine.getId(), ME))
+                .isPresent();
+        assertThat(chatRepository.findOwnedActiveByIdForUpdate(others.getId(), ME))
+                .isEmpty();
+        assertThat(chatRepository.findOwnedActiveByIdForUpdate(deleted.getId(), ME))
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("AI event용 비관적 락 조회는 소유자나 삭제 여부와 무관하게 방을 잠근다")
+    void findsChatForUpdateWithoutOwnershipOrActiveFilter() {
+        Chat mine = save(ME, "내 방", false);
+        Chat deleted = save(ME, "삭제된 방", true);
+
+        assertThat(chatRepository.findByIdForUpdate(mine.getId())).isPresent();
+        assertThat(chatRepository.findByIdForUpdate(deleted.getId())).isPresent();
+        assertThat(chatRepository.findByIdForUpdate(999_999L)).isEmpty();
+    }
+
     private Chat reload(Long chatId) {
         entityManager.flush();
         entityManager.clear();

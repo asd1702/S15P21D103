@@ -102,4 +102,20 @@ public class SSEServiceTest {
         assertThat(res).isEqualTo(true);
         verify(created.get(0), times(2)).send(any(SseEmitter.SseEventBuilder.class));
     }
+
+    @Test
+    @DisplayName("Send에 eventId를 넣으면 SSE id로 전달한다.")
+    public void sendWithEventIdTest() throws IOException {
+        registry.subscribe(1L);
+
+        registry.send(1L, "ai-chat-event", "event-123", Map.of("status", "PROCESSING"));
+
+        ArgumentCaptor<SseEmitter.SseEventBuilder> captor =
+                ArgumentCaptor.forClass(SseEmitter.SseEventBuilder.class);
+        verify(created.get(0), times(2)).send(captor.capture());
+        assertThat(captor.getAllValues().get(1).build().stream()
+                .map(data -> data.getData().toString())
+                .collect(Collectors.joining()))
+                .contains("id:event-123");
+    }
 }

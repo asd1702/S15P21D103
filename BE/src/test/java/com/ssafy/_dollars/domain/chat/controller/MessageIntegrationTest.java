@@ -2,9 +2,18 @@ package com.ssafy._dollars.domain.chat.controller;
 
 import com.jayway.jsonpath.JsonPath;
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
+import com.ssafy._dollars.domain.chat.constant.AiEventProducers;
+import com.ssafy._dollars.domain.chat.constant.AiEventTypes;
+import com.ssafy._dollars.domain.chat.constant.AiKafkaTopics;
+import com.ssafy._dollars.domain.chat.entity.AiJob;
+import com.ssafy._dollars.domain.chat.entity.AiJobStatus;
 import com.ssafy._dollars.domain.chat.entity.Chat;
 import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
+import com.ssafy._dollars.domain.chat.entity.OutboxEvent;
+import com.ssafy._dollars.domain.chat.entity.OutboxEventStatus;
+import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
+import com.ssafy._dollars.domain.chat.repository.OutboxEventRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
 import com.ssafy._dollars.domain.user.entity.Role;
@@ -22,6 +31,9 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
@@ -48,10 +60,18 @@ class MessageIntegrationTest {
     private MessageRepository messageRepository;
 
     @Autowired
+    private AiJobRepository aiJobRepository;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
     private JwtProvider jwtProvider;
 
     @AfterEach
     void cleanUp() {
+        outboxEventRepository.deleteAll();
+        aiJobRepository.deleteAll();
         messageRepository.deleteAll();
         chatRepository.deleteAll();
     }
@@ -74,6 +94,23 @@ class MessageIntegrationTest {
                 .andExpect(jsonPath("$.data.createdAt").exists());
 
         assertThat(messageRepository.findAll()).hasSize(1);
+
+        AiJob job = aiJobRepository.findAll().stream().findFirst().orElseThrow();
+        OutboxEvent outbox = outboxEventRepository.findAll().stream().findFirst().orElseThrow();
+        assertThat(job.getStatus()).isEqualTo(AiJobStatus.REQUESTED);
+        assertThat(outbox.getStatus()).isEqualTo(OutboxEventStatus.PENDING);
+        assertThat(outbox.getTopic()).isEqualTo(AiKafkaTopics.REQUEST);
+        assertThat(outbox.getEventType()).isEqualTo(AiEventTypes.AI_RESPONSE_REQUESTED);
+        assertThat(outbox.getMessageKey()).isEqualTo(String.valueOf(chat.getId()));
+        assertThat(outbox.getEventId()).isEqualTo(job.getRequestEventId());
+        assertThat(outbox.getEventBody().get("eventId").asText())
+                .isEqualTo(job.getRequestEventId().toString());
+        assertThat(outbox.getEventBody().get("producer").asText())
+                .isEqualTo(AiEventProducers.BACKEND);
+        assertThat(outbox.getEventBody().get("payload").get("context").get("summary").isNull())
+                .isTrue();
+        assertThat(outbox.getEventBody().get("payload").get("context").get("currentMessage")
+                .get("messageId").asLong()).isEqualTo(job.getUserMessageId());
     }
 
     @Test
@@ -109,6 +146,77 @@ class MessageIntegrationTest {
                 .andExpect(status().isNotFound());
 
         assertThat(messageRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("활성 AI 작업이 있으면 새 메시지를 저장하지 않고 409 를 준다")
+    void rejectsMessageWhenAiJobIsActive() throws Exception {
+        Chat chat = saveChat(ME, false);
+        Message previous = saveMessage(chat.getId(), MessageRole.USER, "이전 요청");
+        LocalDateTime now = LocalDateTime.of(2026, 9, 18, 4, 30);
+        aiJobRepository.saveAndFlush(AiJob.requested(
+                chat.getId(), previous.getId(), UUID.randomUUID(), now.plusMinutes(5), now
+        ));
+
+        mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"중복 요청\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("CHAT_AI_JOB_IN_PROGRESS"));
+
+        assertThat(messageRepository.findAll()).hasSize(1);
+        assertThat(aiJobRepository.findAll()).hasSize(1);
+        assertThat(outboxEventRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("기존 AI 작업이 terminal 상태면 새 메시지와 작업을 생성한다")
+    void allowsMessageAfterTerminalAiJob() throws Exception {
+        Chat chat = saveChat(ME, false);
+        Message previous = saveMessage(chat.getId(), MessageRole.USER, "완료된 요청");
+        LocalDateTime now = LocalDateTime.of(2026, 9, 18, 4, 30);
+        AiJob failed = AiJob.requested(
+                chat.getId(), previous.getId(), UUID.randomUUID(), now.plusMinutes(5), now
+        );
+        failed.fail("AI_JOB_TIMEOUT", now.plusMinutes(1));
+        aiJobRepository.saveAndFlush(failed);
+
+        mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"새 요청\"}"))
+                .andExpect(status().isAccepted());
+
+        assertThat(messageRepository.findAll()).hasSize(2);
+        assertThat(aiJobRepository.findAll()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("AI 컨텍스트는 이전 메시지를 시간순으로 담고 현재 메시지를 별도로 담는다")
+    void persistsOrderedContextSnapshot() throws Exception {
+        Chat chat = saveChat(ME, false);
+        Message first = saveMessage(chat.getId(), MessageRole.USER, "첫 번째");
+        Message second = saveMessage(chat.getId(), MessageRole.ASSISTANT, "두 번째");
+
+        mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"현재 질문\"}"))
+                .andExpect(status().isAccepted());
+
+        OutboxEvent outbox = outboxEventRepository.findAll().stream().findFirst().orElseThrow();
+        var context = outbox.getEventBody().get("payload").get("context");
+        assertThat(context.get("recentMessages")).hasSize(2);
+        assertThat(context.get("recentMessages").get(0).get("messageId").asLong())
+                .isEqualTo(first.getId());
+        assertThat(context.get("recentMessages").get(1).get("messageId").asLong())
+                .isEqualTo(second.getId());
+        assertThat(context.get("currentMessage").get("messageId").asLong())
+                .isNotEqualTo(first.getId())
+                .isNotEqualTo(second.getId());
+        assertThat(context.get("currentMessage").get("content").asText())
+                .isEqualTo("현재 질문");
     }
 
     @Test
@@ -230,8 +338,8 @@ class MessageIntegrationTest {
         return chatRepository.save(chat);
     }
 
-    private void saveMessage(Long chatId, MessageRole role, String content) {
-        messageRepository.save(Message.builder()
+    private Message saveMessage(Long chatId, MessageRole role, String content) {
+        return messageRepository.save(Message.builder()
                 .chatId(chatId)
                 .role(role)
                 .content(content)

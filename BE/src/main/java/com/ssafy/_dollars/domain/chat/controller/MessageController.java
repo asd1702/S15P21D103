@@ -4,6 +4,7 @@ import com.ssafy._dollars.domain.chat.dto.request.MessageCreate;
 import com.ssafy._dollars.domain.chat.dto.request.MessageListRequest;
 import com.ssafy._dollars.domain.chat.dto.response.MessagePageResponse;
 import com.ssafy._dollars.domain.chat.dto.response.MessageResponse;
+import com.ssafy._dollars.domain.chat.cancellation.AiJobCancellationFacade;
 import com.ssafy._dollars.domain.chat.service.MessageService;
 import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.security.AuthenticatedUser;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MessageController {
 
     private final MessageService messageService;
+    private final AiJobCancellationFacade cancellationFacade;
 
     @PostMapping
     public ResponseEntity<ApiResponse<MessageResponse>> send(
@@ -56,5 +58,17 @@ public class MessageController {
         );
 
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PostMapping("/{userMessageId}/cancel")
+    public ResponseEntity<Void> cancel(
+            @PathVariable Long chatId,
+            @PathVariable Long userMessageId,
+            Authentication authentication
+    ) {
+        Long userId = AuthenticatedUser.id(authentication);
+        cancellationFacade.cancelByUser(userId, chatId, userMessageId);
+
+        return ResponseEntity.noContent().build();
     }
 }

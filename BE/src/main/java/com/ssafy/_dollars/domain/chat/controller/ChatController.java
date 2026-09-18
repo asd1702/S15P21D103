@@ -5,6 +5,7 @@ import com.ssafy._dollars.domain.chat.dto.request.ChatListRequest;
 import com.ssafy._dollars.domain.chat.dto.request.ChatTitleUpdate;
 import com.ssafy._dollars.domain.chat.dto.response.ChatPageResponse;
 import com.ssafy._dollars.domain.chat.dto.response.ChatResponse;
+import com.ssafy._dollars.domain.chat.service.ChatDeletionFacade;
 import com.ssafy._dollars.domain.chat.service.ChatService;
 import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.security.AuthenticatedUser;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ChatController {
 
     private final ChatService chatService;
+    private final ChatDeletionFacade chatDeletionFacade;
 
     @PostMapping
     public ResponseEntity<ApiResponse<ChatResponse>> create(
@@ -76,7 +78,7 @@ public class ChatController {
             Authentication authentication
     ) {
         Long userId = Long.parseLong(authentication.getName());
-        chatService.delete(userId, chatId);
+        chatDeletionFacade.delete(userId, chatId);
 
         return ResponseEntity.noContent().build();
     }
