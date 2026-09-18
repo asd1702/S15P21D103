@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SERVER_EVENT } from "../../../api/eventStream";
+import { useServerEvent } from "../../../hooks/useServerEvent";
 import {
   getChatMessages,
   sendChatMessage,
   type ChatMessage,
 } from "../api/chatApi";
+import { parseChatMessage } from "../api/chatEvents";
 
 const LOAD_FAILED_MESSAGE = "대화를 불러오지 못했어요.";
 const LOAD_OLDER_FAILED_MESSAGE = "이전 대화를 불러오지 못했어요.";
+const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 확인해주세요.";
+const REPLY_TIMEOUT_MS = 60000;
 
 export type MessageStatus = "sending" | "sent" | "failed";
 
@@ -85,6 +90,9 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [sentMessageIds, setSentMessageIds] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
+  const [timedOutChatIds, setTimedOutChatIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const sendingRef = useRef(new Set<number>());
   const isLoadingOlderRef = useRef(false);
 
@@ -97,6 +105,52 @@ export const useChatMessages = (activeChatId: number | null) => {
     },
     [],
   );
+
+  const clearReplyTimeout = useCallback((chatId: number) => {
+    setTimedOutChatIds((prev) => {
+      if (!prev.has(chatId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(chatId);
+      return next;
+    });
+  }, []);
+
+  const receiveMessage = useCallback(
+    (data: unknown) => {
+      const message = parseChatMessage(data);
+
+      if (message === null) {
+        return;
+      }
+
+      clearReplyTimeout(message.chatId);
+      setConversations((prev) => {
+        const conversation = prev[message.chatId];
+
+        if (
+          conversation === undefined ||
+          conversation.messages.some(
+            (item) => item.messageId === message.messageId,
+          )
+        ) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          [message.chatId]: {
+            ...conversation,
+            messages: [...conversation.messages, fromServer(message)],
+          },
+        };
+      });
+    },
+    [clearReplyTimeout],
+  );
+
+  useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
 
   const setSending = useCallback((chatId: number, sending: boolean) => {
     if (sending) {
@@ -237,6 +291,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         isLocal: true,
       };
 
+      clearReplyTimeout(chatId);
       setSending(chatId, true);
       updateConversation(chatId, (previous) => ({
         ...previous,
@@ -246,7 +301,7 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       return true;
     },
-    [deliver, setSending, updateConversation],
+    [clearReplyTimeout, deliver, setSending, updateConversation],
   );
 
   const resend = useCallback(
@@ -275,6 +330,24 @@ export const useChatMessages = (activeChatId: number | null) => {
     lastMessage.role === "USER" &&
     lastMessage.status === "sent" &&
     sentMessageIds.has(lastMessage.messageId);
+  const awaitingMessageId = isAwaitingReply ? lastMessage.messageId : null;
+  const isReplyTimedOut =
+    isAwaitingReply &&
+    activeChatId !== null &&
+    timedOutChatIds.has(activeChatId);
+
+  useEffect(() => {
+    if (activeChatId === null || awaitingMessageId === null) {
+      return;
+    }
+
+    const chatId = activeChatId;
+    const timer = setTimeout(() => {
+      setTimedOutChatIds((prev) => new Set(prev).add(chatId));
+    }, REPLY_TIMEOUT_MS);
+
+    return () => clearTimeout(timer);
+  }, [activeChatId, awaitingMessageId]);
 
   return {
     messages: conversation.messages,
@@ -292,6 +365,7 @@ export const useChatMessages = (activeChatId: number | null) => {
     isSending: activeChatId !== null && sendingChatIds.has(activeChatId),
     send,
     resend,
-    isAwaitingReply,
+    isAwaitingReply: isAwaitingReply && !isReplyTimedOut,
+    replyError: isReplyTimedOut ? REPLY_TIMEOUT_MESSAGE : "",
   };
 };
