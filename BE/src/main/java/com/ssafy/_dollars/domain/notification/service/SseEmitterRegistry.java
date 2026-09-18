@@ -48,13 +48,23 @@ public class SseEmitterRegistry {
     }
 
     public boolean send(Long userId, String eventName, Object data) {
+        return send(userId, eventName, null, data);
+    }
+
+    public boolean send(Long userId, String eventName, String eventId, Object data) {
         SseEmitter emitter = emitters.get(userId);
         if (emitter == null) {
             return false;
         }
 
         try {
-            emitter.send(SseEmitter.event().name(eventName).data(data));
+            SseEmitter.SseEventBuilder builder = SseEmitter.event()
+                    .name(eventName)
+                    .data(data);
+            if (eventId != null) {
+                builder.id(eventId);
+            }
+            emitter.send(builder);
         } catch (IOException | IllegalStateException e) {
             log.debug("SSE 전송 실패로 연결을 정리합니다. userId={}, event={}", userId, eventName);
             emitter.completeWithError(e);

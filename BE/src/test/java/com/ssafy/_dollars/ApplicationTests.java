@@ -27,6 +27,8 @@ class ApplicationTests {
 	void contextLoads() {
 		assertThat(clock.getZone()).isEqualTo(ZoneOffset.UTC);
 		assertThat(applicationContext.containsBean("outboxRelayScheduler")).isFalse();
+		assertThat(applicationContext.containsBean("aiJobWatchdogScheduler")).isFalse();
+		assertThat(applicationContext.containsBean("aiNotificationRedisMessageListenerContainer")).isFalse();
 	}
 
 }
