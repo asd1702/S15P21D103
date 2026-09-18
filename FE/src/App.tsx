@@ -10,6 +10,7 @@ import Login from "./page/Login/ui/Login";
 import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
 import Chat from "./page/Chat/ui/Chat";
 import NotFound from "./page/NotFound/ui/NotFound";
+import MyPage from "./page/MyPage/ui/MyPage";
 
 function App() {
   useAuthStorageSync();
@@ -71,6 +72,7 @@ function App() {
         <Route path="/auth/google/callback" element={<OAuthCallback />} />
 
         <Route element={<RequireAuth />}>
+          <Route path="/mypage" element={<MyPage />} />
           <Route path="/chat" element={<Chat />} />
         </Route>
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ChevronRight,
   Clock,
@@ -82,6 +83,7 @@ export default function ChatSidebar({
   onResizeStart,
   onResizeKeyDown,
 }: ChatSidebarProps) {
+  const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
@@ -245,6 +247,15 @@ export default function ChatSidebar({
       <div className={style.userArea} ref={userAreaRef}>
         {isUserMenuOpen && (
           <div className={style.userMenu} role="menu" aria-label="사용자 메뉴">
+            <button
+              type="button"
+              role="menuitem"
+              className={style.userMenuItem}
+              onClick={() => navigate("/mypage")}
+            >
+              <User size={16} />
+              내 정보
+            </button>
             <button
               type="button"
               role="menuitem"
