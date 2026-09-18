@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import type { OrderApproval } from "../../api/chatApi";
 import style from "./OrderApprovalCard.module.css";
@@ -42,11 +42,25 @@ export default function OrderApprovalCard({
   error,
   onConfirm,
 }: OrderApprovalCardProps) {
+  const [isConfirming, setIsConfirming] = useState(false);
   const remaining = useRemaining(approval.expiresAt, approval.status === "READY");
   const isExpired = approval.status === "EXPIRED" || remaining <= 0;
   const isReady = approval.status === "READY" && !isExpired;
   const isBuy = approval.side === "BUY";
+  const isReal = approval.env === "real";
   const amountLabel = approval.isEstimate ? "예상 주문금액" : "주문금액";
+  const sideLabel = isBuy ? "매수" : "매도";
+
+  const showConfirm = isReady && isConfirming;
+
+  const requestConfirm = useCallback(() => {
+    if (isReal) {
+      setIsConfirming(true);
+      return;
+    }
+
+    onConfirm(approval.approvalId);
+  }, [approval.approvalId, isReal, onConfirm]);
 
   const statusNotice = () => {
     if (isSubmitting) {
@@ -158,21 +172,51 @@ export default function OrderApprovalCard({
         </ul>
       )}
 
-      <div className={style.footer}>
-        <span className={style.footerText} role={isReady ? "timer" : undefined}>
-          {isReady ? remainingLabel(remaining) : notice}
-        </span>
-        {isReady && (
-          <button
-            type="button"
-            className={style.confirmButton}
-            onClick={() => onConfirm(approval.approvalId)}
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? "전송 중…" : "주문 확인하기"}
-          </button>
-        )}
-      </div>
+      {showConfirm ? (
+        <div className={style.confirmPanel} role="group" aria-label="주문 확인">
+          <p className={style.confirmTitle}>실전 계좌로 실제 주문이 전송돼요.</p>
+          <p className={style.confirmDetail}>
+            {approval.name} {approval.qty}주를 {sideLabel}할까요?
+            <span className={style.confirmAmount}>
+              {amountLabel} {won(approval.estimatedAmount)}
+            </span>
+          </p>
+          <div className={style.confirmActions}>
+            <button
+              type="button"
+              className={style.cancelButton}
+              onClick={() => setIsConfirming(false)}
+              disabled={isSubmitting}
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              className={style.confirmButton}
+              onClick={() => onConfirm(approval.approvalId)}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "전송 중…" : "주문하기"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className={style.footer}>
+          <span className={style.footerText} role={isReady ? "timer" : undefined}>
+            {isReady ? remainingLabel(remaining) : notice}
+          </span>
+          {isReady && (
+            <button
+              type="button"
+              className={style.confirmButton}
+              onClick={requestConfirm}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "전송 중…" : "주문 확인하기"}
+            </button>
+          )}
+        </div>
+      )}
 
       {isReady && notice && <p className={style.detail}>{notice}</p>}
 
