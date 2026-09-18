@@ -10,7 +10,7 @@ from langchain_core.tools import tool
 from app.clients.mcp import MCPUnavailableError
 from app.graph.builder import build_graph
 from app.graph.nodes.agent import ITERATION_LIMIT_REPLY
-from app.graph.nodes.guardrail import UNSUPPORTED_FULL_BUY_REPLY
+from app.graph.nodes.order_guardrail import UNSUPPORTED_FULL_BUY_REPLY
 from app.graph.state import OrderIntent
 from app.mq.handler import MQRoute, handle_message
 from app.services import orchestrator
@@ -87,7 +87,7 @@ def install_real_graph(monkeypatch, llm: ScenarioLLM, tools=()):
     graph = build_graph(tools, checkpointer=manager.checkpointer)
 
     monkeypatch.setattr("app.graph.nodes.router.get_llm", lambda *args, **kwargs: llm)
-    monkeypatch.setattr("app.graph.nodes.guardrail.get_llm", lambda *args, **kwargs: llm)
+    monkeypatch.setattr("app.graph.nodes.order_guardrail.get_llm", lambda *args, **kwargs: llm)
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *args, **kwargs: llm)
     monkeypatch.setattr(orchestrator, "_session_manager", manager)
 
@@ -481,7 +481,7 @@ async def test_iteration_limit_stops_repeated_tool_calls_at_graph_boundary(monke
         max_iterations=2,
     )
     monkeypatch.setattr("app.graph.nodes.router.get_llm", lambda *args, **kwargs: llm)
-    monkeypatch.setattr("app.graph.nodes.guardrail.get_llm", lambda *args, **kwargs: llm)
+    monkeypatch.setattr("app.graph.nodes.order_guardrail.get_llm", lambda *args, **kwargs: llm)
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *args, **kwargs: llm)
     monkeypatch.setattr(orchestrator, "_session_manager", manager)
 

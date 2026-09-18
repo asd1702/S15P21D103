@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.graph.nodes.confirmation import order_confirmation_node, render_order_confirmation
+from app.graph.nodes.order_confirmation import order_confirmation_node, render_order_confirmation
 from app.schemas import OrderApproval
 
 

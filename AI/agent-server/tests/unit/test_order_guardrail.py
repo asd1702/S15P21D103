@@ -3,7 +3,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.graph.nodes.guardrail import (
+from app.graph.nodes.order_guardrail import (
     UNSUPPORTED_CANCEL_REPLY,
     UNSUPPORTED_FULL_BUY_REPLY,
     UNSUPPORTED_MODIFY_REPLY,
@@ -118,7 +118,7 @@ async def test_guardrail_extracts_intent_and_preserves_latest_user_utterance(mon
             }
 
     monkeypatch.setattr(
-        "app.graph.nodes.guardrail.get_llm", lambda *a, **kw: FakeStructuredLLM()
+        "app.graph.nodes.order_guardrail.get_llm", lambda *a, **kw: FakeStructuredLLM()
     )
     latest = "그럼 삼성전자 보유분은 다 팔아줘"
     state = {

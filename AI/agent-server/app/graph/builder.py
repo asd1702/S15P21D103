@@ -17,13 +17,6 @@ from app.clients.mcp import (
 )
 from app.config import get_settings
 from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
-from app.graph.nodes.approval import capture_order_approval
-from app.graph.nodes.confirmation import order_confirmation_node
-from app.graph.nodes.guardrail import (
-    order_guardrail_node,
-    order_guardrail_reply_node,
-    should_block_order,
-)
 from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
@@ -35,6 +28,13 @@ from app.graph.nodes.news_impact import news_impact_node
 from app.graph.nodes.news_render import news_render_node
 from app.graph.nodes.news_search import news_search_node
 from app.graph.nodes.news_summary import news_summary_node
+from app.graph.nodes.order_approval import capture_order_approval
+from app.graph.nodes.order_confirmation import order_confirmation_node
+from app.graph.nodes.order_guardrail import (
+    order_guardrail_node,
+    order_guardrail_reply_node,
+    should_block_order,
+)
 from app.graph.nodes.portfolio_error import guard_portfolio_entry, guard_portfolio_narrative
 from app.graph.nodes.portfolio_guardrail import (
     portfolio_guardrail_node,

@@ -5,7 +5,7 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
-from app.graph.nodes.approval import capture_order_approval
+from app.graph.nodes.order_approval import capture_order_approval
 
 
 def approval_payload(ok: bool = True):
