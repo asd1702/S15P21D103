@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-KAFKA_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+KAFKA_DIR="${1:-$(cd -- "$SCRIPT_DIR/../workload" && pwd)}"
 
 if ! command -v kubectl >/dev/null 2>&1; then
   echo "kubectl is required for offline kustomize rendering." >&2
@@ -47,8 +47,9 @@ for forbidden in ("CHANGE_ME", "TODO", "localhost", "127.0.0.1"):
 documents = [doc for doc in yaml.safe_load_all(rendered_text) if doc]
 resources = {(doc.get("kind"), doc.get("metadata", {}).get("name")): doc for doc in documents}
 
-namespace = resources.get(("Namespace", "kafka"))
-assert namespace is not None, "Namespace/kafka is missing"
+allowed_kinds = {"Service", "StatefulSet"}
+unexpected_kinds = {doc.get("kind") for doc in documents} - allowed_kinds
+assert not unexpected_kinds, f"workload render contains unexpected kinds: {unexpected_kinds}"
 
 namespaced_kinds = {"Service", "StatefulSet"}
 for doc in documents:
@@ -173,7 +174,9 @@ for node_id in ("1", "2", "3"):
     assert resources_cfg["limits"] == {"cpu": "1", "memory": "1536Mi"}
 
 assert cluster_ids and len(cluster_ids) == 1, "all brokers must use one cluster id"
-assert len([doc for doc in documents if doc.get("kind") == "Namespace"]) == 1
+assert len([doc for doc in documents if doc.get("kind") == "Namespace"]) == 0
+assert len([doc for doc in documents if doc.get("kind") == "Role"]) == 0
+assert len([doc for doc in documents if doc.get("kind") == "RoleBinding"]) == 0
 assert len([doc for doc in documents if doc.get("kind") == "StatefulSet"]) == 3
 assert len([doc for doc in documents if doc.get("kind") == "Service"]) == 4
 print("Kafka render verification passed: 3 KRaft brokers, listeners, NodePorts, PVCs, and policies are consistent.")

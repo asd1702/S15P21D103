@@ -1,0 +1,72 @@
+.kafka-change-rules:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev_infra"'
+      changes:
+        - k3s/infra/kafka/**/*
+        - .gitlab/kafka.yml
+        - .gitlab-ci.yml
+      when: on_success
+    - when: never
+
+kafka-validate:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: line/kubectl-kustomize:1.36.1-5.8.1
+    entrypoint: [""]
+
+  extends:
+    - .kafka-change-rules
+
+  before_script:
+    - apk add --no-cache bash python3 py3-yaml
+    - command -v kubectl >/dev/null
+    - command -v bash >/dev/null
+    - command -v python3 >/dev/null
+    - |
+      python3 - <<'PY'
+      import yaml
+      print("PyYAML available")
+      PY
+
+  script:
+    - bash "$CI_PROJECT_DIR/k3s/infra/kafka/scripts/validate-kafka-render.sh"
+
+kafka-deploy:
+  stage: deploy
+
+  tags:
+    - k3s-cd
+
+  image:
+    name: line/kubectl-kustomize:1.36.1-5.8.1
+    entrypoint: [""]
+
+  extends:
+    - .kafka-change-rules
+
+  needs:
+    - kafka-validate
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev_infra"'
+      changes:
+        - k3s/infra/kafka/**/*
+        - .gitlab/kafka.yml
+        - .gitlab-ci.yml
+      when: manual
+    - when: never
+
+  resource_group: infra-kafka-deploy
+  allow_failure: false
+
+  before_script:
+    - apk add --no-cache bash
+    - command -v kubectl >/dev/null
+    - command -v bash >/dev/null
+
+  script:
+    - bash "$CI_PROJECT_DIR/k3s/infra/kafka/scripts/deploy-kafka.sh"

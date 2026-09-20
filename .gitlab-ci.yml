@@ -9,5 +9,6 @@ include:
   - local: '.gitlab/database.yml'
   - local: '.gitlab/runtime.yml'
   - local: '.gitlab/backend.yml'
+  - local: '.gitlab/kafka.yml'
   - local: '.gitlab/agent-server.yml'
   - local: '.gitlab/mcp-server.yml'

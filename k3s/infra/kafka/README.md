@@ -4,6 +4,70 @@ This directory is the declarative manifest for the external Kafka cluster on
 the `4dollar-cicd-01` k3s node. It is intentionally separate from the
 application runtime manifests under `k3s/runtime`.
 
+The manifest is split by ownership:
+
+```text
+k3s/infra/kafka/bootstrap/
+  Namespace/kafka and the namespace-scoped CI Role/RoleBinding
+  operator-applied once
+
+k3s/infra/kafka/workload/
+  Kafka Services and StatefulSets
+  GitLab CI-managed
+```
+
+The repository root kustomization is a full operator view of both directories.
+CI must render and apply `workload/` only; it must never reconcile the
+bootstrap RBAC.
+
+## Bootstrap RBAC
+
+An operator applies `bootstrap/` once, after confirming that the
+`gitlab-cd` namespace and its `default` ServiceAccount exist. The
+`kafka-deployer` Role is namespace-scoped to `kafka` and grants only the
+StatefulSet, Service, Pod read/log, and PVC read permissions required by the
+deployment job. It grants no Secret, Namespace, Node, ClusterRole, or
+ClusterRoleBinding access. The RoleBinding subject is:
+
+```text
+system:serviceaccount:gitlab-cd:default
+```
+
+Bootstrap is deliberately outside the normal CI workload path.
+
+## GitLab CI deployment
+
+The root pipeline includes `.gitlab/kafka.yml`:
+
+```text
+push on Dev_infra with Kafka changes
+  -> kafka-validate (test, offline render only)
+  -> kafka-deploy (manual, k3s-cd runner)
+```
+
+`kafka-deploy` uses the `infra-kafka-deploy` resource group and does not use
+the runtime GitLab Agent context, `KUBE_CONTEXT`, or a kubeconfig File
+Variable. Its Pod uses the mounted
+`system:serviceaccount:gitlab-cd:default` token and CA certificate to create a
+temporary kubeconfig targeting the in-cluster Kubernetes API. The temporary
+kubeconfig and rendered workload YAML are removed on every exit path.
+
+The pinned `line/kubectl-kustomize:1.36.1-5.8.1` image remains unchanged.
+`kafka-validate` installs only its missing verification dependencies
+(`bash`, `python3`, and Alpine `py3-yaml`) and runs the validation helper with
+`bash`. `kafka-deploy` installs `bash` only; it does not add a Python
+dependency.
+
+Before mutation, the job checks the namespace-scoped `kafka-deployer` Role,
+renders the workload graph, performs a server-side dry-run, and only then
+applies the Services and StatefulSets. It verifies StatefulSet readiness,
+three Ready Pods, NodePorts, and three Bound PVCs without reading Secret data.
+
+K-4 intentionally does not create topics, produce/consume messages, or test
+broker failure. Those functional checks are deferred until K-5. The Backend
+`KAFKA_BOOTSTRAP_SERVERS` configuration is also unchanged until that smoke
+test succeeds.
+
 ## Topology
 
 There are three explicitly managed Kafka 4.3.1 StatefulSets in the `kafka`
@@ -83,21 +147,31 @@ decision.
 No cluster access is required to render or verify these resources:
 
 ```bash
-kubectl kustomize k3s/infra/kafka
+kubectl kustomize k3s/infra/kafka/bootstrap
+kubectl kustomize k3s/infra/kafka/workload
 k3s/infra/kafka/scripts/verify-render.sh
 ```
 
-The verifier checks the image, KRaft IDs/quorum/cluster ID, listener and
-advertised address contracts, NodePorts, resources, PVC templates, and the
-absence of placeholders or `emptyDir`. It never applies resources.
+The verifier renders `workload/` by default and checks the image, KRaft
+IDs/quorum/cluster ID, listener and advertised address contracts, NodePorts,
+resources, PVC templates, and the absence of placeholders or `emptyDir`. It
+also confirms that Namespace/Role/RoleBinding resources are not part of the
+workload graph. It never applies resources.
 
 ## First manual apply (after review)
 
-The first deployment is intentionally operator-controlled; no GitLab CI job is
-added in K-3:
+The first bootstrap is intentionally operator-controlled:
 
 ```bash
-kubectl apply -k k3s/infra/kafka
+kubectl apply -k k3s/infra/kafka/bootstrap
+```
+
+After the bootstrap RoleBinding is in place, the workload is deployed through
+the manual `kafka-deploy` GitLab job. A local operator recovery apply, if ever
+needed, is limited to the namespace-scoped workload:
+
+```bash
+kubectl apply -k k3s/infra/kafka/workload
 kubectl -n kafka rollout status statefulset/kafka-1 --timeout=180s
 kubectl -n kafka rollout status statefulset/kafka-2 --timeout=180s
 kubectl -n kafka rollout status statefulset/kafka-3 --timeout=180s
