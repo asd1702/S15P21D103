@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BACKEND_YAML = ROOT / ".gitlab" / "backend.yml"
 RUNTIME_YAML = ROOT / ".gitlab" / "runtime.yml"
 DATABASE_YAML = ROOT / ".gitlab" / "database.yml"
+COMMON_YAML = ROOT / ".gitlab" / "common.yml"
 COMMON_SCRIPT = ROOT / "k3s" / "runtime" / "scripts" / "deploy-backend-runtime.sh"
 TEST_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
@@ -22,7 +23,23 @@ def main():
     backend = yaml.safe_load(BACKEND_YAML.read_text(encoding="utf-8"))
     runtime = yaml.safe_load(RUNTIME_YAML.read_text(encoding="utf-8"))
     database = yaml.safe_load(DATABASE_YAML.read_text(encoding="utf-8"))
+    common = yaml.safe_load(COMMON_YAML.read_text(encoding="utf-8"))
     common_script = COMMON_SCRIPT.read_text(encoding="utf-8")
+
+    bash_deploy = common[".runtime-bash-deploy"]
+    assert bash_deploy["extends"] == ".k8s-deploy"
+    bash_before_script = "\n".join(bash_deploy["before_script"])
+    assert "apk add --no-cache bash" in bash_before_script
+    assert "command -v bash" in bash_before_script
+    assert 'kubectl config use-context "$KUBE_CONTEXT"' in bash_before_script
+
+    for job in (
+        runtime["redis-deploy"],
+        backend["backend-deploy"],
+        backend["backend-config-deploy"],
+    ):
+        assert ".runtime-bash-deploy" in job["extends"]
+        assert "before_script" not in job
 
     # Spring contexts in CI use a deterministic test-only key. Runtime deploy
     # jobs must continue to obtain keys only from File Variable materialization.

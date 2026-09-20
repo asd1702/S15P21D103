@@ -130,7 +130,7 @@ runtime-validate:
 
 redis-deploy:
   extends:
-    - .k8s-deploy
+    - .runtime-bash-deploy
     - .runtime-deploy-rules
 
   needs:
