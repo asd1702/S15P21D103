@@ -12,3 +12,8 @@ include:
   - local: '.gitlab/kafka.yml'
   - local: '.gitlab/agent-server.yml'
   - local: '.gitlab/mcp-server.yml'
+
+variables:
+  # Fail closed for the first Dev runtime release. Set this explicitly to
+  # "auto" only after the manual deployment path has been verified.
+  RUNTIME_DEPLOY_MODE: "manual"

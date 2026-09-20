@@ -1,5 +1,10 @@
 .runtime-config-rules:
   rules:
+    # An explicitly operator-triggered config-only web pipeline is its own
+    # flow and must take precedence over branch-change rules.
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: on_success
+
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
@@ -26,9 +31,42 @@
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    # Enables the explicit config/secret-only generator deployment path.
+# runtime-validate is pure validation and may run automatically in either
+# deployment mode. Jobs that mutate the runtime cluster use the separate
+# .runtime-deploy-rules policy below.
+.runtime-deploy-rules:
+  rules:
+    # This rule must precede the mode rules because GitLab evaluates rules in
+    # order. The web pipeline itself is the explicit operator action.
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
       when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/redis/**/*
+        - k3s/runtime/**/*
+        - .gitlab/runtime.yml
+        - .gitlab/backend.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+        - k3s/ACTIVE_PROFILE
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/redis/**/*
+        - k3s/runtime/**/*
+        - .gitlab/runtime.yml
+        - .gitlab/backend.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: false
 
 runtime-validate:
   stage: test
@@ -93,7 +131,7 @@ runtime-validate:
 redis-deploy:
   extends:
     - .k8s-deploy
-    - .runtime-config-rules
+    - .runtime-deploy-rules
 
   needs:
     - runtime-validate

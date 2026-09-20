@@ -165,6 +165,7 @@ database-migrate:
         - AI/contracts/**/*
         - k3s/ACTIVE_PROFILE
       when: manual
+      allow_failure: false
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:

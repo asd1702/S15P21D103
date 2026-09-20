@@ -92,7 +92,8 @@ backend-deploy:
         - k3s/runtime/**/*
         - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
-      when: on_success
+      when: manual
+      allow_failure: false
 
   script:
     - |
