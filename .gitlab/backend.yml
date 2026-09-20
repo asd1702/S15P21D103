@@ -104,7 +104,7 @@ backend-deploy:
   script:
     - |
       set +xv
-      set -euo pipefail
+      set -eu
       umask 077
       cd "$CI_PROJECT_DIR"
 
@@ -153,20 +153,22 @@ backend-config-deploy:
   script:
     - |
       set +xv
-      set -euo pipefail
+      set -eu
       umask 077
       cd "$CI_PROJECT_DIR"
 
       CURRENT_BACKEND_IMAGE="$(kubectl -n "${KUBE_NAMESPACE}" get deployment backend \
         -o jsonpath='{.spec.template.spec.containers[?(@.name=="backend")].image}')"
-      [[ -n "${CURRENT_BACKEND_IMAGE}" ]] || {
+      [ -n "${CURRENT_BACKEND_IMAGE}" ] || {
         echo "Current Backend image is empty." >&2
         exit 1
       }
-      [[ "${CURRENT_BACKEND_IMAGE}" != *[[:space:]]* ]] || {
-        echo "Current Backend image is not a single image reference." >&2
-        exit 1
-      }
+      case "${CURRENT_BACKEND_IMAGE}" in
+        *[[:space:]]*)
+          echo "Current Backend image is not a single image reference." >&2
+          exit 1
+          ;;
+      esac
 
       EXPECTED_IMAGE_PREFIX="${ECR_REGISTRY}/${ECR_REPOSITORY}:"
       case "${CURRENT_BACKEND_IMAGE}" in

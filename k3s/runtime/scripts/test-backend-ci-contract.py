@@ -12,6 +12,7 @@ RUNTIME_YAML = ROOT / ".gitlab" / "runtime.yml"
 DATABASE_YAML = ROOT / ".gitlab" / "database.yml"
 COMMON_YAML = ROOT / ".gitlab" / "common.yml"
 COMMON_SCRIPT = ROOT / "k3s" / "runtime" / "scripts" / "deploy-backend-runtime.sh"
+REDIS_SCRIPT = ROOT / "k3s" / "runtime" / "scripts" / "deploy-redis-runtime.sh"
 TEST_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 
@@ -25,6 +26,7 @@ def main():
     database = yaml.safe_load(DATABASE_YAML.read_text(encoding="utf-8"))
     common = yaml.safe_load(COMMON_YAML.read_text(encoding="utf-8"))
     common_script = COMMON_SCRIPT.read_text(encoding="utf-8")
+    redis_script = REDIS_SCRIPT.read_text(encoding="utf-8")
 
     bash_deploy = common[".runtime-bash-deploy"]
     assert bash_deploy["extends"] == ".k8s-deploy"
@@ -40,6 +42,32 @@ def main():
     ):
         assert ".runtime-bash-deploy" in job["extends"]
         assert "before_script" not in job
+
+    redis_job = runtime["redis-deploy"]
+    redis_inline = "\n".join(redis_job["script"])
+    assert "deploy-redis-runtime.sh" in redis_inline
+    assert "<<<" not in redis_inline
+    assert "[[" not in redis_inline
+    assert "local " not in redis_inline
+    assert "pipefail" not in redis_inline
+    assert "kubectl apply" not in redis_inline
+    assert redis_script.startswith("#!/usr/bin/env bash\n")
+    for fragment in (
+        "set -euo pipefail",
+        "umask 077",
+        "materialize-runtime-inputs.sh",
+        "cleanup-runtime-inputs.sh",
+        "trap cleanup_redis_inputs EXIT INT TERM",
+        "kustomize build",
+        "REDIS_SELECTOR",
+        "--dry-run=client",
+        "kubectl apply",
+        "rollout status",
+        "saddallar-redis-secret-*",
+        "get secret",
+        "cleanup_redis_inputs",
+    ):
+        assert fragment in redis_script, fragment
 
     # Spring contexts in CI use a deterministic test-only key. Runtime deploy
     # jobs must continue to obtain keys only from File Variable materialization.
@@ -64,6 +92,9 @@ def main():
     assert "EXPECTED_IMAGE_PREFIX" in config_script
     assert "backend-build" not in config_script
     assert "database-migrate" not in config_script
+    assert "pipefail" not in config_script
+    assert "\n[[" not in config_script
+    assert "<<<" not in config_script
 
     normal_job = backend["backend-deploy"]
     assert normal_job["resource_group"] == "runtime-deploy"
@@ -74,7 +105,11 @@ def main():
         "redis-deploy",
     }
     assert "k3s/runtime/**/*" in rules_text(normal_job)
-    assert "deploy-backend-runtime.sh" in "\n".join(normal_job["script"])
+    normal_script = "\n".join(normal_job["script"])
+    assert "deploy-backend-runtime.sh" in normal_script
+    assert "pipefail" not in normal_script
+    assert "\n[[" not in normal_script
+    assert "<<<" not in normal_script
 
     for job_name in ("backend-test", "backend-build", "backend-deploy"):
         assert "RUNTIME_CONFIG_ONLY" in rules_text(backend[job_name])
