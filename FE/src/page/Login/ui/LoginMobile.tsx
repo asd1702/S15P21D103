@@ -1,8 +1,8 @@
 import logoUrl from "../../../assets/logo.svg";
-import style from "../css/Login.module.css";
+import style from "../css/Login.mobile.module.css";
 import { useSocialLogin } from "../hooks/useSocialLogin";
 
-export default function Login() {
+export default function LoginMobile() {
   const { isLoading, error, loginWithGoogle } = useSocialLogin();
 
   return (
@@ -61,11 +61,11 @@ export default function Login() {
       <div className={style.notice}>
         <p className={style.terms}>
           계속하면{" "}
-          <a className={style.termsLink} href="/terms">
+          <a className={style.link} href="/terms">
             이용약관
           </a>{" "}
           및{" "}
-          <a className={style.privacyLink} href="/privacy">
+          <a className={style.link} href="/privacy">
             개인정보 처리방침
           </a>
           에 동의하게 됩니다.

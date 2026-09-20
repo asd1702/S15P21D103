@@ -6,7 +6,7 @@ import MyPageDialog from "./MyPageDialog";
 import ProfileEditDialog from "./ProfileEditDialog";
 import style from "../css/MyPage.module.css";
 
-export default function MyPage() {
+export default function MyPageDesktop() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
     account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,

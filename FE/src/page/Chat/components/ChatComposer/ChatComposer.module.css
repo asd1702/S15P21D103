@@ -107,3 +107,10 @@
     animation: none;
   }
 }
+
+/* 좁은 화면에서는 구분선을 빼고 간격을 줄여 입력 영역을 넓힌다. */
+@media (max-width: 420px) {
+  .composer { gap: var(--space-1); padding: var(--space-1); }
+  .divider { display: none; }
+  .icon { width: 40px; height: 40px; }
+}

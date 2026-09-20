@@ -1,8 +1,8 @@
 import { Link } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
-import style from "../css/NotFound.module.css";
+import style from "../css/NotFound.mobile.module.css";
 
-export default function NotFound() {
+export default function NotFoundMobile() {
   return (
     <main className={style.page}>
       <img className={style.logo} src={logo} alt="" />

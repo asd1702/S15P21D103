@@ -56,7 +56,7 @@ const formatDateLabel = (isoString: string) => {
 const isSameDay = (left: string, right: string) =>
   new Date(left).toDateString() === new Date(right).toDateString();
 
-export default function Chat() {
+export default function ChatDesktop() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(
     () => !window.matchMedia("(max-width: 768px)").matches,
   );

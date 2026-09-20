@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "../../../api/apiClient";
+import { ApiError } from "../api/apiClient";
 import {
   getAccountBalance,
   getConnectedAccount,

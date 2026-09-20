@@ -1,16 +1,17 @@
 import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./layout/Layout";
+import MobileShell from "./mobile/MobileShell";
 import RedirectIfAuthenticated from "./components/RedirectIfAuthenticated/RedirectIfAuthenticated";
 import RequireAuth from "./components/RequireAuth/RequireAuth";
 import { useAuthStorageSync } from "./hooks/useAuthStorageSync";
-import Main from "./page/Main/ui/Main";
-import Company from "./page/company/ui/company";
-import Login from "./page/Login/ui/Login";
+import Main from "./page/Main/Main";
+import Company from "./page/company/Company";
+import Login from "./page/Login/Login";
 import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
-import Chat from "./page/Chat/ui/Chat";
-import NotFound from "./page/NotFound/ui/NotFound";
-import MyPage from "./page/MyPage/ui/MyPage";
+import Chat from "./page/Chat/Chat";
+import NotFound from "./page/NotFound/NotFound";
+import MyPage from "./page/MyPage/MyPage";
 
 function App() {
   useAuthStorageSync();
@@ -59,7 +60,7 @@ function App() {
   }, []);
 
   return (
-    <>
+    <MobileShell>
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
@@ -78,7 +79,7 @@ function App() {
 
         <Route path="*" element={<NotFound />} />
       </Routes>
-    </>
+    </MobileShell>
   );
 }
 
