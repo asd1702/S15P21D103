@@ -189,6 +189,51 @@ class KisValidatorTest {
     }
 
     @Test
+    void rateLimitOn500IsRateLimitedNotUnavailable() {
+        // 💰 KIS 는 초당 제한을 429 가 아니라 500 + EGW00201 로 보낸다 (MCP 실측 2026-09-04).
+        // 상태 코드로 먼저 갈라 UNAVAILABLE 로 보내면 프론트가 재시도 안내를 못 한다.
+        expectTokenRequest(REAL_BASE_URL)
+                .andRespond(withSuccess(successResponse(), MediaType.APPLICATION_JSON));
+        expectBalanceRequest(REAL_BASE_URL, "TTTC8434R")
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(rateLimitResponse()));
+
+        assertBusinessException(ErrorCode.IB_RATE_LIMITED);
+
+        assertThat(appender.list).hasSize(2);
+        assertIntegrationLog(1, Level.WARN, "external_api_failed", "VERIFY_ACCOUNT", "failed", "RATE_LIMITED");
+    }
+
+    @Test
+    void tokenRateLimitOn500IsRateLimitedNotUnavailable() {
+        expectTokenRequest(REAL_BASE_URL)
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(rateLimitResponse()));
+
+        assertBusinessException(ErrorCode.IB_RATE_LIMITED);
+
+        assertThat(appender.list).hasSize(1);
+        assertIntegrationLog(0, Level.WARN, "external_api_failed", "ISSUE_TOKEN", "failed", "RATE_LIMITED");
+    }
+
+    @Test
+    void rateLimitInside200BodyIsRateLimitedNotInvalidAccount() {
+        // rt_cd 는 HTTP 200 안에서도 갈린다. 여기서 레이트리밋을 INVALID_ACCOUNT 로 보내면
+        // 사용자가 "계좌번호가 틀렸다"고 오해해 정상 계좌를 다시 입력한다.
+        expectTokenRequest(REAL_BASE_URL)
+                .andRespond(withSuccess(successResponse(), MediaType.APPLICATION_JSON));
+        expectBalanceRequest(REAL_BASE_URL, "TTTC8434R")
+                .andRespond(withSuccess(rateLimitResponse(), MediaType.APPLICATION_JSON));
+
+        assertBusinessException(ErrorCode.IB_RATE_LIMITED);
+
+        assertThat(appender.list).hasSize(2);
+        assertIntegrationLog(1, Level.WARN, "external_api_failed", "VERIFY_ACCOUNT", "failed", "RATE_LIMITED");
+    }
+
+    @Test
     void mapsAccountUnavailableToIbUnavailable() {
         expectTokenRequest(REAL_BASE_URL)
                 .andRespond(withSuccess(successResponse(), MediaType.APPLICATION_JSON));
@@ -384,6 +429,16 @@ class KisValidatorTest {
                   "msg_cd": "MCA00000",
                   "msg1": "정상 처리되었습니다.",
                   "output1": []
+                }
+                """;
+    }
+
+    private String rateLimitResponse() {
+        return """
+                {
+                  "rt_cd": "1",
+                  "msg_cd": "EGW00201",
+                  "msg1": "초당 거래건수를 초과하였습니다."
                 }
                 """;
     }

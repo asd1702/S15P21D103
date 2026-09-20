@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Static CI contract checks for the unified Backend generator deployment."""
+
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+BACKEND_YAML = ROOT / ".gitlab" / "backend.yml"
+RUNTIME_YAML = ROOT / ".gitlab" / "runtime.yml"
+DATABASE_YAML = ROOT / ".gitlab" / "database.yml"
+COMMON_SCRIPT = ROOT / "k3s" / "runtime" / "scripts" / "deploy-backend-runtime.sh"
+
+
+def rules_text(job):
+    return "\n".join(str(rule) for rule in job.get("rules", []))
+
+
+def main():
+    backend = yaml.safe_load(BACKEND_YAML.read_text(encoding="utf-8"))
+    runtime = yaml.safe_load(RUNTIME_YAML.read_text(encoding="utf-8"))
+    database = yaml.safe_load(DATABASE_YAML.read_text(encoding="utf-8"))
+    common_script = COMMON_SCRIPT.read_text(encoding="utf-8")
+
+    config_job = backend["backend-config-deploy"]
+    assert config_job["resource_group"] == "runtime-deploy"
+    assert config_job["needs"] == ["runtime-validate", "redis-deploy"]
+    assert "RUNTIME_CONFIG_ONLY" in rules_text(config_job)
+    config_script = "\n".join(config_job["script"])
+    assert "CURRENT_BACKEND_IMAGE" in config_script
+    assert "EXPECTED_IMAGE_PREFIX" in config_script
+    assert "backend-build" not in config_script
+    assert "database-migrate" not in config_script
+
+    normal_job = backend["backend-deploy"]
+    assert normal_job["resource_group"] == "runtime-deploy"
+    assert set(normal_job["needs"]) >= {
+        "backend-build",
+        "database-migrate",
+        "runtime-validate",
+        "redis-deploy",
+    }
+    assert "k3s/runtime/**/*" in rules_text(normal_job)
+    assert "deploy-backend-runtime.sh" in "\n".join(normal_job["script"])
+
+    for job_name in ("backend-test", "backend-build", "backend-deploy"):
+        assert "RUNTIME_CONFIG_ONLY" in rules_text(backend[job_name])
+        assert "k3s/runtime/**/*" in rules_text(backend[job_name])
+
+    assert "backend-runtime-rollout" not in runtime
+    assert "rollout restart" not in "\n".join(
+        str(value) for value in runtime.values()
+    )
+    assert "RUNTIME_CONFIG_ONLY" in rules_text(database["database-migrate"])
+    assert "k3s/runtime/**/*" in rules_text(database["database-migrate"])
+
+    required_fragments = (
+        "BACKEND_IMAGE",
+        "materialize-runtime-inputs.sh",
+        "kustomize edit set image",
+        "BACKEND_SELECTOR",
+        "REDIS_SELECTOR",
+        "CURRENT_REDIS_SECRET_NAME",
+        "EXPECTED_REDIS_SECRET_NAME",
+        "kubectl apply",
+        "rollout status",
+        "ACTUAL_IMAGE",
+        "ACTUAL_CONFIG_NAME",
+        "ACTUAL_BACKEND_SECRET_NAME",
+        "ACTUAL_REDIS_SECRET_NAME",
+        "saddallar-db-app",
+        "metadata.name",
+        "cleanup_backend_runtime",
+        "cleanup-runtime-inputs.sh",
+        "prune-runtime-generations.sh",
+    )
+    for fragment in required_fragments:
+        assert fragment in common_script, fragment
+    assert "rollout restart" not in common_script
+    prune_index = common_script.index("prune-runtime-generations.sh")
+    assert "--apply" in common_script[prune_index:]
+    assert prune_index < common_script.index("cleanup_backend_runtime\ntrap")
+
+    runtime_script = "\n".join(str(value) for value in runtime.values())
+    assert "prune-runtime-generations.sh" not in runtime_script
+
+    print("Backend CI deployment contract: PASS")
+
+
+if __name__ == "__main__":
+    main()

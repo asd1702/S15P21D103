@@ -20,8 +20,10 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import com.ssafy._dollars.domain.account.dto.request.AccountConnectRequest;
+import com.ssafy._dollars.domain.account.dto.response.AccountBalanceResponse;
 import com.ssafy._dollars.domain.account.dto.response.AccountInfoResponse;
 import com.ssafy._dollars.domain.account.dto.response.AccountConnectResponse;
+import com.ssafy._dollars.domain.account.service.AccountBalanceService;
 import com.ssafy._dollars.domain.account.service.AccountConnectionCommand;
 import com.ssafy._dollars.domain.account.service.AccountConnectionRequestMapper;
 import com.ssafy._dollars.domain.account.service.AccountConnectionResult;
@@ -34,6 +36,7 @@ import com.ssafy._dollars.domain.account.service.AccountDisconnectService;
 import com.ssafy._dollars.domain.account.service.AccountQueryService;
 import com.ssafy._dollars.domain.account.service.ConnectedAccountInfo;
 import com.ssafy._dollars.domain.account.resilience.RedisTokenCacheCleanupExecutionResult;
+import com.ssafy._dollars.domain.investment_bank.client.KisBalanceSnapshot;
 
 @ExtendWith(MockitoExtension.class)
 class AccountControllerTest {
@@ -51,6 +54,9 @@ class AccountControllerTest {
 
     @Mock
     AccountQueryService accountQueryService;
+
+    @Mock
+    AccountBalanceService accountBalanceService;
 
     @Test
     void createsAccountWith201AndAuthenticatedPrincipalUserId() {
@@ -177,11 +183,42 @@ class AccountControllerTest {
         verifyNoInteractions(accountQueryService);
     }
 
+    @Test
+    void returnsBalanceForAuthenticatedPrincipal() {
+        AccountController controller = controller();
+        KisBalanceSnapshot snapshot = new KisBalanceSnapshot(
+                29_390L, 29_390L, 29_390L, 29_995L, 609L, -4L, 29_995L,
+                List.of(new KisBalanceSnapshot.Holding(
+                        "058820", "CMG제약", 1L, 1L, 609L, 605L, 609L, 605L, -4L, -0.65)));
+        given(accountBalanceService.getBalance(USER_ID)).willReturn(snapshot);
+
+        ResponseEntity<ApiResponse<AccountBalanceResponse>> response =
+                controller.getBalance(principalAuthentication(USER_ID));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        AccountBalanceResponse body = response.getBody().data();
+        assertThat(body.summary().cash()).isEqualTo(29_390L);
+        assertThat(body.summary().totalQty()).isEqualTo(1L);
+        assertThat(body.positions()).hasSize(1);
+        assertThat(body.positions().get(0).symbol()).isEqualTo("058820");
+        verify(accountBalanceService).getBalance(USER_ID);
+    }
+
+    @Test
+    void balanceRejectsMissingAuthenticationBeforeCallingService() {
+        assertThatThrownBy(() -> controller().getBalance(null))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
+        verifyNoInteractions(accountBalanceService);
+    }
+
     private AccountController controller() {
         return new AccountController(
                 accountConnectionService,
                 accountDisconnectService,
                 accountQueryService,
+                accountBalanceService,
                 requestMapper
         );
     }

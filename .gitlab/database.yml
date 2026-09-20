@@ -1,5 +1,8 @@
 .runtime-release-rules:
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - database/migrations/**/*
@@ -16,6 +19,7 @@
 
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
 
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
@@ -128,12 +132,17 @@ database-migrate:
       optional: true
     - job: mcp-build
       optional: true
+    - job: runtime-validate
+      optional: true
 
   resource_group: saddallar-db-migration
 
   allow_failure: false
 
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - database/migrations/**/*
@@ -148,6 +157,7 @@ database-migrate:
         - .gitlab-ci.yml
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
         - AI/mcp-server/**/*
@@ -155,6 +165,7 @@ database-migrate:
         - AI/contracts/**/*
         - k3s/ACTIVE_PROFILE
       when: manual
+      allow_failure: false
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
@@ -170,6 +181,7 @@ database-migrate:
         - .gitlab-ci.yml
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
         - AI/mcp-server/**/*
