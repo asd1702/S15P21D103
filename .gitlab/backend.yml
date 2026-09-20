@@ -65,7 +65,7 @@ backend-build:
 
 backend-deploy:
   extends:
-    - .k8s-deploy
+    - .runtime-bash-deploy
 
   needs:
     - backend-build
@@ -135,7 +135,7 @@ backend-deploy:
 
 backend-config-deploy:
   extends:
-    - .k8s-deploy
+    - .runtime-bash-deploy
 
   needs:
     - runtime-validate
