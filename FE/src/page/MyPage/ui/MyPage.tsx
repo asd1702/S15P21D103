@@ -3,11 +3,12 @@ import { Link } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
 import useMyPage from "../hook/useMyPage";
 import MyPageDialog from "./MyPageDialog";
+import ProfileEditDialog from "./ProfileEditDialog";
 import style from "../css/MyPage.module.css";
 
 export default function MyPage() {
   const {
-    profile, isProfileLoading, profileError, retryProfile,
+    profile, isProfileLoading, profileError, retryProfile, applyProfile,
     account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
     dialog, setDialog, logout, isLoggingOut,
   } = useMyPage();
@@ -119,7 +120,14 @@ export default function MyPage() {
         <p className={style.footerNote}>증권사 변경 또는 회원 탈퇴 시 기존 연동 정보가 삭제됩니다.</p>
         <p className={style.previewNote}>App Key·App Secret 표시는 화면 구성을 위한 예시입니다.</p>
       </main>
-      {dialog && <MyPageDialog kind={dialog} onClose={() => setDialog(null)} onLogout={logout} isLoggingOut={isLoggingOut} />}
+      {dialog === "profile" && (
+        <ProfileEditDialog
+          initial={{ name: profile.name, profileImg: profile.profileImg }}
+          onUpdated={applyProfile}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog && dialog !== "profile" && <MyPageDialog kind={dialog} onClose={() => setDialog(null)} onLogout={logout} isLoggingOut={isLoggingOut} />}
     </div>
   );
 }
