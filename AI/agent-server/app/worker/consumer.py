@@ -5,7 +5,20 @@
 커밋 규칙 (명세 §26):
     auto-commit 끔. handler 가 terminal 이벤트를 **보낸 뒤에만** 그 레코드를 커밋한다.
     PUBLISH_FAILED 면 커밋하지 않고 같은 오프셋으로 되감아 잠시 뒤 다시 처리한다 —
-    Java 가 Job 을 영원히 PROCESSING 으로 보는 것보다 LLM 을 한 번 더 도는 게 낫다.
+    Java 가 Job 을 영원히 PROCESSING 으로 보게 두지 않는다.
+
+💰 되감은 레코드는 **handler 를 다시 타지 않는다.** 처음 처리 때 만들어 둔 terminal 이벤트를
+`_pending` 에 (topic, partition, offset) 키로 들고 있다가 **그 바이트를 그대로 재전송**한다.
+    - LLM 을 다시 돌리지 않는다. Kafka 가 5분 죽어 있으면 같은 질문을 15번 돌릴 뻔했다
+    - eventId·sequenceNo 가 그대로다 (§11). 새로 만들면 Java 가 같은 답을 두 번 저장한다
+    - AI_JOB_STARTED 가 두 번 나가지 않는다
+    - deadline 을 다시 보지 않는다. 기한 안에 만든 정상 답을 재전송이 늦었다고 TIMEOUT 으로
+      바꾸면 안 된다. 늦은 결과를 받을지는 Java terminal guard 가 정한다 (§30)
+키가 aiJobId 가 아닌 이유 — 우리가 재시도하는 건 "같은 Kafka 레코드의 전송"이다. Java outbox 가
+같은 요청을 두 레코드로 보낼 수 있고 그건 명세상 별개 execution 이다.
+
+되감기 대기는 5→10→20초(상한). 재전송은 LLM 없이 메모리에서 꺼내 보내는 것뿐이라 비용이 거의
+없고, 상한이 짧을수록 브로커가 살아났을 때 빨리 복구된다.
 
 💰 `max_poll_records` = 이 워커의 동시 LLM 호출 수다. 파티션은 chatId 키라 한 대화의
 요청은 한 컨슈머에 순서대로 오고, 우리는 레코드를 **하나씩 순차로** 처리한다.
@@ -20,12 +33,18 @@ from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 
 from app.config import Settings, get_settings
 from app.worker import handler
-from app.worker.publisher import AiEventPublisher
+from app.worker.events import AiEvent
+from app.worker.publisher import AiEventPublisher, PublishError
 
 logger = logging.getLogger(__name__)
 
-# terminal 이벤트를 못 보냈을 때 같은 레코드를 다시 시도하기 전 대기.
+# terminal 이벤트를 못 보냈을 때 같은 레코드를 다시 시도하기 전 대기. 시도마다 2배, 상한까지.
 REPROCESS_BACKOFF_SECONDS = 5.0
+REPROCESS_BACKOFF_MAX_SECONDS = 20.0
+# _pending 상한. 되감기 구조상 파티션당 하나만 막히므로 실제론 이보다 훨씬 작다. 보험이다.
+PENDING_LIMIT = 256
+
+RecordKey = tuple[str, int, int]  # (topic, partition, offset)
 
 
 class KafkaSink:
@@ -47,6 +66,10 @@ class Worker:
         self._stop = asyncio.Event()
         self._consumer: AIOKafkaConsumer | None = None
         self._producer: AIOKafkaProducer | None = None
+        self._publisher: AiEventPublisher | None = None
+        # terminal 을 못 보낸 레코드 → 만들어 둔 이벤트. 재처리 때 이걸 그대로 다시 보낸다.
+        self._pending: dict[RecordKey, AiEvent] = {}
+        self._retries: dict[RecordKey, int] = {}
         self.processed = 0
 
     @property
@@ -72,7 +95,8 @@ class Worker:
             auto_offset_reset="earliest",
             max_poll_records=s.kafka_max_poll_records,
         )
-        publisher = AiEventPublisher(KafkaSink(self._producer), s.kafka_events_topic)
+        self._publisher = AiEventPublisher(KafkaSink(self._producer), s.kafka_events_topic)
+        publisher = self._publisher
 
         await self._producer.start()
         await self._consumer.start()
@@ -106,21 +130,62 @@ class Worker:
 
     async def _process(self, tp: TopicPartition, record, publisher: AiEventPublisher) -> None:  # type: ignore[no-untyped-def]
         assert self._consumer is not None
-        outcome = await handler.handle(record.value, publisher)
-        self.processed += 1
+        key: RecordKey = (tp.topic, tp.partition, record.offset)
 
-        if outcome is handler.Outcome.PUBLISH_FAILED:
-            # 되감기. 다음 getmany 가 같은 레코드를 다시 준다.
-            logger.error(
-                "terminal event not published; will reprocess",
-                extra={
-                    "event": "worker_reprocess",
-                    "partition": tp.partition,
-                    "offset": record.offset,
-                },
-            )
-            self._consumer.seek(tp, record.offset)
-            await asyncio.sleep(REPROCESS_BACKOFF_SECONDS)
+        pending = self._pending.get(key)
+        if pending is not None:
+            # 되감긴 레코드. 실행은 이미 끝났고 전송만 남았다.
+            try:
+                await publisher.resend(pending)
+            except PublishError:
+                await self._defer(tp, record.offset, key)
+                return
+            self._forget(key)
+            await self._consumer.commit({tp: record.offset + 1})
             return
 
-        await self._consumer.commit({tp: record.offset + 1})
+        result = await handler.handle(record.value, publisher)
+        self.processed += 1
+
+        if result.commit:
+            await self._consumer.commit({tp: record.offset + 1})
+            return
+
+        assert result.terminal_event is not None
+        if len(self._pending) >= PENDING_LIMIT:
+            # 여기 오면 파티션 수백 개가 동시에 막힌 것이다. 가장 오래된 것을 버린다 —
+            # 그 레코드는 재처리 때 handler 를 다시 타서 새 execution 으로 간다 (§27 허용).
+            oldest = next(iter(self._pending))
+            logger.error("pending terminal events over limit; dropping oldest",
+                         extra={"event": "worker_pending_overflow", "dropped": list(oldest)})
+            self._forget(oldest)
+        self._pending[key] = result.terminal_event
+        await self._defer(tp, record.offset, key)
+
+    async def _defer(self, tp: TopicPartition, offset: int, key: RecordKey) -> None:
+        """되감고 기다린다. 다음 getmany 가 같은 레코드를 다시 준다."""
+        assert self._consumer is not None
+        attempt = self._retries.get(key, 0) + 1
+        self._retries[key] = attempt
+        wait = min(REPROCESS_BACKOFF_SECONDS * (2 ** (attempt - 1)), REPROCESS_BACKOFF_MAX_SECONDS)
+        logger.error(
+            "terminal event not published; will resend",
+            extra={
+                "event": "worker_reprocess",
+                "partition": tp.partition,
+                "offset": offset,
+                "attempt": attempt,
+                "waitSeconds": wait,
+            },
+        )
+        self._consumer.seek(tp, offset)
+        await _wait(wait)
+
+    def _forget(self, key: RecordKey) -> None:
+        self._pending.pop(key, None)
+        self._retries.pop(key, None)
+
+
+async def _wait(seconds: float) -> None:
+    """되감기 대기. 테스트가 이것만 바꿔 끼운다 — publisher 의 재시도 sleep 과 섞이지 않게."""
+    await asyncio.sleep(seconds)

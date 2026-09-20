@@ -46,7 +46,15 @@ class EventSink(Protocol):
 
 
 class PublishError(RuntimeError):
-    """재시도를 다 썼는데도 이벤트가 나가지 않았다."""
+    """재시도를 다 썼는데도 이벤트가 나가지 않았다.
+
+    `event` 를 들고 있다 — 호출자가 **같은 eventId·sequenceNo·바이트로** 나중에 다시 보내려면
+    이 객체가 필요하다. 새로 만들면 eventId 가 바뀌어 Java 가 중복으로 저장한다 (§11).
+    """
+
+    def __init__(self, message: str, event: AiEvent) -> None:
+        super().__init__(message)
+        self.event = event
 
 
 class AiEventPublisher:
@@ -100,6 +108,26 @@ class AiEventPublisher:
     def _tool(tool_call_id: uuid.UUID, tool_code: str, message: str) -> ToolPayload:
         return ToolPayload(tool_call_id=tool_call_id, tool_code=tool_code, public_message=message)
 
+    # --- 재전송 --------------------------------------------------------------
+
+    async def resend(self, event: AiEvent) -> None:
+        """이미 만든 이벤트를 그대로 다시 보낸다. 컨슈머가 `PUBLISH_FAILED` 레코드를 재처리할 때.
+
+        새 이벤트를 만들지 않는다 — eventId·executionId·sequenceNo·직렬화 바이트 전부 그대로다.
+        deadline 도 보지 않는다. "무엇을 보낼지"는 처음 만들 때 결정됐고 이건 전달만이다.
+        """
+        await self._send(event)
+        logger.info(
+            "ai event resent",
+            extra={
+                "event": "ai_event_resent",
+                "eventType": event.event_type,
+                "eventId": str(event.event_id),
+                "chatId": event.chat_id,
+                "aiJobId": event.ai_job_id,
+            },
+        )
+
     # --- 내부 ----------------------------------------------------------------
 
     async def _emit(self, ctx: ExecutionContext, event_type: EventType, payload: Any) -> None:
@@ -146,5 +174,5 @@ class AiEventPublisher:
                 if attempt < PUBLISH_ATTEMPTS:
                     await asyncio.sleep(PUBLISH_BACKOFF_SECONDS * attempt)
         raise PublishError(
-            f"{event.event_type} 이벤트를 {PUBLISH_ATTEMPTS}회 시도해도 보내지 못했다"
+            f"{event.event_type} 이벤트를 {PUBLISH_ATTEMPTS}회 시도해도 보내지 못했다", event
         ) from last

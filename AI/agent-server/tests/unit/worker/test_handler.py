@@ -44,7 +44,7 @@ async def test_정상_요청은_STARTED_와_COMPLETED_를_낸다(
     runner = Runner()
     outcome = await handler.handle(request_json(), publisher, runner=runner)
 
-    assert outcome is Outcome.COMPLETED
+    assert outcome.outcome is Outcome.COMPLETED
     assert sink.types() == ["AI_JOB_STARTED", "AI_JOB_COMPLETED"]
     completed = sink.last("AI_JOB_COMPLETED").body
     assert completed["payload"] == {"finalAnswer": "답변입니다."}
@@ -57,7 +57,8 @@ async def test_깨진_JSON_은_이벤트_없이_SKIPPED(
 ) -> None:
     """aiJobId 를 모르니 FAILED 도 못 낸다. 커밋해서 넘어가야 파티션이 막히지 않는다."""
     runner = Runner()
-    assert await handler.handle(b"{not json", publisher, runner=runner) is Outcome.SKIPPED
+    result = await handler.handle(b"{not json", publisher, runner=runner)
+    assert result.outcome is Outcome.SKIPPED
     assert sink.sent == [] and runner.calls == []
 
 
@@ -65,7 +66,7 @@ async def test_지원하지_않는_eventVersion_은_SKIPPED(
     publisher: AiEventPublisher, sink: FakeSink
 ) -> None:
     outcome = await handler.handle(request_json(eventVersion=2), publisher, runner=Runner())
-    assert outcome is Outcome.SKIPPED
+    assert outcome.outcome is Outcome.SKIPPED
     assert sink.sent == []
 
 
@@ -73,7 +74,7 @@ async def test_다른_eventType_은_SKIPPED(publisher: AiEventPublisher, sink: F
     outcome = await handler.handle(
         request_json(eventType="AI_JOB_STARTED"), publisher, runner=Runner()
     )
-    assert outcome is Outcome.SKIPPED
+    assert outcome.outcome is Outcome.SKIPPED
 
 
 async def test_이미_지난_deadline_은_LLM_없이_TIMEOUT(
@@ -85,7 +86,7 @@ async def test_이미_지난_deadline_은_LLM_없이_TIMEOUT(
         request_json(deadline_in=timedelta(seconds=-1)), publisher, runner=runner
     )
 
-    assert outcome is Outcome.FAILED
+    assert outcome.outcome is Outcome.FAILED
     assert runner.calls == []
     assert sink.types() == ["AI_JOB_FAILED"]
     assert sink.sent[0].body["payload"]["terminalCode"] == "AI_JOB_TIMEOUT"
@@ -163,7 +164,7 @@ async def test_실패_종류별_terminalCode(
 ) -> None:
     outcome = await handler.handle(request_json(), publisher, runner=Runner(raises=raises))
 
-    assert outcome is Outcome.FAILED
+    assert outcome.outcome is Outcome.FAILED
     assert sink.types() == ["AI_JOB_STARTED", "AI_JOB_FAILED"]
     failed = sink.last("AI_JOB_FAILED").body["payload"]
     assert failed["terminalCode"] == code
@@ -175,7 +176,7 @@ async def test_빈_답변은_COMPLETED_대신_FAILED(publisher: AiEventPublisher
     """Java 파서가 빈 finalAnswer 를 거절한다 — 보내면 무한 재시도."""
     runner = Runner(AgentResult(reply="   ", thread_id="t"))
     outcome = await handler.handle(request_json(), publisher, runner=runner)
-    assert outcome is Outcome.FAILED
+    assert outcome.outcome is Outcome.FAILED
     assert sink.last("AI_JOB_FAILED").body["payload"]["terminalCode"] == "INTERNAL_AI_ERROR"
 
 
@@ -193,7 +194,7 @@ async def test_실행_중_deadline_이_지나면_성공을_보내지_않는다(
     outcome = await handler.handle(
         request_json(), publisher, runner=Runner(), clock=lambda: next(clock_values)
     )
-    assert outcome is Outcome.FAILED
+    assert outcome.outcome is Outcome.FAILED
     assert sink.last("AI_JOB_FAILED").body["payload"]["terminalCode"] == "AI_JOB_TIMEOUT"
 
 
@@ -205,8 +206,26 @@ async def test_terminal_publish_실패는_PUBLISH_FAILED_다(
 ) -> None:
     """💰 컨슈머가 이걸 보고 커밋하지 않는다. 커밋하면 Java 는 영원히 PROCESSING."""
     sink.fail_types = {"AI_JOB_COMPLETED"}
-    outcome = await handler.handle(request_json(), publisher, runner=Runner())
-    assert outcome is Outcome.PUBLISH_FAILED
+    result = await handler.handle(request_json(), publisher, runner=Runner())
+
+    assert result.outcome is Outcome.PUBLISH_FAILED
+    assert result.commit is False
+    # 컨슈머가 재전송할 이벤트를 그대로 들려준다 — 다시 만들면 eventId 가 바뀐다.
+    assert result.terminal_event is not None
+    assert result.terminal_event.event_type == "AI_JOB_COMPLETED"
+    assert result.terminal_event.payload["finalAnswer"] == "답변입니다."
+
+
+async def test_실패_terminal_도_못_보내면_그_이벤트를_돌려준다(
+    publisher: AiEventPublisher, sink: FakeSink
+) -> None:
+    sink.fail_types = {"AI_JOB_FAILED"}
+    result = await handler.handle(
+        request_json(deadline_in=timedelta(seconds=-1)), publisher, runner=Runner()
+    )
+    assert result.outcome is Outcome.PUBLISH_FAILED
+    assert result.terminal_event is not None
+    assert result.terminal_event.payload["terminalCode"] == "AI_JOB_TIMEOUT"
 
 
 async def test_STARTED_publish_실패는_실행을_막지_않는다(
@@ -214,8 +233,9 @@ async def test_STARTED_publish_실패는_실행을_막지_않는다(
 ) -> None:
     sink.fail_types = {"AI_JOB_STARTED"}
     runner = Runner()
-    outcome = await handler.handle(request_json(), publisher, runner=runner)
-    assert outcome is Outcome.COMPLETED
+    result = await handler.handle(request_json(), publisher, runner=runner)
+    assert result.outcome is Outcome.COMPLETED
+    assert result.commit is True
     assert runner.calls
     assert sink.types() == ["AI_JOB_COMPLETED"]
 

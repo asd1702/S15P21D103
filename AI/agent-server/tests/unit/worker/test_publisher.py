@@ -64,3 +64,32 @@ async def test_승인안_없는_완료는_approval_키를_빼고_보낸다(
     """`approval: null` 을 보내지 않는다. Java 에서 null 과 부재는 다르게 읽힐 수 있다."""
     await publisher.job_completed(ctx(), "답", None)
     assert sink.sent[0].body["payload"] == {"finalAnswer": "답"}
+
+
+async def test_PublishError_는_보내려던_이벤트를_들고_있다(
+    publisher: AiEventPublisher, sink: FakeSink
+) -> None:
+    sink.fail_first = PUBLISH_ATTEMPTS
+    with pytest.raises(PublishError) as e:
+        await publisher.job_completed(ctx(), "답", None)
+    assert e.value.event.event_type == "AI_JOB_COMPLETED"
+    assert e.value.event.payload == {"finalAnswer": "답"}
+
+
+async def test_resend_는_같은_바이트를_그대로_보낸다(
+    publisher: AiEventPublisher, sink: FakeSink
+) -> None:
+    """💰 §11. eventId·executionId·sequenceNo 가 바뀌면 Java 가 같은 답을 두 번 저장한다."""
+    sink.fail_first = PUBLISH_ATTEMPTS
+    with pytest.raises(PublishError) as e:
+        await publisher.job_completed(ctx(), "답", None)
+    failed_event = e.value.event
+
+    sink.fail_first = 0
+    await publisher.resend(failed_event)
+
+    assert len(sink.sent) == 1
+    assert sink.sent[0].value == failed_event.kafka_value()
+    assert sink.sent[0].key == failed_event.kafka_key()
+    assert sink.sent[0].body["eventId"] == str(failed_event.event_id)
+    assert sink.sent[0].body["sequenceNo"] == failed_event.sequence_no

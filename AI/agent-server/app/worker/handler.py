@@ -9,8 +9,11 @@
     PUBLISH_FAILED          실행은 끝났는데 terminal 이벤트를 못 보냈다 → **커밋하지 않는다**
 
 💰 PUBLISH_FAILED 에서 커밋하지 않는 이유 — 커밋하면 Java 는 그 Job 을 영원히
-PROCESSING 으로 본다. 재전달되면 LLM 이 한 번 더 돌지만(비용) 그건 허용된 트레이드오프다
-(§27 "exactly-once 는 목표가 아님"). 반대로 auto-commit 은 이 보장을 깨므로 쓰지 않는다.
+PROCESSING 으로 본다. 반대로 auto-commit 은 이 보장을 깨므로 쓰지 않는다.
+
+PUBLISH_FAILED 는 **만들어 둔 terminal 이벤트를 함께 돌려준다.** 컨슈머가 그 레코드를
+재처리할 때 handler 를 다시 타지 않고 그 이벤트를 그대로 재전송한다 — LLM 을 또 돌리지
+않고, eventId·sequenceNo 가 바뀌지 않으며(§11), AI_JOB_STARTED 가 두 번 나가지 않는다.
 
 🔒 실패 문구는 전부 여기 상수다. 예외 메시지·스택·provider 원문은 Java 로 나가지 않는다 (§20).
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -34,7 +38,7 @@ from app.schemas import AgentResult
 from app.services import orchestrator
 from app.worker import progress as tool_progress
 from app.worker.context import ExecutionContext
-from app.worker.events import AiRequest, ContextSnapshot, TerminalCode
+from app.worker.events import AiEvent, AiRequest, ContextSnapshot, TerminalCode
 from app.worker.publisher import AiEventPublisher, PublishError
 
 logger = logging.getLogger(__name__)
@@ -57,6 +61,17 @@ class Outcome(StrEnum):
     PUBLISH_FAILED = "publish_failed"
 
 
+@dataclass(frozen=True)
+class HandleResult:
+    outcome: Outcome
+    # PUBLISH_FAILED 일 때만 있다. 컨슈머가 이걸 들고 재전송한다.
+    terminal_event: AiEvent | None = None
+
+    @property
+    def commit(self) -> bool:
+        return self.outcome is not Outcome.PUBLISH_FAILED
+
+
 Runner = Callable[..., Awaitable[AgentResult]]
 Clock = Callable[[], datetime]
 
@@ -71,7 +86,7 @@ async def handle(
     *,
     runner: Runner | None = None,
     clock: Clock | None = None,
-) -> Outcome:
+) -> HandleResult:
     """Kafka 레코드 하나를 끝까지 처리한다. 예외를 밖으로 던지지 않는다."""
     run = runner or orchestrator.run_execution
     now = clock or (lambda: datetime.now(UTC))
@@ -86,7 +101,7 @@ async def handle(
             "ai request rejected",
             extra={"event": "ai_request_invalid", "errors": exc.error_count()},
         )
-        return Outcome.SKIPPED
+        return HandleResult(Outcome.SKIPPED)
 
     ctx = ExecutionContext.from_request(request)
     log = {**ctx.log_fields(), "requestEventId": str(request.event_id)}
@@ -160,11 +175,11 @@ async def handle(
 
     try:
         await publisher.job_completed(ctx, result.reply, result.approval)
-    except PublishError:
+    except PublishError as exc:
         logger.error(
             "terminal event publish failed", extra={"event": "ai_job_publish_failed", **log}
         )
-        return Outcome.PUBLISH_FAILED
+        return HandleResult(Outcome.PUBLISH_FAILED, exc.event)
 
     logger.info(
         "ai job completed",
@@ -176,7 +191,7 @@ async def handle(
             # 🔒 reply 는 싣지 않는다.
         },
     )
-    return Outcome.COMPLETED
+    return HandleResult(Outcome.COMPLETED)
 
 
 async def _fail(
@@ -186,20 +201,20 @@ async def _fail(
     message: str,
     *,
     log: dict[str, Any] | None = None,
-) -> Outcome:
+) -> HandleResult:
     try:
         await publisher.job_failed(ctx, code, message)
-    except PublishError:
+    except PublishError as exc:
         logger.error(
             "terminal event publish failed",
             extra={"event": "ai_job_publish_failed", **(log or ctx.log_fields())},
         )
-        return Outcome.PUBLISH_FAILED
+        return HandleResult(Outcome.PUBLISH_FAILED, exc.event)
     logger.warning(
         "ai job failed",
         extra={"event": "ai_job_failed", **(log or ctx.log_fields()), "terminalCode": code},
     )
-    return Outcome.FAILED
+    return HandleResult(Outcome.FAILED)
 
 
 def _snapshot(request: AiRequest) -> ContextSnapshot:
