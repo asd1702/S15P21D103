@@ -2,6 +2,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: backend-ingress
+  labels:
+    saddallar.io/runtime-component: backend
 
 spec:
   ingressClassName: traefik
