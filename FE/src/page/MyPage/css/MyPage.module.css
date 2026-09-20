@@ -44,6 +44,10 @@
 .profileCopy { flex: 1; min-width: 0; }
 .profileCopy h2 { margin: 0 0 5px; font-size: 20px; font-weight: 600; }
 .profileCopy p { color: var(--muted); margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.profileImage { width: 60px; height: 60px; border-radius: 18px; object-fit: cover; flex-shrink: 0; background: #5b4cf01c; }
+.profileError { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; color: #ffa5a5; font-size: 13px; }
+.retryButton { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #ffa5a540; border-radius: 8px; padding: 5px 10px; color: #ffc9c9; background: #ff6b6b14; font-size: 12px; }
+.retryButton:hover { background: #ff6b6b26; border-color: #ffa5a580; }
 .outlineButton { border: 1px solid #a69dff40; border-radius: 9px; color: #ddd8ff; background: #5b4cf014; font-weight: 500; padding: 10px 17px; font-size: 13px; white-space: nowrap; }
 .outlineButton:hover { background: #5b4cf02b; border-color: #a69dff80; }
 
@@ -65,8 +69,15 @@
 .assets dd { margin: 0; font-size: clamp(20px, 2vw, 26px); font-weight: 600; letter-spacing: -.7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assets small { font-size: 14px; margin-left: 3px; font-weight: 400; color: #b9b9c5; }
 .assets .positive { color: var(--accent); }
+.assets .negative { color: #ff7b7b; }
+.accountState { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 4px 0 auto; color: var(--muted); font-size: 14px; }
+.accountState p { margin: 0; }
+.accountState .note { margin: 0; }
+.accountState .actionLink { margin-top: 6px; }
+.stateError { color: #ffa5a5; }
 .note { color: #90909f; font-size: 12px; line-height: 1.7; margin: auto 0 18px; word-break: keep-all; }
 .actionLink { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--line); background: transparent; color: #b5acf9; font-size: 13px; font-weight: 500; padding: 16px 0 0; text-align: left; }
+.actionLink { text-decoration: none; }
 .actionLink svg { width: 16px; height: 16px; }
 .actionLink:hover { color: #e0dcff; }
 .credentials { margin: 0 0 22px; }
@@ -104,6 +115,7 @@
   .cards { grid-template-columns: 1fr; gap: 16px; }
   .profile { padding: 22px; gap: 16px; margin-bottom: 20px; }
   .profileIcon { width: 52px; height: 52px; padding: 10px; }
+  .profileImage { width: 52px; height: 52px; }
   .profileCopy h2 { font-size: 18px; }
   .profileCopy p { font-size: 13px; }
   .section { padding: 22px; }

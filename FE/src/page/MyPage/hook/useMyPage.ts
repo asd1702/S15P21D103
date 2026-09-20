@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useAuthStore } from "../../../store/authStore";
 import { useLogout } from "../../../hooks/useLogout";
-import { previewAccount } from "../api/myPageApi";
+import { useConnectedAccount } from "./useConnectedAccount";
+import { useUserProfile } from "./useUserProfile";
 
 export type MyPageDialog = "profile" | "broker" | "credentials" | "security" | "withdraw" | "logout";
 
@@ -16,8 +17,36 @@ export const dialogContent: Record<MyPageDialog, { title: string; description: s
 
 export default function useMyPage() {
   const user = useAuthStore((state) => state.user);
+  const { profile, isLoading: isProfileLoading, error: profileError, retry: retryProfile } = useUserProfile();
+  const { account, status: accountStatus, error: accountError, balance, isBalanceLoading, balanceError, retry: retryAccount } = useConnectedAccount();
   const { logout, isLoggingOut } = useLogout();
   const [dialog, setDialog] = useState<MyPageDialog | null>(null);
 
-  return { user, account: previewAccount, dialog, setDialog, logout, isLoggingOut };
+  // 서버 응답을 우선하되, 도착 전까지는 로그인 때 저장해 둔 값을 그대로 보여준다.
+  const displayProfile = {
+    name: profile?.name ?? user?.name ?? "",
+    email: profile?.email ?? user?.email ?? "",
+    profileImg: profile?.profileImg ?? user?.profileImg ?? "",
+    provider: profile?.provider ?? "",
+  };
+
+  return {
+    user,
+    profile: displayProfile,
+    isProfileLoading,
+    profileError,
+    retryProfile,
+    account,
+    accountStatus,
+    accountError,
+    balance: balance?.summary ?? null,
+    positions: balance?.positions ?? [],
+    isBalanceLoading,
+    balanceError,
+    retryAccount,
+    dialog,
+    setDialog,
+    logout,
+    isLoggingOut,
+  };
 }
