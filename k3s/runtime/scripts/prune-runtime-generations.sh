@@ -180,7 +180,8 @@ collect_family() {
     seen_names["${name}"]=1
 
     if ! label="$(kubectl -n "${KUBE_NAMESPACE}" get "${kind}" "${name}" \
-      -o "jsonpath={.metadata.labels['saddallar.io/runtime-component']}" 2>/dev/null)"; then
+      -o 'go-template={{ index .metadata.labels "saddallar.io/runtime-component" }}' \
+      2>/dev/null)"; then
       fail "Unable to validate label for ${display_kind}/${name}."
     fi
     [[ "${label}" == "${component}" ]] || fail "Runtime component label mismatch for ${display_kind}/${name}."
