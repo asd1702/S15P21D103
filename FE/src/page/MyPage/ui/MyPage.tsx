@@ -1,4 +1,4 @@
-import { ChevronRight, CircleUserRound, KeyRound, Landmark, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronRight, CircleUserRound, KeyRound, Landmark, LogOut, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
 import useMyPage from "../hook/useMyPage";
@@ -6,7 +6,7 @@ import MyPageDialog from "./MyPageDialog";
 import style from "../css/MyPage.module.css";
 
 export default function MyPage() {
-  const { user, account, dialog, setDialog, logout, isLoggingOut } = useMyPage();
+  const { profile, isProfileLoading, profileError, retryProfile, account, dialog, setDialog, logout, isLoggingOut } = useMyPage();
 
   return (
     <div className={style.page}>
@@ -17,9 +17,20 @@ export default function MyPage() {
       <main className={style.content}>
         <div className={style.heading}><h1>내 정보</h1><p>계정과 연결된 투자 정보를 관리하세요.</p></div>
 
-        <section className={style.profile} aria-label="프로필">
-          <CircleUserRound className={style.profileIcon} size={80} strokeWidth={1} aria-hidden="true" />
-          <div className={style.profileCopy}><h2>{user?.name ?? "내 계정"}</h2><p>{user?.email ?? "로그인한 계정 정보가 표시됩니다."}</p></div>
+        <section className={style.profile} aria-label="프로필" aria-busy={isProfileLoading}>
+          {profile.profileImg
+            ? <img className={style.profileImage} src={profile.profileImg} alt="" referrerPolicy="no-referrer" />
+            : <CircleUserRound className={style.profileIcon} size={80} strokeWidth={1} aria-hidden="true" />}
+          <div className={style.profileCopy}>
+            <h2>{profile.name || "내 계정"}</h2>
+            <p>{profile.email || (isProfileLoading ? "내 정보를 불러오는 중이에요…" : "로그인한 계정 정보가 표시됩니다.")}</p>
+            {profileError && (
+              <p className={style.profileError} role="status">
+                <span>{profileError}</span>
+                <button type="button" className={style.retryButton} onClick={retryProfile}><RotateCcw size={13} aria-hidden="true" />다시 시도</button>
+              </p>
+            )}
+          </div>
           <button type="button" className={style.outlineButton} onClick={() => setDialog("profile")}>프로필 수정</button>
         </section>
 

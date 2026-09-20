@@ -44,6 +44,10 @@
 .profileCopy { flex: 1; min-width: 0; }
 .profileCopy h2 { margin: 0 0 5px; font-size: 20px; font-weight: 600; }
 .profileCopy p { color: var(--muted); margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.profileImage { width: 60px; height: 60px; border-radius: 18px; object-fit: cover; flex-shrink: 0; background: #5b4cf01c; }
+.profileError { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; color: #ffa5a5; font-size: 13px; }
+.retryButton { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #ffa5a540; border-radius: 8px; padding: 5px 10px; color: #ffc9c9; background: #ff6b6b14; font-size: 12px; }
+.retryButton:hover { background: #ff6b6b26; border-color: #ffa5a580; }
 .outlineButton { border: 1px solid #a69dff40; border-radius: 9px; color: #ddd8ff; background: #5b4cf014; font-weight: 500; padding: 10px 17px; font-size: 13px; white-space: nowrap; }
 .outlineButton:hover { background: #5b4cf02b; border-color: #a69dff80; }
 
@@ -104,6 +108,7 @@
   .cards { grid-template-columns: 1fr; gap: 16px; }
   .profile { padding: 22px; gap: 16px; margin-bottom: 20px; }
   .profileIcon { width: 52px; height: 52px; padding: 10px; }
+  .profileImage { width: 52px; height: 52px; }
   .profileCopy h2 { font-size: 18px; }
   .profileCopy p { font-size: 13px; }
   .section { padding: 22px; }
