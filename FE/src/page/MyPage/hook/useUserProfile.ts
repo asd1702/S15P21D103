@@ -43,5 +43,6 @@ export const useUserProfile = () => {
     };
   }, [reloadKey]);
 
-  return { profile, isLoading, error, retry };
+  // 수정 응답이 최신 프로필 전체를 담아 오므로 다시 조회하지 않고 그대로 갈아끼운다.
+  return { profile, isLoading, error, retry, applyProfile: setProfile };
 };

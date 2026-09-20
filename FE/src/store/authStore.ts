@@ -13,6 +13,7 @@ interface AuthState {
   user: User | null;
   login: (session: AuthSession) => void;
   setAccessToken: (accessToken: string) => void;
+  updateUser: (patch: Partial<User>) => void;
   logout: () => void;
 }
 
@@ -25,6 +26,11 @@ export const useAuthStore = create<AuthState>()(
       login: ({ accessToken, user }) => set({ accessToken, user }),
 
       setAccessToken: (accessToken) => set({ accessToken }),
+
+      // 프로필을 고치면 사이드바 등 스토어를 보는 화면이 같이 갱신돼야 한다.
+      // role 처럼 응답에 없는 필드는 그대로 두려고 부분 병합한다.
+      updateUser: (patch) =>
+        set((state) => (state.user ? { user: { ...state.user, ...patch } } : {})),
 
       logout: () => {
         set({ accessToken: null, user: null });

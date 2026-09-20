@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { X } from "lucide-react";
-import { dialogContent, type MyPageDialog as DialogType } from "../hook/useMyPage";
+import { dialogContent, type InfoDialog } from "../hook/useMyPage";
 import style from "../css/MyPage.module.css";
 
 interface Props {
-  kind: DialogType;
+  kind: InfoDialog;
   onClose: () => void;
   onLogout: () => Promise<void>;
   isLoggingOut: boolean;
