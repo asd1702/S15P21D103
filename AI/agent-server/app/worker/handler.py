@@ -110,6 +110,18 @@ async def handle(
         )
 
     logger.info("ai job started", extra={"event": "ai_job_started", **log})
+    if request.payload.context.summary:
+        # Java 는 아직 summary 를 null 로 보낸다(AiContextSnapshotFactory). 우리도 그래프에
+        # 넣지 않는다 — 노드가 요약을 받는 자리가 없다. Java 가 채우기 시작하는 순간 이
+        # 로그로 알아채고 노드 쪽 작업을 시작한다. 🔒 요약 본문은 싣지 않는다.
+        logger.warning(
+            "conversation summary received but not used",
+            extra={
+                "event": "ai_context_summary_ignored",
+                **log,
+                "summaryChars": len(request.payload.context.summary),
+            },
+        )
     started = now()
     progress = tool_progress.ToolProgress(publisher, ctx)
 

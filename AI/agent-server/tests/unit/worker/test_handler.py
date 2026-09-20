@@ -260,6 +260,31 @@ async def test_tool_이벤트는_STARTED_와_COMPLETED_사이에_끼고_순서�
     assert len({s.body["executionId"] for s in sink.sent}) == 1
 
 
+async def test_summary_가_오면_WARNING_을_남기고_본문은_싣지_않는다(
+    publisher: AiEventPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Java 가 요약을 채우기 시작하면 이 로그로 알아챈다. 지금은 null 이라 안 찍힌다."""
+    runner = Runner()
+    with caplog.at_level("WARNING", logger="app.worker.handler"):
+        await handler.handle(
+            request_json(summary="사용자는 삼성전자만 관심 있다"), publisher, runner=runner
+        )
+
+    records = [r for r in caplog.records if r.event == "ai_context_summary_ignored"]  # type: ignore[attr-defined]
+    assert len(records) == 1
+    assert records[0].summaryChars == len("사용자는 삼성전자만 관심 있다")  # type: ignore[attr-defined]
+    assert "삼성전자" not in caplog.text, "요약 본문이 로그에 나가면 안 된다"
+    assert runner.calls, "요약이 있어도 실행은 그대로 간다"
+
+
+async def test_summary_가_없으면_로그도_없다(
+    publisher: AiEventPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING", logger="app.worker.handler"):
+        await handler.handle(request_json(), publisher, runner=Runner())
+    assert not [r for r in caplog.records if r.event == "ai_context_summary_ignored"]  # type: ignore[attr-defined]
+
+
 async def test_바인딩은_handle_이_끝나면_풀린다(publisher: AiEventPublisher) -> None:
     from app.worker import progress
 
