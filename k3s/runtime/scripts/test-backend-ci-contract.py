@@ -11,6 +11,7 @@ BACKEND_YAML = ROOT / ".gitlab" / "backend.yml"
 RUNTIME_YAML = ROOT / ".gitlab" / "runtime.yml"
 DATABASE_YAML = ROOT / ".gitlab" / "database.yml"
 COMMON_SCRIPT = ROOT / "k3s" / "runtime" / "scripts" / "deploy-backend-runtime.sh"
+TEST_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 
 def rules_text(job):
@@ -22,6 +23,20 @@ def main():
     runtime = yaml.safe_load(RUNTIME_YAML.read_text(encoding="utf-8"))
     database = yaml.safe_load(DATABASE_YAML.read_text(encoding="utf-8"))
     common_script = COMMON_SCRIPT.read_text(encoding="utf-8")
+
+    # Spring contexts in CI use a deterministic test-only key. Runtime deploy
+    # jobs must continue to obtain keys only from File Variable materialization.
+    for job in (backend["backend-test"], database["database-verify"]):
+        assert job["variables"]["APPKEY_ENC_CURRENT_KEY_ID"] == "v1"
+        assert job["variables"]["APPKEY_ENC_KEY_V1"] == TEST_ENCRYPTION_KEY
+    for job in (
+        backend["backend-deploy"],
+        backend["backend-config-deploy"],
+        runtime["redis-deploy"],
+        database["database-migrate"],
+    ):
+        assert "APPKEY_ENC_CURRENT_KEY_ID" not in job.get("variables", {})
+        assert "APPKEY_ENC_KEY_V1" not in job.get("variables", {})
 
     config_job = backend["backend-config-deploy"]
     assert config_job["resource_group"] == "runtime-deploy"

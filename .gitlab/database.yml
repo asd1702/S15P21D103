@@ -51,6 +51,10 @@ database-verify:
     TEST_POSTGRES_URL: "jdbc:postgresql://postgres:5432/flyway_verify"
     TEST_POSTGRES_USER: "flyway"
     TEST_POSTGRES_PASSWORD: "flyway"
+    # Deterministic test-only 32-byte AES key for the Spring schema smoke
+    # context. This is not a runtime credential.
+    APPKEY_ENC_CURRENT_KEY_ID: "v1"
+    APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
   extends:
     - .runtime-release-rules
