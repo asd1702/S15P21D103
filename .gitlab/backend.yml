@@ -6,6 +6,12 @@ backend-test:
 
   image: eclipse-temurin:17-jdk
 
+  # Deterministic test-only 32-byte AES key. Runtime keys are supplied only
+  # through the production Secret delivery path, never through this job.
+  variables:
+    APPKEY_ENC_CURRENT_KEY_ID: "v1"
+    APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
       when: never
