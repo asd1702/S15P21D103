@@ -72,7 +72,7 @@ function Arrow() {
   );
 }
 
-export default function Main() {
+export default function MainDesktop() {
   const pageRef = useRef<HTMLElement>(null);
   const demoRef = useRef<HTMLElement>(null);
   const [activeExample, setActiveExample] = useState(2);

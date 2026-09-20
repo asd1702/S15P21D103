@@ -34,7 +34,7 @@ const brokers: Broker[] = [
   },
 ];
 
-export default function Company() {
+export default function CompanyDesktop() {
   const setup = useCompanySetup();
   const credentialsStep = setup.step === "credentials";
 

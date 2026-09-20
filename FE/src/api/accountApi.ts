@@ -1,4 +1,4 @@
-import { authorizedRequest } from "../../../api/apiClient";
+import { authorizedRequest } from "./apiClient";
 
 export type TradingEnvironment = "real" | "demo";
 

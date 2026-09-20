@@ -1,3 +1,5 @@
+@import "./mobile/mobile.css";
+
 html,
 body,
 #root {
@@ -7,6 +9,21 @@ body,
 }
 
 html {
+  /*
+   * 글자 크기의 기준점. 여기만 움직이면 rem 으로 잡은 글자가 전부 따라온다.
+   *
+   * 320px 짜리 작은 폰에서는 15.8px 로 줄어 한 줄에 더 들어가고,
+   * 430px 급에서는 16.4px 로 커져 시원하게 읽힌다. 16.5px 에서 멈추는 건
+   * 폰 폭을 넘어서까지 계속 커지면 한 화면에 담기는 정보가 오히려 줄기 때문이다.
+   *
+   * 여백·터치 영역은 rem 으로 바꾸지 않았다. 화면이 좁다고 버튼까지
+   * 같이 작아지면 누르기 어려워진다 — 줄어도 되는 건 글자뿐이다.
+   *
+   * 데스크톱 스타일시트는 px 그대로 둔다. --text-* 토큰까지 rem 으로 바꾸면
+   * 확인할 수 없는 화면들이 같이 움직인다. rem 을 쓰는 건 모바일 쪽뿐이다.
+   */
+  font-size: clamp(15px, 14px + 0.55vw, 16.5px);
+
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;

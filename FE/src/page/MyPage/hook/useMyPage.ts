@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuthStore } from "../../../store/authStore";
 import { useLogout } from "../../../hooks/useLogout";
-import { useConnectedAccount } from "./useConnectedAccount";
+import { useConnectedAccount } from "../../../hooks/useConnectedAccount";
 import { useUserProfile } from "./useUserProfile";
 
 export type MyPageDialog = "profile" | "broker" | "credentials" | "security" | "withdraw" | "logout";

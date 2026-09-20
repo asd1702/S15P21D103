@@ -107,3 +107,18 @@
     animation: none;
   }
 }
+
+/* 좁은 화면에서는 구분선을 빼고 간격을 줄여 입력 영역을 넓힌다. */
+@media (max-width: 420px) {
+  .composer { gap: var(--space-1); padding: var(--space-1); }
+  .divider { display: none; }
+  .icon { width: 40px; height: 40px; }
+}
+
+/*
+ * placeholder 는 넘치면 그냥 잘려 나간다 — 마지막 글자가 반 토막 난 채로 남는다.
+ * 말줄임으로 받아 두면 어떤 문구가 들어와도 "뒤에 더 있다"는 게 보인다.
+ */
+.input {
+  text-overflow: ellipsis;
+}
