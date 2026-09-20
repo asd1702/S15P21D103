@@ -59,6 +59,9 @@ if command_index + 2 < len(args) and not args[command_index + 2].startswith("-")
     target = args[command_index + 2]
 output = option("-o")
 jsonpath = output.removeprefix("jsonpath=")
+runtime_component_template = (
+    'go-template={{ index .metadata.labels "saddallar.io/runtime-component" }}'
+)
 
 if kind == "deployment":
     if target == "backend":
@@ -100,7 +103,7 @@ if resource is None:
     fail()
 if jsonpath == "{.metadata.creationTimestamp}":
     print(resource["timestamp"])
-elif "runtime-component" in jsonpath:
+elif output == runtime_component_template:
     print(resource["component"])
 elif output == "name":
     print(f"{kind}/{target}")
@@ -196,6 +199,13 @@ def run_case(temp: Path, data, history=2, mode="--dry-run"):
 
 
 def main():
+    script_text = SCRIPT.read_text(encoding="utf-8")
+    assert (
+        'go-template={{ index .metadata.labels "saddallar.io/runtime-component" }}'
+        in script_text
+    )
+    assert "metadata.labels['saddallar.io/runtime-component']" not in script_text
+
     with tempfile.TemporaryDirectory(prefix="runtime-prune-test-") as directory:
         temp = Path(directory)
 
