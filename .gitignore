@@ -7,10 +7,14 @@ prod.secret.env
 # Backend prod configuration is non-secret Git desired state. Other runtime
 # env files, including every prod.secret.env, remain ignored.
 !k3s/backend/env/prod.config.env
+!k3s/agent-server/env/prod.config.env
+!k3s/mcp-server/env/prod.config.env
 
 # Runtime Kustomize generator inputs are materialized only by offline tests or
 # CI. They may contain secrets and must never become Git desired state.
 k3s/runtime/**/.generated/
+k3s/agent-server/**/.generated/
+k3s/mcp-server/**/.generated/
 
 # Runtime generation retention policy is non-secret Git desired state.
 !k3s/runtime/pruning/policy.env

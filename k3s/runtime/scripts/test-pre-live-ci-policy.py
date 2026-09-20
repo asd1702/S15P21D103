@@ -109,13 +109,10 @@ def main():
     assert config_deploy["needs"] == ["runtime-validate", "redis-deploy"]
     assert_rule(rule_with(config_deploy, "RUNTIME_CONFIG_ONLY"), when="on_success")
 
-    # Every current non-DB runtime workload mutator is explicitly manual in
-    # manual mode. Their existing resource-group ownership remains unchanged.
-    for job, expected_group in (
-        (agent["agent-deploy"], "agent-server"),
-        (mcp["mcp-deploy"], "mcp-server"),
-    ):
-        assert job["resource_group"] == expected_group
+    # Every non-DB workload mutator shares the runtime lock and is explicitly
+    # manual in manual mode.
+    for job in (agent["agent-deploy"], mcp["mcp-deploy"]):
+        assert job["resource_group"] == "runtime-deploy"
         assert_rule(
             rule_with(job, 'RUNTIME_DEPLOY_MODE == "manual"'),
             when="manual",

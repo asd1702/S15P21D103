@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Static CI contract checks for Agent/MCP generated environment delivery."""
+
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+COMMON = ROOT / ".gitlab" / "common.yml"
+AGENT = ROOT / ".gitlab" / "agent-server.yml"
+MCP = ROOT / ".gitlab" / "mcp-server.yml"
+MATERIALIZER = ROOT / "k3s" / "runtime" / "scripts" / "materialize-ai-runtime-inputs.sh"
+CLEANER = ROOT / "k3s" / "runtime" / "scripts" / "cleanup-ai-runtime-inputs.sh"
+DEPLOYER = ROOT / "k3s" / "runtime" / "scripts" / "deploy-ai-runtime.sh"
+
+
+def manual_rule(job: dict) -> dict:
+    return next(rule for rule in job["rules"] if 'RUNTIME_DEPLOY_MODE == "manual"' in rule.get("if", ""))
+
+
+def main() -> None:
+    common = yaml.safe_load(COMMON.read_text(encoding="utf-8"))
+    agent = yaml.safe_load(AGENT.read_text(encoding="utf-8"))["agent-deploy"]
+    mcp = yaml.safe_load(MCP.read_text(encoding="utf-8"))["mcp-deploy"]
+
+    before_script = "\n".join(common[".runtime-bash-deploy"]["before_script"])
+    assert "apk add --no-cache bash" in before_script
+    assert 'kubectl config use-context "$KUBE_CONTEXT"' in before_script
+    for job, service, variable in (
+        (agent, "agent-server", "AGENT_PROD_SECRET_ENV"),
+        (mcp, "mcp-server", "MCP_PROD_SECRET_ENV"),
+    ):
+        assert ".runtime-bash-deploy" in job["extends"]
+        assert job["resource_group"] == "runtime-deploy"
+        assert manual_rule(job)["when"] == "manual"
+        assert manual_rule(job)["allow_failure"] is False
+        script = "\n".join(job["script"])
+        assert "deploy-ai-runtime.sh" in script
+        assert service in script
+        assert "kubectl apply" not in script
+        assert "<<<" not in script and "[[" not in script and "pipefail" not in script
+        assert variable in MATERIALIZER.read_text(encoding="utf-8")
+
+    for script in (MATERIALIZER, CLEANER, DEPLOYER):
+        text = script.read_text(encoding="utf-8")
+        assert text.startswith("#!/usr/bin/env bash\n")
+        assert "set -euo pipefail" in text
+        assert "umask 077" in text
+    deployer = DEPLOYER.read_text(encoding="utf-8")
+    for fragment in (
+        "materialize-ai-runtime-inputs.sh",
+        "cleanup-ai-runtime-inputs.sh",
+        "kustomize build",
+        "--dry-run=client",
+        "kubectl apply",
+        "rollout status",
+        "ConfigMap reference is not hashed",
+        "Secret reference is not hashed",
+        "cleanup_ai_runtime",
+    ):
+        assert fragment in deployer, fragment
+
+    print("AI CI environment delivery contract: PASS")
+
+
+if __name__ == "__main__":
+    main()
