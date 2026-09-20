@@ -74,17 +74,35 @@ def test_모든_에러코드에_기본_메시지가_있다() -> None:
 # --- 가드 ---------------------------------------------------------------
 
 
-def test_킬스위치가_켜지면_주문이_막힌다() -> None:
+async def test_킬스위치가_켜지면_주문이_막힌다() -> None:
+    """환경변수만으로 막힌다. Redis 를 부르기 전에 걸린다.
+
+    💰 Redis 가 없어도 이 테스트가 통과해야 한다 — 환경변수 킬스위치가
+    외부 의존성 없이 동작한다는 뜻이다.
+    """
     with pytest.raises(ToolError) as e:
-        check_killswitch()
+        await check_killswitch()
     assert e.value.code is ErrorCode.TRADING_DISABLED
 
 
-def test_화이트리스트_외_종목은_거부된다() -> None:
+def test_화이트리스트_외_종목은_거부된다(monkeypatch: pytest.MonkeyPatch) -> None:
+    """💰 목록을 테스트가 직접 정한다. `.env` 값에 기대면 로컬 설정이 테스트를 바꾼다."""
+    monkeypatch.setattr(settings, "dev_symbol_whitelist", "005930")
+
     check_whitelist("005930")  # 통과해야 한다
     with pytest.raises(ToolError) as e:
         check_whitelist("035720")
     assert e.value.code is ErrorCode.SYMBOL_NOT_ALLOWED
+
+
+def test_빈_화이트리스트는_제한_없음이다(monkeypatch: pytest.MonkeyPatch) -> None:
+    """💰 빈 목록을 "아무것도 허용 안 함"으로 읽으면 끄려던 사람이 전 종목을 잠근다.
+
+    전부 막는 건 킬스위치(TRADING_ENABLED=false)의 역할이다. 이 가드는 "개발 중
+    특정 종목으로 좁히기"가 목적이고, 좁히지 않는 상태가 기본이어야 한다.
+    """
+    monkeypatch.setattr(settings, "dev_symbol_whitelist", "")
+    check_whitelist("035720")  # 아무 종목이나 통과한다
 
 
 def test_수량_금액_상한(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,12 +155,26 @@ def test_시세_매핑() -> None:
 
 
 def test_거래정지_판정() -> None:
-    """iscd_stat_cls_code 없이 세 필드로 판정한다."""
+    """임시정지·정리매매만 거래정지다."""
     out = load("inquire_price_005930")["output"]
 
     assert to_quote({**out, "temp_stop_yn": "Y"}, "005930")["isHalted"]
     assert to_quote({**out, "sltr_yn": "Y"}, "005930")["isHalted"]
-    assert to_quote({**out, "mang_issu_cls_code": "Y"}, "005930")["isHalted"]
+
+
+def test_관리종목은_거래정지가_아니다() -> None:
+    """💰 관리종목은 거래된다. 거래정지로 합치면 실제 보유 종목을 팔 수 없다.
+
+    2026-09-11 실측 — CMG제약(058820)이 mang_issu_cls_code='Y' 인데 이 계좌가
+    09-07 에 사고 팔아 둘 다 체결됐다. 이 테스트는 원래 반대로(관리종목→정지)
+    단정하고 있었고, 실연동 첫날 create_order_draft 가 TRADING_HALTED 를 내면서
+    드러났다. **isAdminIssue 로 따로 내려가고 드래프트가 경고를 붙인다.**
+    """
+    out = load("inquire_price_005930")["output"]
+    q = to_quote({**out, "mang_issu_cls_code": "Y"}, "005930")
+
+    assert q["isHalted"] is False
+    assert q["isAdminIssue"] is True
 
 
 def test_매수가능수량은_미수없는수량이다() -> None:

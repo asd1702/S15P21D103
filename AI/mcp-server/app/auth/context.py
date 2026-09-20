@@ -15,6 +15,7 @@ from typing import Literal
 from mcp.server.mcpserver import Context
 
 from app.envelope import ErrorCode, ToolError
+from app.observability import bind_request
 
 HEADER_USER_ID = "x-user-id"
 HEADER_ENV = "x-env"
@@ -64,8 +65,13 @@ def extract_context(ctx: Context) -> RequestContext:
             f"알 수 없는 실행 환경입니다: {env}",
         )
 
-    return RequestContext(
+    rc = RequestContext(
         user_id=headers[HEADER_USER_ID].strip(),
         env=env,  # type: ignore[arg-type]  # VALID_ENVS 로 좁혔다
         trace_id=headers[HEADER_TRACE_ID].strip(),
     )
+
+    # 로그 추적을 여기에 묶는 이유 — **모든 tool 이 첫 줄에서 이 함수를 부른다.**
+    # tool 마다 따로 걸면 새 tool 에서 빼먹고, 빼먹은 요청만 추적에서 사라진다.
+    bind_request(trace_id=rc.trace_id, user_id=rc.user_id, env=rc.env)
+    return rc

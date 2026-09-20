@@ -9,6 +9,7 @@ from functools import lru_cache
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from app.clients.gms import openai_base_url, openai_model
 from app.config import get_settings, require_gms_credentials
 
 
@@ -23,8 +24,8 @@ def get_llm(model: str | None = None) -> ChatOpenAI:
     require_gms_credentials(settings)
 
     return ChatOpenAI(
-        model=model or settings.llm_model_agent,
-        base_url=settings.gms_base_url,
+        model=openai_model(model or settings.llm_model_agent),
+        base_url=openai_base_url(settings.gms_base_url),
         api_key=SecretStr(settings.gms_api_key),
         temperature=settings.llm_temperature,
     )
