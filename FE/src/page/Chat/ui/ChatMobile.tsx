@@ -325,9 +325,11 @@ export default function ChatMobile() {
           value={activeChatId === null ? draft : replyDraft}
           onChange={activeChatId === null ? setDraft : setReplyDraft}
           onSubmit={activeChatId === null ? submitNewChat : submitReply}
-          placeholder={
-            activeChatId === null ? "사달라에게 무엇이든 말해보세요" : "추가로 궁금한 점을 말해보세요"
-          }
+          /*
+            360px 화면에서 입력창에 남는 폭은 180px 정도다. 기존 문구는 240px 라
+            끝이 잘렸다. 짧게 줄이고, 그래도 넘치면 아래 CSS 가 말줄임으로 받는다.
+          */
+          placeholder={activeChatId === null ? "무엇이든 물어보세요" : "추가로 궁금한 점"}
           isSubmitting={activeChatId === null ? isCreating : isSending}
           maxLength={MESSAGE_MAX_LENGTH}
         />

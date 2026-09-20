@@ -28,8 +28,8 @@
 .avatarFallback { width: 56px; height: 56px; padding: 10px; border-radius: 17px; color: var(--accent, #8278f4); background: #5b4cf01c; flex-shrink: 0; }
 
 .profileCopy { flex: 1; min-width: 0; }
-.profileCopy h2 { margin: 0 0 3px; font-size: 17px; font-weight: 650; letter-spacing: -0.3px; }
-.profileCopy p { margin: 0; color: var(--color-text-secondary); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profileCopy h2 { margin: 0 0 3px; font-size: 1.0625rem; font-weight: 650; letter-spacing: -0.3px; }
+.profileCopy p { margin: 0; color: var(--color-text-secondary); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .editButton {
   flex-shrink: 0;
@@ -61,7 +61,7 @@
 }
 
 .cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.cardHeader h2 { margin: 0; font-size: 14px; font-weight: 600; color: #c7c7d1; }
+.cardHeader h2 { margin: 0; font-size: 0.875rem; font-weight: 600; color: #c7c7d1; }
 
 .cardIcon {
   display: grid;
@@ -73,18 +73,18 @@
 }
 
 .accountTitle { display: flex; align-items: center; gap: 8px; }
-.accountTitle strong { font-size: 18px; font-weight: 650; letter-spacing: -0.4px; }
+.accountTitle strong { font-size: 1.125rem; font-weight: 650; letter-spacing: -0.4px; }
 
 .badge {
   padding: 4px 9px;
   border-radius: 999px;
   color: #a7f3c4;
   background: rgb(45 204 95 / 14%);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
-.accountNumber { margin: -4px 0 0; color: var(--color-text-secondary); font-size: 13px; letter-spacing: 0.4px; }
+.accountNumber { margin: -4px 0 0; color: var(--color-text-secondary); font-size: 0.8125rem; letter-spacing: 0.4px; }
 
 /*
  * 두 지표를 좌우로 나누면 320px 화면의 카드(약 230px 내부 폭)에서
@@ -93,11 +93,11 @@
  */
 .assets { display: flex; flex-direction: column; gap: 9px; margin: 4px 0 0; }
 .assets > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.assets dt { flex-shrink: 0; color: #8f8f9d; font-size: 12.5px; }
+.assets dt { flex-shrink: 0; color: #8f8f9d; font-size: 0.7813rem; }
 .assets dd {
   margin: 0;
   min-width: 0;
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 700;
   letter-spacing: -0.6px;
   text-align: right;
@@ -105,16 +105,16 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.assets dd small { margin-left: 2px; font-size: 13px; font-weight: 500; color: #9b9baa; }
+.assets dd small { margin-left: 2px; font-size: 0.8125rem; font-weight: 500; color: #9b9baa; }
 .positive { color: #8d84ff; }
 .negative { color: #ff7b7b; }
 
 .credentials { margin: 2px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .credentials > div { display: flex; align-items: center; justify-content: space-between; }
-.credentials dt { color: #c7c7d1; font-size: 13px; }
-.credentials dd { margin: 0; color: #82828f; font-size: 15px; letter-spacing: 3px; }
+.credentials dt { color: #c7c7d1; font-size: 0.8125rem; }
+.credentials dd { margin: 0; color: #82828f; font-size: 0.9375rem; letter-spacing: 3px; }
 
-.cardNote { margin: 0; color: #82828f; font-size: 12px; line-height: 1.6; word-break: keep-all; }
+.cardNote { margin: 0; color: #82828f; font-size: 0.75rem; line-height: 1.6; word-break: keep-all; }
 
 .cardState {
   display: flex;
@@ -123,7 +123,7 @@
   gap: 8px;
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.6;
 }
 
@@ -143,7 +143,7 @@
   border-top: 1px solid rgb(255 255 255 / 7%);
   background: transparent;
   color: #b5acf9;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   text-align: left;
   text-decoration: none;
@@ -161,12 +161,12 @@
   border-radius: 10px;
   color: #ffc9c9;
   background: #ff6b6b14;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 /* ---------- 계정 관리 ---------- */
 
-.settingsSection > h2 { margin: 0 0 10px; font-size: 13px; font-weight: 500; color: #8f8f9d; }
+.settingsSection > h2 { margin: 0 0 10px; font-size: 0.8125rem; font-weight: 500; color: #8f8f9d; }
 
 .settings {
   overflow: hidden;
@@ -186,7 +186,7 @@
   border: 0;
   background: transparent;
   color: #dedee6;
-  font-size: 15px;
+  font-size: 0.9375rem;
   text-align: left;
 }
 
@@ -197,19 +197,19 @@
 .settings button > svg:last-child { color: #5d5d6b; flex-shrink: 0; }
 .settings .danger, .settings .danger > svg:first-child { color: #f17c84; }
 
-.footerNote { margin: 0; color: #74748a; font-size: 12px; line-height: 1.75; word-break: keep-all; }
+.footerNote { margin: 0; color: #74748a; font-size: 0.75rem; line-height: 1.75; word-break: keep-all; }
 
 /* ---------- 바텀 시트 내부 ---------- */
 
-.sheetBody { margin: 0 0 6px; color: var(--color-text-secondary); font-size: 15px; line-height: 1.75; word-break: keep-all; }
+.sheetBody { margin: 0 0 6px; color: var(--color-text-secondary); font-size: 0.9375rem; line-height: 1.75; word-break: keep-all; }
 
 .sheetPreview { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
 .sheetAvatar { width: 60px; height: 60px; border-radius: 18px; object-fit: cover; flex-shrink: 0; background: #5b4cf01c; }
 .sheetAvatarFallback { width: 60px; height: 60px; padding: 10px; border-radius: 18px; color: #8278f4; background: #5b4cf01c; flex-shrink: 0; }
-.sheetPreview p { margin: 0; color: #82828f; font-size: 12px; line-height: 1.6; word-break: keep-all; }
+.sheetPreview p { margin: 0; color: #82828f; font-size: 0.75rem; line-height: 1.6; word-break: keep-all; }
 
 .sheetField { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
-.sheetField > span { font-size: 13px; color: #c7c7d1; }
+.sheetField > span { font-size: 0.8125rem; color: #c7c7d1; }
 
 .sheetField input {
   width: 100%;
@@ -220,13 +220,14 @@
   border-radius: 13px;
   color: var(--color-text-primary);
   background: #0e0e13;
-  font-size: 16px;
+  /* 16px 아래로 내려가면 iOS 가 포커스 때 화면을 확대한다. rem 이 작아져도 바닥은 지킨다. */
+  font-size: max(1rem, 16px);
 }
 
 .sheetField input:focus { outline: none; border-color: #8278f4; background: #12121a; }
 .sheetField input::placeholder { color: #6a6a78; }
 
-.sheetError { margin: 0; color: #ffa5a5; font-size: 14px; line-height: 1.6; }
+.sheetError { margin: 0; color: #ffa5a5; font-size: 0.875rem; line-height: 1.6; }
 
 .sheetPrimaryButton, .sheetGhostButton, .sheetDangerButton, .sheetPrimaryLink {
   display: flex;
@@ -235,7 +236,7 @@
   min-height: 52px;
   border: 0;
   border-radius: 14px;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   text-decoration: none;
 }

@@ -14,19 +14,19 @@
 
 .code {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 700;
   letter-spacing: 3px;
   color: #8078f0;
 }
 
-.title { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.6px; }
+.title { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.6px; }
 
 .description {
   margin: 0;
   max-width: 19rem;
   color: var(--color-text-secondary);
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.65;
   word-break: keep-all;
 }
@@ -42,7 +42,7 @@
   border-radius: 14px;
   color: white;
   background: var(--color-primary);
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
   text-decoration: none;
 }

@@ -29,7 +29,7 @@
 
 .headerTitle {
   margin: 0;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 650;
   letter-spacing: -0.3px;
   text-align: center;
@@ -68,12 +68,12 @@
 .introTop { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
 .introLogo { width: 58px; height: 58px; }
 
-.introTop h2 { margin: 4px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -0.7px; }
+.introTop h2 { margin: 4px 0 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.7px; }
 .introTop p {
   margin: 0;
   max-width: 20rem;
   color: var(--color-text-secondary);
-  font-size: 14.5px;
+  font-size: 0.9063rem;
   line-height: 1.65;
   word-break: keep-all;
 }
@@ -90,7 +90,7 @@
   border-radius: 16px;
   color: #dcdce6;
   background: #111116;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
   text-align: left;
   word-break: keep-all;
@@ -126,7 +126,7 @@
   border-radius: 999px;
   color: #8a8a99;
   background: rgb(255 255 255 / 5%);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
 }
 
 .olderSlot {
@@ -135,7 +135,7 @@
   align-items: center;
   min-height: 34px;
   color: #7f7f8e;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .olderSentinel { width: 100%; height: 1px; }
@@ -144,7 +144,7 @@
   margin: 40px 0;
   text-align: center;
   color: #7f7f8e;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .inlineRetry {
@@ -155,10 +155,10 @@
   border-radius: 12px;
   color: #b5acf9;
   background: transparent;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
-.pending { display: flex; align-items: center; gap: 9px; color: #8a8a99; font-size: 13px; }
+.pending { display: flex; align-items: center; gap: 9px; color: #8a8a99; font-size: 0.8125rem; }
 .pendingLogo { width: 22px; height: 22px; opacity: 0.85; }
 .pendingDots { display: inline-flex; gap: 4px; }
 .pendingDots span {
@@ -193,7 +193,7 @@
 
 /* ---------- 시트 내부 ---------- */
 
-.sheetState { margin: 0; color: var(--color-text-secondary); font-size: 15px; line-height: 1.7; word-break: keep-all; }
+.sheetState { margin: 0; color: var(--color-text-secondary); font-size: 0.9375rem; line-height: 1.7; word-break: keep-all; }
 .sheetState strong { color: var(--color-text-primary); }
 
 /* ---------- 서랍 ---------- */
@@ -210,7 +210,7 @@
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 700;
   letter-spacing: -0.5px;
 }
@@ -236,7 +236,8 @@
   border: 0;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 16px;
+  /* 16px 아래로 내려가면 iOS 가 포커스 때 화면을 확대한다. rem 이 작아져도 바닥은 지킨다. */
+  font-size: max(1rem, 16px);
 }
 
 .searchField input:focus { outline: none; }
@@ -255,7 +256,7 @@
   background: rgb(255 255 255 / 8%);
 }
 
-.drawerState { margin: 14px 4px; color: #8a8a99; font-size: 14px; line-height: 1.7; word-break: keep-all; }
+.drawerState { margin: 14px 4px; color: #8a8a99; font-size: 0.875rem; line-height: 1.7; word-break: keep-all; }
 
 /* 서랍 바닥의 기본 동작. 목록을 보다가 바로 새 대화로 갈 수 있게 늘 같은 자리에 둔다. */
 .drawerNewChat {
@@ -269,7 +270,7 @@
   border-radius: 999px;
   color: white;
   background: var(--color-primary);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
@@ -322,13 +323,13 @@
 
 .roomTitle {
   width: 100%;
-  font-size: 15px;
+  font-size: 0.9375rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.roomDate { color: #75758a; font-size: 12px; }
+.roomDate { color: #75758a; font-size: 0.75rem; }
 
 .roomMenuButton {
   flex-shrink: 0;
@@ -350,7 +351,7 @@
   justify-content: center;
   min-height: 34px;
   color: #75758a;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .menuList { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; }
@@ -366,7 +367,7 @@
   border-radius: 13px;
   background: transparent;
   color: #dedee6;
-  font-size: 15.5px;
+  font-size: 0.9688rem;
   text-align: left;
 }
 
@@ -376,7 +377,7 @@
 .menuDanger, .menuDanger svg { color: #f17c84 !important; }
 
 .sheetField { display: flex; flex-direction: column; gap: 8px; }
-.sheetField > span { color: #c7c7d1; font-size: 13px; }
+.sheetField > span { color: #c7c7d1; font-size: 0.8125rem; }
 
 .sheetField input {
   width: 100%;
@@ -386,8 +387,8 @@
   border-radius: 13px;
   color: var(--color-text-primary);
   background: #0e0e13;
-  /* 16px 미만이면 iOS 가 포커스 때 화면을 확대한다. */
-  font-size: 16px;
+  /* 16px 아래로 내려가면 iOS 가 포커스 때 화면을 확대한다. rem 이 작아져도 바닥은 지킨다. */
+  font-size: max(1rem, 16px);
 }
 
 .sheetField input:focus { outline: none; border-color: #8278f4; background: #12121a; }
@@ -400,7 +401,7 @@
   min-height: 52px;
   border: 0;
   border-radius: 14px;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
 }
 
@@ -436,12 +437,12 @@
   align-items: center;
   gap: 6px;
   color: #8f8f9f;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
 .summaryCard strong {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 700;
   letter-spacing: -0.4px;
   line-height: 1.35;
@@ -453,7 +454,7 @@
   align-items: center;
   gap: 4px;
   color: #82828f;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.5;
   word-break: keep-all;
 }
@@ -465,6 +466,6 @@
 .drawerSectionLabel {
   margin: 0 6px 6px;
   color: #75758a;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }

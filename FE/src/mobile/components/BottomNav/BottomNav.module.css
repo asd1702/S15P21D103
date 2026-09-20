@@ -4,14 +4,9 @@
   right: 0;
   bottom: 0;
   z-index: 60;
-  /*
-   * 탭이 둘뿐이라 화면 폭을 반씩 나누면 아이콘 하나가 넓은 빈 칸에 떠 있는 꼴이 된다.
-   * 가운데로 모아 폭을 제한하고, 선택된 탭에 알약 배경을 깔아 각 탭이
-   * "눌리는 덩어리"로 읽히게 한다.
-   */
+  /* 탭 둘이 화면을 정확히 반씩 나눠 갖는다. */
   display: flex;
-  justify-content: center;
-  gap: 6px;
+  justify-content: space-between;
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
   /* 홈 인디케이터 위로 띄운다. 없는 기기에서는 0 이라 높이가 그대로다. */
@@ -33,9 +28,9 @@
 .nav { transform: translate3d(0, var(--keyboard-inset), 0); }
 
 .tab {
-  flex: 1 1 0;
-  /* 한 탭이 화면을 가로지를 만큼 넓어지면 중앙의 아이콘을 찾기 어렵다. */
-  max-width: 160px;
+  /* 각자 절반. 누를 수 있는 면적도 그대로 절반이 된다. */
+  flex: 1 1 50%;
+  /* 넓어진 칸 안에서 아이콘과 글자는 가운데 모인다. */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -45,9 +40,11 @@
   min-height: var(--bottom-nav-height);
   color: #7c7c8b;
   text-decoration: none;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 550;
   letter-spacing: -0.2px;
+  /* "마이페이지"가 두 줄로 접히면 탭 높이가 달라져 두 탭이 어긋나 보인다. */
+  white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
   transition: color 0.16s ease, transform 0.16s var(--ease-out-native);
 }

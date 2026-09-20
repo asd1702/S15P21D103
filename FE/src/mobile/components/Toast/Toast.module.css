@@ -44,7 +44,7 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.45;
   word-break: keep-all;
 }
@@ -57,7 +57,7 @@
   border-radius: 9px;
   color: #cfc9ff;
   background: rgb(91 76 240 / 22%);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
