@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuthStore } from "../../../store/authStore";
 import { useLogout } from "../../../hooks/useLogout";
-import { previewAccount } from "../api/myPageApi";
+import { useConnectedAccount } from "./useConnectedAccount";
 import { useUserProfile } from "./useUserProfile";
 
 export type MyPageDialog = "profile" | "broker" | "credentials" | "security" | "withdraw" | "logout";
@@ -18,6 +18,7 @@ export const dialogContent: Record<MyPageDialog, { title: string; description: s
 export default function useMyPage() {
   const user = useAuthStore((state) => state.user);
   const { profile, isLoading: isProfileLoading, error: profileError, retry: retryProfile } = useUserProfile();
+  const { account, status: accountStatus, error: accountError, balance, isBalanceLoading, balanceError, retry: retryAccount } = useConnectedAccount();
   const { logout, isLoggingOut } = useLogout();
   const [dialog, setDialog] = useState<MyPageDialog | null>(null);
 
@@ -35,7 +36,14 @@ export default function useMyPage() {
     isProfileLoading,
     profileError,
     retryProfile,
-    account: previewAccount,
+    account,
+    accountStatus,
+    accountError,
+    balance: balance?.summary ?? null,
+    positions: balance?.positions ?? [],
+    isBalanceLoading,
+    balanceError,
+    retryAccount,
     dialog,
     setDialog,
     logout,

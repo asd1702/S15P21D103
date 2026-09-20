@@ -69,8 +69,15 @@
 .assets dd { margin: 0; font-size: clamp(20px, 2vw, 26px); font-weight: 600; letter-spacing: -.7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assets small { font-size: 14px; margin-left: 3px; font-weight: 400; color: #b9b9c5; }
 .assets .positive { color: var(--accent); }
+.assets .negative { color: #ff7b7b; }
+.accountState { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 4px 0 auto; color: var(--muted); font-size: 14px; }
+.accountState p { margin: 0; }
+.accountState .note { margin: 0; }
+.accountState .actionLink { margin-top: 6px; }
+.stateError { color: #ffa5a5; }
 .note { color: #90909f; font-size: 12px; line-height: 1.7; margin: auto 0 18px; word-break: keep-all; }
 .actionLink { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--line); background: transparent; color: #b5acf9; font-size: 13px; font-weight: 500; padding: 16px 0 0; text-align: left; }
+.actionLink { text-decoration: none; }
 .actionLink svg { width: 16px; height: 16px; }
 .actionLink:hover { color: #e0dcff; }
 .credentials { margin: 0 0 22px; }

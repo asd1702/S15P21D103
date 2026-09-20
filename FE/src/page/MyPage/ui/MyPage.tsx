@@ -6,7 +6,13 @@ import MyPageDialog from "./MyPageDialog";
 import style from "../css/MyPage.module.css";
 
 export default function MyPage() {
-  const { profile, isProfileLoading, profileError, retryProfile, account, dialog, setDialog, logout, isLoggingOut } = useMyPage();
+  const {
+    profile, isProfileLoading, profileError, retryProfile,
+    account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
+    dialog, setDialog, logout, isLoggingOut,
+  } = useMyPage();
+
+  const signedRate = (rate: number) => `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`;
 
   return (
     <div className={style.page}>
@@ -40,13 +46,55 @@ export default function MyPage() {
             <h2 id="account-heading">연결된 계좌</h2>
             <span className={style.roundIcon}><Landmark size={38} strokeWidth={1.4} /></span>
           </div>
-              <div className={style.accountTitle}><h3>{account.brokerName}</h3><span className={style.accountNumber}>•<span>{account.accountSuffix}</span></span><span className={style.badge}>연결됨</span></div>
-              <dl className={style.assets}>
-                <div><dt>보유 자산</dt><dd>{account.totalAssets.toLocaleString("ko-KR")}<small>원</small></dd></div>
-                <div><dt>총 수익률</dt><dd className={style.positive}>+{account.returnRate.toFixed(2)}%</dd></div>
-              </dl>
+          {accountStatus === "loading" && <p className={style.accountState}>계좌 정보를 불러오는 중이에요…</p>}
+
+          {accountStatus === "error" && (
+            <div className={style.accountState} role="alert">
+              <p className={style.stateError}>{accountError}</p>
+              <button type="button" className={style.retryButton} onClick={retryAccount}><RotateCcw size={13} aria-hidden="true" />다시 시도</button>
+            </div>
+          )}
+
+          {accountStatus === "disconnected" && (
+            <div className={style.accountState}>
+              <p>아직 연결된 증권사 계좌가 없어요.</p>
+              <p className={style.note}>계좌를 연결하면 보유 자산과 수익률을 여기에서 확인할 수 있어요.</p>
+              <Link className={style.actionLink} to="/company">계좌 연결하러 가기<ChevronRight /></Link>
+            </div>
+          )}
+
+          {accountStatus === "connected" && account && (
+            <>
+              <div className={style.accountTitle}>
+                <h3>{account.ibName}</h3>
+                <span className={style.accountNumber}>{account.maskedAccountNumber}</span>
+                <span className={style.badge}>{account.tradingEnvironment === "demo" ? "모의투자" : "연결됨"}</span>
+              </div>
+
+              {balance ? (
+                <dl className={style.assets}>
+                  <div><dt>보유 자산</dt><dd>{balance.totalAsset.toLocaleString("ko-KR")}<small>원</small></dd></div>
+                  <div>
+                    <dt>총 수익률</dt>
+                    <dd className={balance.totalProfitLossRate < 0 ? style.negative : style.positive}>{signedRate(balance.totalProfitLossRate)}</dd>
+                  </div>
+                </dl>
+              ) : (
+                <div className={style.accountState} role={balanceError ? "alert" : undefined}>
+                  {isBalanceLoading && <p>자산 정보를 불러오는 중이에요…</p>}
+                  {balanceError && (
+                    <>
+                      <p className={style.stateError}>{balanceError}</p>
+                      <button type="button" className={style.retryButton} onClick={retryAccount}><RotateCcw size={13} aria-hidden="true" />다시 시도</button>
+                    </>
+                  )}
+                </div>
+              )}
+
               <p className={style.note}>증권사를 변경하면 기존 연결이 해제되고 새 연결을 진행해요.</p>
-            <button type="button" className={style.actionLink} onClick={() => setDialog("broker")}>증권사 변경<ChevronRight /></button>
+              <button type="button" className={style.actionLink} onClick={() => setDialog("broker")}>증권사 변경<ChevronRight /></button>
+            </>
+          )}
         </section>
 
         <section className={style.section} aria-labelledby="credentials-heading">
@@ -69,7 +117,7 @@ export default function MyPage() {
         </nav>
         </section>
         <p className={style.footerNote}>증권사 변경 또는 회원 탈퇴 시 기존 연동 정보가 삭제됩니다.</p>
-        <p className={style.previewNote}>계좌·자산·연동 정보는 화면 구성을 위한 예시입니다.</p>
+        <p className={style.previewNote}>App Key·App Secret 표시는 화면 구성을 위한 예시입니다.</p>
       </main>
       {dialog && <MyPageDialog kind={dialog} onClose={() => setDialog(null)} onLogout={logout} isLoggingOut={isLoggingOut} />}
     </div>
