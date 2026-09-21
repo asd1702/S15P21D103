@@ -56,12 +56,18 @@ const formatDateLabel = (isoString: string) => {
 const isSameDay = (left: string, right: string) =>
   new Date(left).toDateString() === new Date(right).toDateString();
 
-export default function ChatDesktop() {
+interface ChatDesktopProps {
+  initialDraft?: string;
+}
+
+export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(
     () => !window.matchMedia("(max-width: 768px)").matches,
   );
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() =>
+    initialDraft.slice(0, MESSAGE_MAX_LENGTH),
+  );
   const [replyDraft, setReplyDraft] = useState("");
   const [menuTarget, setMenuTarget] = useState<{
     room: ChatRoom;

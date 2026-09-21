@@ -12,6 +12,7 @@ import OAuthCallback from "./page/Login/OAuthCallback/OAuthCallback";
 import Chat from "./page/Chat/Chat";
 import NotFound from "./page/NotFound/NotFound";
 import MyPage from "./page/MyPage/MyPage";
+import Orders from "./page/Orders/Orders";
 
 function App() {
   useAuthStorageSync();
@@ -75,6 +76,7 @@ function App() {
         <Route element={<RequireAuth />}>
           <Route path="/mypage" element={<MyPage />} />
           <Route path="/chat" element={<Chat />} />
+          <Route path="/orders" element={<Orders />} />
         </Route>
 
         <Route path="*" element={<NotFound />} />
