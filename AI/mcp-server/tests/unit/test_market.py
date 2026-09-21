@@ -202,3 +202,42 @@ def test_지수_응답에_상승_하락_종목수가_있다() -> None:
     out = load("inquire_index_price_0001")["output"]
     assert int(out["ascn_issu_cnt"]) > 0
     assert int(out["down_issu_cnt"]) > 0
+
+
+# --- 장 마감 후 조회 (2026-09-21) --------------------------------------------
+
+
+async def test_mock_에서_market_is_open_은_설정을_따른다(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import settings
+    from app.guards.market import market_is_open
+
+    monkeypatch.setattr(settings, "mock_market_closed", False)
+    assert await market_is_open(None) is True  # type: ignore[arg-type]
+    monkeypatch.setattr(settings, "mock_market_closed", True)
+    assert await market_is_open(None) is False  # type: ignore[arg-type]
+
+
+async def test_check_market_open_은_닫혀_있을_때만_던진다(monkeypatch: pytest.MonkeyPatch) -> None:
+    """주문 경로(create_order_draft)용. 조회 tool 은 이제 이걸 부르지 않는다."""
+    from app.config import settings
+    from app.envelope import ErrorCode, ToolError
+    from app.guards.market import check_market_open
+
+    monkeypatch.setattr(settings, "mock_market_closed", True)
+    with pytest.raises(ToolError) as e:
+        await check_market_open(None)  # type: ignore[arg-type]
+    assert e.value.code is ErrorCode.MARKET_CLOSED
+
+
+def test_조회_tool_은_장_마감_가드를_부르지_않는다() -> None:
+    """💰 사용자는 "얼마야"에 종가라도 들어야 한다. KIS 는 마감 후에도 종가를 준다.
+    가드는 주문에만 남긴다 — 여기서 다시 붙이면 밤에 시세 질문이 전부 막힌다."""
+    import inspect
+
+    from app.tools import market, order, quote
+
+    for tool in (quote.get_stock_quote, market.get_market_index, market.get_market_movers):
+        src = inspect.getsource(tool)
+        assert "check_market_open" not in src, tool.__name__
+        assert "market_is_open" in src and '"marketOpen"' in src, tool.__name__
+    assert "check_market_open" in inspect.getsource(order.create_order_draft)
