@@ -20,7 +20,7 @@ from mcp.server.mcpserver import Context
 from app.auth import extract_context
 from app.clients import get_kis_client, master
 from app.envelope import tool_envelope
-from app.guards.market import KST, check_market_open
+from app.guards.market import KST, market_is_open
 from app.server import mcp
 
 # KIS FID_INPUT_ISCD — 지수와 순위에서 코드 체계가 다르다.
@@ -100,7 +100,7 @@ async def get_market_index(
     """
     rc = extract_context(ctx)
     client = await get_kis_client(rc)
-    await check_market_open(client)
+    market_open = await market_is_open(client)
 
     res = await client.inquire_index_price(_INDEX_CODE[index])
     out = res.get("output") or {}
@@ -122,6 +122,7 @@ async def get_market_index(
         "unchanged": _i(out, "stnr_issu_cnt"),
         "limitUp": _i(out, "uplm_issu_cnt"),
         "limitDown": _i(out, "lslm_issu_cnt"),
+        "marketOpen": market_open,  # false 면 value 는 종가 지수
         "asOf": _now(),
     }
 
@@ -144,7 +145,7 @@ async def get_market_movers(
     """
     rc = extract_context(ctx)
     client = await get_kis_client(rc)
-    await check_market_open(client)
+    market_open = await market_is_open(client)
 
     limit = max(1, min(limit, 30))
     sort_code = "1" if direction == "DOWN" else "0"
@@ -176,6 +177,7 @@ async def get_market_movers(
         "direction": direction,
         "count": len(movers),
         "movers": movers,
+        "marketOpen": market_open,  # false 면 그날 최종 순위
         "asOf": _now(),
     }
 

@@ -287,6 +287,10 @@ class StockQuoteResult(BaseModel):
     shares_outstanding: StrictInt = Field(alias="sharesOutstanding")
     is_halted: StrictBool = Field(alias="isHalted")
     is_admin_issue: StrictBool = Field(alias="isAdminIssue")
+    # 장 마감 후에도 MCP 가 종가를 준다 (2026-09-21). False 면 price 는 직전 거래일 종가.
+    # extra="forbid" 라 MCP 가 필드를 추가하면 여기도 같이 추가해야 한다 — 안 그러면 응답 전체가
+    # 검증 실패로 떨어져 "조회 결과 형식을 확인하지 못했습니다" 가 난다.
+    market_open: StrictBool | None = Field(default=None, alias="marketOpen")
     as_of: datetime = Field(alias="asOf")
 
     @field_validator("as_of")
