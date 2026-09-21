@@ -66,7 +66,7 @@ def test_graph_state_accepts_stock_analysis_intent_and_missing_slots() -> None:
         {"origin_utterance": ""},
         {"origin_utterance": "삼성전자", "stock": ""},
         {"origin_utterance": "삼성전자", "symbol": "5930"},
-        {"origin_utterance": "삼성전자", "symbol": "ABCDEF"},
+        {"origin_utterance": "삼성전자", "symbol": "abcdef"},  # 소문자. 대문자 영숫자는 실제 코드
         {"origin_utterance": "삼성전자", "aspects": ("FINANCIALS",)},
         {"origin_utterance": "삼성전자", "aspects": ("TREND", "TREND")},
         {"origin_utterance": "삼성전자", "period": "6M"},
@@ -78,3 +78,12 @@ def test_stock_analysis_intent_rejects_invalid_contract_values(
 ) -> None:
     with pytest.raises(ValidationError):
         StockAnalysisIntent.model_validate(payload)
+
+
+@pytest.mark.parametrize("symbol", ["005930", "0194M0", "00088K", "Q500001", "J0036221D"])
+def test_실제_종목마스터의_코드_형식을_전부_받는다(symbol: str) -> None:
+    """2026-09-21 KIS 마스터 기준 — 6자(영문 섞임·우선주 K), 7자(ETN), 9자(신주인수권).
+    하나라도 거절하면 검색 결과에 그 종목이 섞일 때 후보 전체가 무효가 된다."""
+    from app.graph.state import StockSearchCandidate
+
+    StockSearchCandidate.model_validate({"symbol": symbol, "name": "x", "market": "KOSPI"})

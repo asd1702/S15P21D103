@@ -210,9 +210,10 @@ def test_no_user_facing_reply_uses_internal_draft_vocabulary():
     assert not any("초안" in reply or "draft" in reply.lower() for reply in replies)
 
 
-@pytest.mark.parametrize("symbol", ["삼성전자", "5930", "0059301", "00593A"])
+@pytest.mark.parametrize("symbol", ["삼성전자", "5930", "0059301234", "00593a"])
 def test_stock_name_is_rejected_in_the_symbol_field(symbol):
     # 모델이 종목명을 코드 자리에 넣으면 다른 종목을 주문할 수 있다.
+    # 영문 대문자는 실제 코드에 섞인다(0194M0). 한글·너무 짧거나 긴 것·소문자만 거절한다.
     with pytest.raises(ValidationError):
         create_intent(symbol=symbol)
 
