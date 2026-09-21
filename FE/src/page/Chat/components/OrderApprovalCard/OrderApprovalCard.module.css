@@ -113,11 +113,11 @@
 }
 
 .plus {
-  color: var(--color-error);
+  color: var(--color-rise);
 }
 
 .minus {
-  color: var(--color-primary);
+  color: var(--color-fall);
 }
 
 .warnings {

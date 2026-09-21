@@ -106,8 +106,8 @@
   overflow-wrap: anywhere;
 }
 .assets dd small { margin-left: 2px; font-size: 0.8125rem; font-weight: 500; color: #9b9baa; }
-.positive { color: #8d84ff; }
-.negative { color: #ff7b7b; }
+.positive { color: var(--color-rise); }
+.negative { color: var(--color-fall); }
 
 .credentials { margin: 2px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .credentials > div { display: flex; align-items: center; justify-content: space-between; }
@@ -273,3 +273,24 @@
   margin: 1px 0 0;
   accent-color: #d9434a;
 }
+
+/* ---------- 포트폴리오 카드 미리보기 ---------- */
+
+.portfolioPreview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 2px 0 6px;
+}
+
+.portfolioFacts { display: flex; flex-direction: column; gap: 10px; margin: 0; min-width: 0; }
+.portfolioFacts dt { margin-bottom: 2px; color: #8f8f9d; font-size: 0.75rem; }
+.portfolioFacts dd {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cardCta:disabled { opacity: 0.45; }

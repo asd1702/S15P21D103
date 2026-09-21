@@ -1,4 +1,7 @@
-import { ChevronRight, CircleUserRound, KeyRound, Landmark, LogOut, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { ChartPie, ChevronRight, CircleUserRound, Landmark, LogOut, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import PortfolioDonut from "../components/PortfolioDonut";
+import { toPortfolioSlices } from "../components/portfolioSlices";
+import PortfolioDialog from "./PortfolioDialog";
 import { Link } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
 import useMyPage from "../hook/useMyPage";
@@ -9,7 +12,7 @@ import style from "../css/MyPage.module.css";
 export default function MyPageDesktop() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
-    account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
+    account, accountStatus, accountError, balance, positions, isBalanceLoading, balanceError, retryAccount,
     dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
 
@@ -98,14 +101,44 @@ export default function MyPageDesktop() {
           )}
         </section>
 
-        <section className={style.section} aria-labelledby="credentials-heading">
+        <section className={style.section} aria-labelledby="portfolio-heading">
           <div className={style.sectionHeader}>
-            <h2 id="credentials-heading">연동 정보</h2>
-            <span className={style.roundIcon}><KeyRound size={30} strokeWidth={1.5} /></span>
+            <h2 id="portfolio-heading">포트폴리오</h2>
+            <span className={style.roundIcon}><ChartPie size={28} strokeWidth={1.5} /></span>
           </div>
-              <dl className={style.credentials}><div><dt>App Key</dt><dd aria-label="숨겨진 App Key">••••••••</dd></div><div><dt>App Secret</dt><dd aria-label="숨겨진 App Secret">••••••••</dd></div></dl>
-              <p className={style.note}>API Key와 App Secret은 안전하게 암호화되어 있어요.</p>
-            <button type="button" className={style.actionLink} onClick={() => setDialog("credentials")}>연동 정보 관리<ChevronRight /></button>
+
+          {balance && positions.length + (balance.cashRatio > 0 ? 1 : 0) > 0 ? (
+            <>
+              {/* 미리보기는 비율만 전한다. 숫자는 옆에 두고, 조각 라벨은 겹치기 쉬워 끈다. */}
+              <div className={style.portfolioPreview}>
+                <PortfolioDonut
+                  slices={toPortfolioSlices(balance, positions)}
+                  centerValue={`${balance.totalQty}주`}
+                  centerLabel="Total"
+                  size={124}
+                  showLabels={false}
+                />
+                <dl className={style.portfolioFacts}>
+                  <div><dt>보유 종목</dt><dd>{balance.positionCount}개</dd></div>
+                  <div><dt>현금 비중</dt><dd>{balance.cashRatio.toFixed(1)}%</dd></div>
+                </dl>
+              </div>
+              <p className={style.note}>보유 종목과 현금 비중을 한눈에 확인할 수 있어요.</p>
+            </>
+          ) : (
+            <p className={style.accountState}>
+              {accountStatus === "connected" ? "표시할 보유 내역이 없어요." : "계좌를 연결하면 포트폴리오가 보여요."}
+            </p>
+          )}
+
+          <button
+            type="button"
+            className={style.actionLink}
+            disabled={!balance}
+            onClick={() => setDialog("portfolio")}
+          >
+            포트폴리오 보기<ChevronRight />
+          </button>
         </section>
         </div>
 
@@ -120,6 +153,9 @@ export default function MyPageDesktop() {
         <p className={style.footerNote}>증권사 변경 또는 회원 탈퇴 시 기존 연동 정보가 삭제됩니다.</p>
         <p className={style.previewNote}>App Key·App Secret 표시는 화면 구성을 위한 예시입니다.</p>
       </main>
+      {dialog === "portfolio" && balance && (
+        <PortfolioDialog summary={balance} positions={positions} onClose={() => setDialog(null)} />
+      )}
       {dialog === "profile" && (
         <ProfileEditDialog
           initial={{ name: profile.name, profileImg: profile.profileImg }}
@@ -127,7 +163,7 @@ export default function MyPageDesktop() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog && dialog !== "profile" && (
+      {dialog && dialog !== "profile" && dialog !== "portfolio" && (
         <MyPageDialog
           kind={dialog}
           onClose={() => setDialog(null)}

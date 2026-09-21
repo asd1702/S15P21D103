@@ -37,8 +37,15 @@ export default function CompanyMobile() {
     <div className={style.page}>
       <AppBar
         title={credentialsStep ? "연동 정보 입력" : "증권사 선택"}
-        // 이 화면에는 탭바가 없다. 뒤로 가기가 유일한 퇴로라 두 단계 모두에 둔다.
-        onBack={credentialsStep ? () => setup.setStep("select") : () => navigate(-1)}
+        /*
+         * 이 화면에는 탭바가 없어 뒤로 가기가 유일한 퇴로다.
+         *
+         * navigate(-1) 을 쓰면 히스토리가 [.., /login, /company] 라 /login 으로 가고,
+         * 거기서 RedirectIfAuthenticated 가 로그인된 사용자를 /chat 으로 다시 튕긴다.
+         * 목적지를 못박아 그 굴절을 없앤다. replace 로 /company 를 히스토리에서 빼서
+         * 메인에서 다시 뒤로 갔을 때 연결 화면으로 되돌아오지 않게 한다.
+         */
+        onBack={credentialsStep ? () => setup.setStep("select") : () => navigate("/", { replace: true })}
       />
 
       <ol className={style.steps} aria-label="첫 설정 진행 단계">

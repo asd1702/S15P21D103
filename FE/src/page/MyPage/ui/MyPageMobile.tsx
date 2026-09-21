@@ -1,12 +1,15 @@
 import { useEffect, useRef } from "react";
-import { ChevronRight, CircleUserRound, KeyRound, Landmark, LogOut, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { ChartPie, ChevronRight, CircleUserRound, Landmark, LogOut, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import AppBar from "../../../mobile/components/AppBar/AppBar";
 import Carousel from "../../../mobile/components/Carousel/Carousel";
 import { useToast } from "../../../mobile/components/Toast/ToastContext";
 import useMyPage from "../hook/useMyPage";
 import MyPageInfoSheet from "./MyPageInfoSheet";
+import PortfolioSheet from "./PortfolioSheet";
 import ProfileEditSheet from "./ProfileEditSheet";
+import PortfolioDonut from "../components/PortfolioDonut";
+import { toPortfolioSlices } from "../components/portfolioSlices";
 import style from "../css/MyPage.mobile.module.css";
 
 const signedRate = (rate: number) => `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`;
@@ -14,7 +17,7 @@ const signedRate = (rate: number) => `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`
 export default function MyPageMobile() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
-    account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
+    account, accountStatus, accountError, balance, positions, isBalanceLoading, balanceError, retryAccount,
     dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
   const { showToast } = useToast();
@@ -121,18 +124,44 @@ export default function MyPageMobile() {
             )}
           </section>
 
-          <section className={style.card} aria-labelledby="m-credentials-heading">
+          <section className={style.card} aria-labelledby="m-portfolio-heading">
             <div className={style.cardHeader}>
-              <h2 id="m-credentials-heading">연동 정보</h2>
-              <span className={style.cardIcon}><KeyRound size={18} strokeWidth={1.6} /></span>
+              <h2 id="m-portfolio-heading">포트폴리오</h2>
+              <span className={style.cardIcon}><ChartPie size={18} strokeWidth={1.6} /></span>
             </div>
-            <dl className={style.credentials}>
-              <div><dt>App Key</dt><dd aria-label="숨겨진 App Key">••••••••</dd></div>
-              <div><dt>App Secret</dt><dd aria-label="숨겨진 App Secret">••••••••</dd></div>
-            </dl>
-            <p className={style.cardNote}>API Key와 App Secret은 안전하게 암호화되어 있어요.</p>
-            <button type="button" className={style.cardCta} onClick={() => setDialog("credentials")}>
-              연동 정보 관리<ChevronRight size={16} />
+
+            {balance ? (
+              <>
+                {/* 카드에서는 비율만 전한다. 조각 라벨은 이 크기에서 겹치므로 끈다. */}
+                <div className={style.portfolioPreview}>
+                  <PortfolioDonut
+                    slices={toPortfolioSlices(balance, positions)}
+                    centerValue={`${balance.totalQty}주`}
+                    centerLabel="Total"
+                    size={96}
+                    showLabels={false}
+                  />
+                  <dl className={style.portfolioFacts}>
+                    <div><dt>보유 종목</dt><dd>{balance.positionCount}개</dd></div>
+                    <div><dt>현금 비중</dt><dd>{balance.cashRatio.toFixed(1)}%</dd></div>
+                  </dl>
+                </div>
+              </>
+            ) : (
+              <p className={style.cardState}>
+                {accountStatus === "connected"
+                  ? isBalanceLoading ? "불러오는 중…" : "표시할 보유 내역이 없어요."
+                  : "계좌를 연결하면 포트폴리오가 보여요."}
+              </p>
+            )}
+
+            <button
+              type="button"
+              className={style.cardCta}
+              disabled={!balance}
+              onClick={() => setDialog("portfolio")}
+            >
+              포트폴리오 보기<ChevronRight size={16} />
             </button>
           </section>
         </Carousel>
@@ -158,6 +187,9 @@ export default function MyPageMobile() {
         </p>
       </main>
 
+      {dialog === "portfolio" && balance && (
+        <PortfolioSheet summary={balance} positions={positions} onClose={() => setDialog(null)} />
+      )}
       {dialog === "profile" && (
         <ProfileEditSheet
           initial={{ name: profile.name, profileImg: profile.profileImg }}
@@ -165,7 +197,7 @@ export default function MyPageMobile() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog && dialog !== "profile" && (
+      {dialog && dialog !== "profile" && dialog !== "portfolio" && (
         <MyPageInfoSheet
           kind={dialog}
           onClose={() => setDialog(null)}

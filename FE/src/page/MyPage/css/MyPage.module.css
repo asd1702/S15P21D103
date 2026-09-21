@@ -68,8 +68,8 @@
 .assets dt { font-size: 12px; color: var(--muted); }
 .assets dd { margin: 0; font-size: clamp(20px, 2vw, 26px); font-weight: 600; letter-spacing: -.7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .assets small { font-size: 14px; margin-left: 3px; font-weight: 400; color: #b9b9c5; }
-.assets .positive { color: var(--accent); }
-.assets .negative { color: #ff7b7b; }
+.assets .positive { color: var(--color-rise); }
+.assets .negative { color: var(--color-fall); }
 .accountState { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 4px 0 auto; color: var(--muted); font-size: 14px; }
 .accountState p { margin: 0; }
 .accountState .note { margin: 0; }
@@ -200,3 +200,22 @@
 
 .dialogActions .dangerButton:hover:not(:disabled) { background: #c33a41; }
 .dialogActions .dangerButton:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- 포트폴리오 카드 미리보기 ---------- */
+
+.portfolioPreview {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 4px 0 10px;
+}
+
+.portfolioFacts { display: flex; flex-direction: column; gap: 12px; margin: 0; min-width: 0; }
+.portfolioFacts dt { margin-bottom: 3px; color: #8f8f9d; font-size: 12px; }
+.portfolioFacts dd { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+
+.actionLink:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 표가 들어가는 다이얼로그는 안내문용보다 넓어야 종목명이 안 잘린다. */
+.wideDialog { width: min(560px, calc(100% - 32px)); }
+.wideDialog h2 { margin-bottom: 20px; }

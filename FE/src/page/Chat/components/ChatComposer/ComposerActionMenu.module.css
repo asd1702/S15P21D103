@@ -320,11 +320,11 @@
 }
 
 .positive {
-  color: #ff7777;
+  color: var(--color-rise);
 }
 
 .negative {
-  color: #6f9cff;
+  color: var(--color-fall);
 }
 
 .primaryButton {

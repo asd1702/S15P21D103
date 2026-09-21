@@ -5,14 +5,18 @@ import { useConnectedAccount } from "../../../hooks/useConnectedAccount";
 import { useUserProfile } from "./useUserProfile";
 import { useWithdraw } from "./useWithdraw";
 
-export type MyPageDialog = "profile" | "broker" | "credentials" | "security" | "withdraw" | "logout";
+export type MyPageDialog = "profile" | "portfolio" | "broker" | "security" | "withdraw" | "logout";
 
-/** "profile" 은 안내문이 아니라 수정 폼(ProfileEditDialog)을 띄운다. */
-export type InfoDialog = Exclude<MyPageDialog, "profile">;
+/**
+ * 안내문만 띄우는 다이얼로그.
+ *
+ * <p>"profile" 은 수정 폼, "portfolio" 는 차트와 표를 띄우므로 여기서 빠진다.
+ * 빠뜨리면 dialogContent 에 없는 키를 읽어 컴파일이 막힌다.</p>
+ */
+export type InfoDialog = Exclude<MyPageDialog, "profile" | "portfolio">;
 
 export const dialogContent: Record<InfoDialog, { title: string; description: string }> = {
   broker: { title: "증권사 변경", description: "증권사 연결 화면으로 이동할까요? 현재 표시된 계좌는 예시이며, 이 동작으로 실제 계좌 연결이 해제되지는 않습니다." },
-  credentials: { title: "연동 정보 관리", description: "연동 정보 관리 기능을 준비하고 있어요. 현재 표시된 키는 예시이며 실제 인증 정보가 아닙니다." },
   security: { title: "계정 보안", description: "Google 계정으로 로그인하고 있어요. 비밀번호와 2단계 인증은 Google 계정의 보안 설정에서 관리할 수 있습니다." },
   withdraw: { title: "회원 탈퇴", description: "탈퇴하면 연결된 증권 계좌와 App Key·App Secret이 함께 삭제되고, 대화 기록도 다시 볼 수 없어요. 이 동작은 되돌릴 수 없습니다." },
   logout: { title: "로그아웃", description: "현재 계정에서 로그아웃할까요? 다시 로그인하면 서비스를 이용할 수 있어요." },
