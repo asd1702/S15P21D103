@@ -149,3 +149,54 @@
   .assets > div + div { padding-left: 12px; }
   .settings button { padding: 17px 20px; }
 }
+
+/* ---------- 회원 탈퇴 확인 ---------- */
+
+/*
+ * 되돌릴 수 없는 동작이라 한 번 더 확인을 받는다.
+ * label 전체가 클릭 영역이라 작은 체크박스를 정확히 겨냥하지 않아도 된다.
+ */
+.dialog .confirmCheck {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid #ff6b6b33;
+  border-radius: 11px;
+  background: #ff4d4f0f;
+  color: #ffd2d3;
+  font-size: 13.5px;
+  line-height: 1.6;
+  word-break: keep-all;
+  cursor: pointer;
+}
+
+.confirmCheck input {
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  margin: 1px 0 0;
+  accent-color: #d9434a;
+  cursor: pointer;
+}
+
+.dialog .dialogError {
+  margin: 12px 0 0;
+  color: #ffa5a5;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.dialogActions .dangerButton {
+  border: 1px solid #d9434a;
+  border-radius: 9px;
+  padding: 10px 15px;
+  color: white;
+  background: #d9434a;
+  font-size: 13px;
+  text-align: center;
+}
+
+.dialogActions .dangerButton:hover:not(:disabled) { background: #c33a41; }
+.dialogActions .dangerButton:disabled { opacity: 0.45; cursor: not-allowed; }
