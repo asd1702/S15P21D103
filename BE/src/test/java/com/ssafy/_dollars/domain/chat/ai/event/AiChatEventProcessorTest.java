@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -28,6 +29,10 @@ import com.ssafy._dollars.domain.chat.repository.AiJobEventRepository;
 import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
+import com.ssafy._dollars.global.exception.BusinessException;
+import com.ssafy._dollars.global.response.ErrorCode;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +64,9 @@ class AiChatEventProcessorTest {
     @Mock
     private MessageRepository messageRepository;
 
+    @Mock
+    private OrderApprovalService orderApprovalService;
+
     private AiChatEventProcessor processor;
     private AiChatEventParser parser;
 
@@ -72,7 +80,9 @@ class AiChatEventProcessorTest {
                 messageRepository,
                 new ObjectMapper(),
                 JsonMapper.builder().findAndAddModules().build(),
-                Clock.fixed(Instant.parse("2026-09-18T07:00:00Z"), ZoneOffset.UTC)
+                Clock.fixed(Instant.parse("2026-09-18T07:00:00Z"), ZoneOffset.UTC),
+                parser,
+                orderApprovalService
         );
         given(aiJobEventRepository.existsByEventId(any())).willReturn(false);
         lenient().when(chatRepository.findByIdForUpdate(CHAT_ID))
@@ -159,11 +169,48 @@ class AiChatEventProcessorTest {
         assertThat(outcome.notification().jobStatus()).isEqualTo("COMPLETED");
         assertThat(outcome.notification().toString()).doesNotContain("최종 응답");
         verify(messageRepository).save(any(Message.class));
+        verify(orderApprovalService, never()).save(anyLong(), anyLong(), anyLong(), any());
         InOrder order = inOrder(chatRepository, aiJobRepository, aiJobEventRepository, messageRepository);
         order.verify(chatRepository).findByIdForUpdate(CHAT_ID);
         order.verify(aiJobRepository).findByIdForUpdate(JOB_ID);
         order.verify(aiJobEventRepository).save(any(AiJobEvent.class));
         order.verify(messageRepository).save(any(Message.class));
+    }
+
+    @Test
+    void completedWithApprovalStoresItAgainstTheAssistantMessageAndChatUser() {
+        AiJob job = processingJob();
+        given(aiJobRepository.findByIdForUpdate(JOB_ID)).willReturn(Optional.of(job));
+        given(messageRepository.save(any(Message.class))).willAnswer(invocation -> {
+            Message message = invocation.getArgument(0);
+            ReflectionTestUtils.setField(message, "id", 902L);
+            return message;
+        });
+
+        processor.process(event("AI_JOB_COMPLETED", approvalPayload()));
+
+        ArgumentCaptor<OrderApprovalCommand> command =
+                ArgumentCaptor.forClass(OrderApprovalCommand.class);
+        verify(orderApprovalService).save(eq(1L), eq(CHAT_ID), eq(902L), command.capture());
+        assertThat(command.getValue().approvalId()).isEqualTo("approval-001");
+        assertThat(job.getStatus()).isEqualTo(AiJobStatus.COMPLETED);
+    }
+
+    @Test
+    void approvalIdCollisionBecomesPermanentContractFailure() {
+        AiJob job = processingJob();
+        given(aiJobRepository.findByIdForUpdate(JOB_ID)).willReturn(Optional.of(job));
+        given(messageRepository.save(any(Message.class))).willAnswer(invocation -> {
+            Message message = invocation.getArgument(0);
+            ReflectionTestUtils.setField(message, "id", 903L);
+            return message;
+        });
+        org.mockito.BDDMockito.willThrow(new BusinessException(ErrorCode.ORDER_APPROVAL_CONFLICT))
+                .given(orderApprovalService)
+                .save(anyLong(), anyLong(), anyLong(), any(OrderApprovalCommand.class));
+
+        assertThatThrownBy(() -> processor.process(event("AI_JOB_COMPLETED", approvalPayload())))
+                .isInstanceOf(AiEventContractException.class);
     }
 
     @Test
@@ -214,6 +261,18 @@ class AiChatEventProcessorTest {
         verify(aiJobRepository, never()).findByIdForUpdate(anyLong());
         verify(aiJobEventRepository, never()).save(any());
         verify(messageRepository, never()).save(any());
+        verify(orderApprovalService, never()).save(anyLong(), anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void exactDuplicateWithApprovalDoesNotStoreApproval() {
+        AiChatEventEnvelope event = event("AI_JOB_COMPLETED", approvalPayload());
+        given(aiJobEventRepository.existsByEventId(event.eventId())).willReturn(true);
+
+        AiEventProcessingOutcome outcome = processor.processOutcome(event);
+
+        assertThat(outcome.result()).isEqualTo(AiEventProcessingResult.DUPLICATE);
+        verify(orderApprovalService, never()).save(anyLong(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -245,6 +304,7 @@ class AiChatEventProcessorTest {
         assertThat(job.getStatus()).isEqualTo(AiJobStatus.CANCELLED);
         verify(messageRepository, never()).save(any());
         verify(aiJobEventRepository).save(any(AiJobEvent.class));
+        verify(orderApprovalService, never()).save(anyLong(), anyLong(), anyLong(), any());
     }
 
     @Test
@@ -289,5 +349,15 @@ class AiChatEventProcessorTest {
 
     private static String toolPayload() {
         return "{\"toolCallId\":\"33333333-3333-3333-3333-333333333333\",\"toolCode\":\"KIS_STOCK_PRICE\",\"publicMessage\":\"실패\"}";
+    }
+
+    private static String approvalPayload() {
+        return "{\"finalAnswer\":\"승인 요청\",\"approval\":{" +
+                "\"approvalId\":\"approval-001\",\"env\":\"real\",\"symbol\":\"012800\"," +
+                "\"name\":\"대창\",\"side\":\"BUY\",\"qty\":1,\"orderType\":\"LIMIT\"," +
+                "\"price\":1187,\"estimatedAmount\":1187,\"isEstimate\":false," +
+                "\"referencePrice\":1187,\"worstCaseAmount\":1187,\"isFullSell\":false," +
+                "\"profitLoss\":null,\"profitLossRate\":null," +
+                "\"expiresAt\":\"2026-09-20T11:33:00+09:00\",\"warnings\":[]}}";
     }
 }

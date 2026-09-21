@@ -152,6 +152,13 @@ public class OrderApproval extends BaseTimeEntity {
         return !expiresAt.isAfter(now);
     }
 
+    public void approve() {
+        if (status != ApprovalStatus.READY) {
+            throw new IllegalStateException("only READY approval can be approved");
+        }
+        this.status = ApprovalStatus.APPROVED;
+    }
+
     public ApprovalStatus displayStatus(LocalDateTime now) {
         if (status == ApprovalStatus.READY && isExpired(now)) {
             return ApprovalStatus.EXPIRED;

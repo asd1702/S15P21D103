@@ -70,7 +70,7 @@ class AccountDisconnectServiceTest {
         AccountDisconnectTarget target = new AccountDisconnectTarget(ACCOUNT_ID, ENVIRONMENT);
         AtomicBoolean insideCoordinator = new AtomicBoolean(false);
         given(accountService.disconnect(USER_ID)).willReturn(Optional.of(target));
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation -> {
+        given(coordinator.execute(eq(USER_ID), any())).willAnswer(invocation -> {
             insideCoordinator.set(true);
             try {
                 return Optional.of(supplier(invocation, 1).get());
@@ -92,7 +92,7 @@ class AccountDisconnectServiceTest {
         assertThat(result.status()).isEqualTo(AccountDisconnectResult.Status.DISCONNECTED);
         assertThat(result.tokenCacheCleanup()).isEqualTo(RedisTokenCacheCleanupExecutionResult.DELETED);
         InOrder order = inOrder(coordinator, accountService, redisResilience, kisTokenStore);
-        order.verify(coordinator).tryExecute(eq(USER_ID), any());
+        order.verify(coordinator).execute(eq(USER_ID), any());
         order.verify(accountService).disconnect(USER_ID);
         order.verify(redisResilience).executeDelete(any());
         order.verify(kisTokenStore).delete(USER_ID, ENVIRONMENT, ACCOUNT_ID);
@@ -101,7 +101,7 @@ class AccountDisconnectServiceTest {
     @Test
     void accountAlreadyAbsentIsIdempotentAndDoesNotDeleteRedisToken() {
         given(accountService.disconnect(USER_ID)).willReturn(Optional.empty());
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
+        given(coordinator.execute(eq(USER_ID), any())).willAnswer(invocation ->
                 Optional.of(supplier(invocation, 1).get()));
 
         AccountDisconnectResult result = disconnectService.disconnect(USER_ID);
@@ -113,7 +113,7 @@ class AccountDisconnectServiceTest {
 
     @Test
     void lockContentionReturnsGenericOperationInProgressWithoutDeletingAccount() {
-        given(coordinator.tryExecute(eq(USER_ID), any())).willReturn(Optional.empty());
+        given(coordinator.execute(eq(USER_ID), any())).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> disconnectService.disconnect(USER_ID))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
@@ -125,7 +125,7 @@ class AccountDisconnectServiceTest {
 
     @Test
     void coordinationFailureMapsToServiceUnavailableWithoutDatabaseOrRedisWork() {
-        given(coordinator.tryExecute(eq(USER_ID), any())).willThrow(new UserKisCoordinationException(
+        given(coordinator.execute(eq(USER_ID), any())).willThrow(new UserKisCoordinationException(
                 UserKisCoordinationFailureReason.POOL_UNHEALTHY,
                 new SQLException("coordination unavailable")
         ));
@@ -140,7 +140,7 @@ class AccountDisconnectServiceTest {
     @Test
     void databaseDeleteFailurePropagatesAndSkipsRedisCleanup() {
         BusinessException failure = new BusinessException(ErrorCode.INTERNAL_ERROR);
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
+        given(coordinator.execute(eq(USER_ID), any())).willAnswer(invocation -> supplier(invocation, 1).get());
         given(accountService.disconnect(USER_ID)).willThrow(failure);
 
         assertThatThrownBy(() -> disconnectService.disconnect(USER_ID))
@@ -153,7 +153,7 @@ class AccountDisconnectServiceTest {
     void redisCleanupFailureDoesNotUndoCommittedDisconnect() {
         AccountDisconnectTarget target = new AccountDisconnectTarget(ACCOUNT_ID, ENVIRONMENT);
         given(accountService.disconnect(USER_ID)).willReturn(Optional.of(target));
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
+        given(coordinator.execute(eq(USER_ID), any())).willAnswer(invocation ->
                 Optional.of(supplier(invocation, 1).get()));
         given(redisResilience.executeDelete(any()))
                 .willReturn(RedisTokenCacheCleanupExecutionResult.RETRY_EXHAUSTED);
@@ -170,7 +170,7 @@ class AccountDisconnectServiceTest {
     void alreadyAbsentRedisKeyIsSuccessfulCleanup() {
         AccountDisconnectTarget target = new AccountDisconnectTarget(ACCOUNT_ID, ENVIRONMENT);
         given(accountService.disconnect(USER_ID)).willReturn(Optional.of(target));
-        given(coordinator.tryExecute(eq(USER_ID), any())).willAnswer(invocation ->
+        given(coordinator.execute(eq(USER_ID), any())).willAnswer(invocation ->
                 Optional.of(supplier(invocation, 1).get()));
         given(redisResilience.executeDelete(any()))
                 .willReturn(RedisTokenCacheCleanupExecutionResult.ALREADY_ABSENT);
