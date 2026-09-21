@@ -87,6 +87,7 @@ async def test_킬스위치가_켜지면_주문이_막힌다() -> None:
 
 def test_화이트리스트_외_종목은_거부된다(monkeypatch: pytest.MonkeyPatch) -> None:
     """💰 목록을 테스트가 직접 정한다. `.env` 값에 기대면 로컬 설정이 테스트를 바꾼다."""
+    monkeypatch.setattr(settings, "dev_mode", True)
     monkeypatch.setattr(settings, "dev_symbol_whitelist", "005930")
 
     check_whitelist("005930")  # 통과해야 한다
@@ -106,6 +107,7 @@ def test_빈_화이트리스트는_제한_없음이다(monkeypatch: pytest.Monke
 
 
 def test_수량_금액_상한(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "dev_mode", True)  # .env 가 false 여도 가드를 검증한다
     monkeypatch.setattr(settings, "dev_max_qty", 1)
     monkeypatch.setattr(settings, "dev_max_amount", 10_000)
 
@@ -123,6 +125,7 @@ def test_시장가는_상한가_기준으로_상한을_넘는다(monkeypatch: py
     현재가 253,500 / 상한가 325,500 인 종목을 상한 300,000원 계좌에서 살 때,
     현재가 기준이면 통과하지만 상한가 기준이면 막혀야 한다.
     """
+    monkeypatch.setattr(settings, "dev_mode", True)
     monkeypatch.setattr(settings, "dev_max_qty", 10)
     monkeypatch.setattr(settings, "dev_max_amount", 300_000)
 
