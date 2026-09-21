@@ -21,6 +21,15 @@ from pydantic import (
 from app.clients.gms_responses import WebSearchResult
 from app.schemas import Env, OrderApproval
 
+# 종목코드. 숫자 6자리가 아니다 — KIS 종목마스터 4,314개 기준:
+#   6자  주식·ETF·우선주. 숫자가 소진돼 2025년부터 영문이 섞인다 (0194M0 · 0001A0 · 00088K)
+#   7자  ETN 369개
+#   9자  신주인수권 등 5개 (J0036221D)
+# 전부 대문자 영숫자. 숫자 6자리만 받으면 검색 결과에 그런 종목이 하나만 섞여도 후보 전체가
+# 검증 실패로 떨어져 "종목 검색 결과를 확인하지 못했습니다" 가 난다 (2026-09-21, 삼성전자
+# 검색에 ACE 삼성전자단일종목레버리지(0194M0)가 끼어서 발견). 한글·소문자·길이 밖은 여전히 거절.
+SYMBOL_PATTERN = r"^[0-9A-Z]{6,9}$"
+
 Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight", "news"]
 
 NewsIntentKind = Literal[
@@ -60,7 +69,7 @@ class NewsIntent(BaseModel):
     kind: NewsIntentKind
     origin_utterance: str = Field(min_length=1)
     stock: str | None = Field(default=None, min_length=1)
-    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
+    symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
     keywords: tuple[NewsKeyword, ...] = ()
     date_from: date | None = None
     date_to: date | None = None
@@ -215,7 +224,7 @@ class StockAnalysisIntent(BaseModel):
 
     origin_utterance: str = Field(min_length=1)
     stock: str | None = Field(default=None, min_length=1)
-    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
+    symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
     aspects: tuple[StockAnalysisAspect, ...] = ()
     period: StockAnalysisPeriod | None = None
 
@@ -232,7 +241,7 @@ class StockSearchCandidate(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    symbol: str = Field(pattern=r"^\d{6}$")
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1)
     market: str | None = Field(default=None, min_length=1)
 
@@ -242,7 +251,7 @@ class ResolvedStock(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    symbol: str = Field(pattern=r"^\d{6}$")
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
     name: str | None = Field(default=None, min_length=1)
     market: str | None = Field(default=None, min_length=1)
     source: StockIdentitySource
@@ -253,7 +262,7 @@ class StockQuoteResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
-    symbol: str = Field(pattern=r"^\d{6}$")
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1)
     market: str | None = Field(default=None, min_length=1)
     sector: str | None = Field(default=None, min_length=1)
@@ -293,7 +302,7 @@ class StockPriceHistoryResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
-    symbol: str = Field(pattern=r"^\d{6}$")
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1)
     period: StockAnalysisPeriod
     data_points: NonNegativeStrictInt = Field(alias="dataPoints")
@@ -359,7 +368,7 @@ class StockInvestmentOpinionResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
-    symbol: str = Field(pattern=r"^\d{6}$")
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
     name: str = Field(min_length=1)
     current_price: StrictInt = Field(alias="currentPrice")
     opinion_count: NonNegativeStrictInt = Field(alias="opinionCount")
@@ -540,7 +549,7 @@ class OrderIntent(BaseModel):
     origin_utterance: str = Field(min_length=1)
     stock: str | None = Field(default=None, min_length=1)
     # 모델이 종목명을 코드 자리에 넣으면 다른 종목을 주문할 수 있으므로 형식을 고정한다.
-    symbol: str | None = Field(default=None, pattern=r"^\d{6}$")
+    symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
     side: OrderSide | None = None
     quantity: OrderQuantity | None = None
     order_type: OrderType | None = None
