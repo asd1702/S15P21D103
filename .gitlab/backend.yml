@@ -102,7 +102,7 @@ backend-order-concurrency-test:
         migrate
     - cd "$CI_PROJECT_DIR/BE"
     - chmod +x gradlew
-    - ./gradlew test --tests '*OrderApprovalPostgresIntegrationTest'
+    - ./gradlew test --tests 'com.ssafy._dollars.domain.order.service.OrderApprovalPostgresIntegrationTest'
 
 
 backend-build:
