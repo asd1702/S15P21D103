@@ -149,6 +149,27 @@ def explicit_quote_intent_update() -> GraphState:
     }
 
 
+def price_only_intent_update() -> GraphState:
+    return {
+        "stock_analysis_intent": StockAnalysisIntent(
+            origin_utterance="삼성전자 주식을 살까 하는데 지금 가격 얼마야?",
+            symbol="005930",
+            aspects=("QUOTE_PRICE",),
+        ),
+        "stock_analysis_missing_slots": (),
+        "stock_identification_status": "RESOLVED",
+        "stock_search_candidates": (),
+        "resolved_stock": ResolvedStock(symbol="005930", source="USER_SYMBOL"),
+        "stock_identification_error": None,
+        "stock_analysis_error": None,
+        "stock_quote_result": None,
+        "stock_price_history_result": None,
+        "stock_investment_opinion_result": None,
+        "stock_tool_errors": (),
+        "stock_analysis_narrative": None,
+    }
+
+
 def assert_tool_calls_are_answered(messages: list[Any]) -> None:
     for index, message in enumerate(messages):
         if isinstance(message, AIMessage) and message.tool_calls:
@@ -268,6 +289,47 @@ async def test_full_stock_graph_searches_name_calls_requested_tools_and_renders(
     assert "기간 등락: +7,000원 (+10.29%)" in reply
     assert "2026-09-15 · 한국증권" in reply
     assert "목표주가: 90,000원" in reply
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_price_only_request_skips_narrative_and_renders_concisely() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    @tool
+    def get_stock_quote(symbol: str) -> dict:
+        """현재 시세와 기본정보를 조회한다."""
+        calls.append(("get_stock_quote", {"symbol": symbol}))
+        return {"ok": True, "data": quote_data(symbol)}
+
+    async def fixed_intent(state: GraphState) -> GraphState:
+        return price_only_intent_update()
+
+    async def forbidden_prompt(state: GraphState) -> GraphState:
+        raise AssertionError("단순 현재가 요청은 정성 분석 모델을 호출하면 안 됩니다.")
+
+    graph = build_graph(
+        [get_stock_quote],
+        router=stock_router,
+        stock_intent=fixed_intent,
+        stock_prompt=forbidden_prompt,
+    )
+
+    result = await graph.ainvoke(
+        {
+            "messages": [
+                HumanMessage(content="삼성전자 주식을 살까 하는데 지금 가격 얼마야?")
+            ]
+        },
+        context=request_context(),
+    )
+
+    assert calls == [("get_stock_quote", {"symbol": "005930"})]
+    assert result["stock_analysis_narrative"] is None
+    assert result["messages"][-1].text == (
+        "삼성전자(005930)의 현재가는 75,000원입니다.\n"
+        "전일 대비 +1,000원 (+1.35%)입니다.\n"
+        "기준 시각: 2026-09-16 10:00 KST"
+    )
     assert_tool_calls_are_answered(result["messages"])
 
 

@@ -164,7 +164,7 @@ class NewsState(TypedDict, total=False):
     news_impact: NewsImpactAnalysis
 
 
-StockAnalysisAspect = Literal["QUOTE_BASIC", "TREND", "OPINION"]
+StockAnalysisAspect = Literal["QUOTE_PRICE", "QUOTE_BASIC", "TREND", "OPINION"]
 StockAnalysisPeriod = Literal["1W", "1M", "3M", "1Y"]
 StockAnalysisSlot = Literal["target", "aspects"]
 StockIdentificationStatus = Literal[
@@ -202,9 +202,9 @@ StockAnalysisCaveat = Annotated[str, Field(min_length=1, max_length=400)]
 class StockAnalysisIntent(BaseModel):
     """종목 분석 기능의 구조화된 사용자 의도.
 
-    QUOTE_BASIC은 현재 시세와 기본정보, TREND는 기간별 가격 흐름,
-    OPINION은 증권사 투자의견 조회를 뜻한다. 한 요청에서 여러 분석 항목을
-    함께 요구할 수 있으므로 aspects는 단일 kind가 아닌 튜플로 보존한다.
+    QUOTE_PRICE는 현재가 중심의 간단 조회, QUOTE_BASIC은 상세 시세와 기본정보,
+    TREND는 기간별 가격 흐름, OPINION은 증권사 투자의견 조회를 뜻한다. 한 요청에서
+    여러 분석 항목을 함께 요구할 수 있으므로 aspects는 단일 kind가 아닌 튜플로 보존한다.
 
     stock과 symbol은 사용자가 직접 밝힌 값만 기록한다. 종목명만 주어진
     요청에서 symbol을 추측하지 않으며, 실제 종목 식별은 후속 Guardrail이

@@ -123,6 +123,19 @@ def render_stock_quote(
     return "\n".join(lines)
 
 
+def render_stock_price(state: GraphState, quote: StockQuoteResult) -> str:
+    """단순 현재가 요청에 필요한 값만 결정적으로 표시한다."""
+    target = _target_label(state)
+    return "\n".join(
+        [
+            f"{target}의 현재가는 {_money(quote.price)}입니다.",
+            f"전일 대비 {_signed_money(quote.change)} "
+            f"({_rate(quote.change_rate, signed=True)})입니다.",
+            f"기준 시각: {_datetime(quote.as_of)}",
+        ]
+    )
+
+
 def render_stock_history(
     history: StockPriceHistoryResult,
     comment: str | None = None,
@@ -313,6 +326,15 @@ def render_stock_analysis(state: GraphState) -> str:
     opinion = state.get("stock_investment_opinion_result")
     narrative = state.get("stock_analysis_narrative")
     errors = state.get("stock_tool_errors", ())
+
+    intent = state.get("stock_analysis_intent")
+    if (
+        intent is not None
+        and set(intent.aspects) == {"QUOTE_PRICE"}
+        and quote is not None
+        and not errors
+    ):
+        return render_stock_price(state, quote)
 
     lines = [f"**{_target_label(state)} 종목 분석**"]
     if narrative is not None:

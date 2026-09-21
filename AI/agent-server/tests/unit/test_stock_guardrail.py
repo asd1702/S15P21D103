@@ -265,6 +265,10 @@ def test_expected_tools_follow_intent_aspects_in_canonical_order() -> None:
         "get_investment_opinion",
     )
 
+    assert expected_stock_analysis_tools(stock_intent(("QUOTE_PRICE",))) == (
+        "get_stock_quote",
+    )
+
 
 def test_all_valid_results_are_stored_as_typed_state() -> None:
     update = validate_stock_tool_results(result_state(all_valid_payloads()))
