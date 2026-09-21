@@ -20,6 +20,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,7 +62,8 @@ class AiReplyServiceTest {
                 chatRepository,
                 messageRepository,
                 sseEmitterRegistry,
-                orderApprovalService
+                orderApprovalService,
+                Clock.systemUTC()
         );
     }
 

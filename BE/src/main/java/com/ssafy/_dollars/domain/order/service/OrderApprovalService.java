@@ -19,9 +19,10 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.List;
@@ -36,6 +37,7 @@ public class OrderApprovalService {
     private static final String SAVE_FAILED_EVENT = "order_approval_save_failed";
 
     private final OrderApprovalRepository orderApprovalRepository;
+    private final Clock clock;
 
     public OrderApprovalResponse save(
             Long userId,
@@ -49,7 +51,7 @@ public class OrderApprovalService {
                     .addKeyValue("event", "order_approval_already_stored")
                     .addKeyValue("approvalId", command.approvalId())
                     .log("Approval already stored, keeping the first one");
-            return OrderApprovalResponse.of(existing, LocalDateTime.now());
+            return OrderApprovalResponse.of(existing, LocalDateTime.now(clock));
         }
 
         OrderApproval approval = saveApproval(toEntity(userId, chatId, messageId, command));
@@ -63,7 +65,7 @@ public class OrderApprovalService {
                 .addKeyValue("environment", approval.getEnvironment())
                 .log("Order approval stored");
 
-        return OrderApprovalResponse.of(approval, LocalDateTime.now());
+        return OrderApprovalResponse.of(approval, LocalDateTime.now(clock));
     }
 
     public Map<Long, OrderApprovalResponse> findByMessageIds(Collection<Long> messageIds) {
@@ -71,7 +73,7 @@ public class OrderApprovalService {
             return Map.of();
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         List<OrderApproval> approvals = findAllByMessageIds(messageIds);
 
         return approvals.stream()
@@ -141,7 +143,7 @@ public class OrderApprovalService {
     private LocalDateTime parseExpiresAt(String value, String approvalId) {
         try {
             return OffsetDateTime.parse(value)
-                    .atZoneSameInstant(ZoneId.systemDefault())
+                    .withOffsetSameInstant(ZoneOffset.UTC)
                     .toLocalDateTime();
         } catch (DateTimeParseException exception) {
             throw rejected("EXPIRES_AT_INVALID", approvalId);
@@ -196,7 +198,7 @@ public class OrderApprovalService {
                     chatId,
                     keptApprovalId,
                     ApprovalStatus.SUPERSEDED,
-                    LocalDateTime.now()
+                    LocalDateTime.now(clock)
             );
             if (superseded > 0) {
                 log.atInfo()
