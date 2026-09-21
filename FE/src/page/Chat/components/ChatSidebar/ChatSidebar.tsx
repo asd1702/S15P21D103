@@ -358,7 +358,6 @@ export default function ChatSidebar({
           </span>
           <span className={style.userText}>
             <span className={style.userName}>{user?.name ?? "게스트"}</span>
-            <span className={style.userStatus}>계좌 연결됨</span>
           </span>
           <ChevronRight
             className={`${style.userChevron} ${

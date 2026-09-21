@@ -102,9 +102,6 @@ export default function CompanyDesktop() {
             >
               다음
             </button>
-            <button className={style.skipButton} type="button">
-              나중에 연결하기
-            </button>
             <p className={style.footnote}>
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <rect x="4" y="8" width="12" height="9" rx="2" />

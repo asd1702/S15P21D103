@@ -83,7 +83,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const {
     messages, isLoading: isMessagesLoading, error: messagesError, retry: retryMessages,
     hasOlder, isLoadingOlder, olderError, loadOlder,
-    isSending, send, resend, isAwaitingReply, replyError,
+    isSending, send, resend, isAwaitingReply, replyError, retryReply,
     submitOrder, submittingApprovalIds, orderErrors,
   } = useChatMessages(activeChatId);
 
@@ -121,7 +121,11 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const notified = useRef("");
   useEffect(() => {
     const message = createError || messagesError || replyError || deleteError || loadMoreError || error;
-    if (!message || notified.current === message) return;
+    if (!message) {
+      notified.current = "";
+      return;
+    }
+    if (notified.current === message) return;
     notified.current = message;
     showToast(message, { tone: "error" });
   }, [createError, messagesError, replyError, deleteError, loadMoreError, error, showToast]);
@@ -317,6 +321,12 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
                 <span className={style.pendingDots} aria-hidden="true"><span /><span /><span /></span>
                 <span>답변을 준비하고 있어요</span>
               </div>
+            )}
+
+            {replyError && (
+              <button type="button" className={style.inlineRetry} onClick={retryReply}>
+                다시 불러오기
+              </button>
             )}
           </div>
         </div>
