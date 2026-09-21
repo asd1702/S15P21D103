@@ -13,7 +13,7 @@ from app.auth import extract_context
 from app.calculators.history import period_range, summarize
 from app.clients import get_kis_client, master
 from app.envelope import tool_envelope
-from app.guards.market import KST, check_market_open
+from app.guards.market import KST, market_is_open
 from app.server import mcp
 
 # prdy_vrss_sign — 1 상한 / 2 상승 / 3 보합 / 4 하한 / 5 하락
@@ -99,15 +99,20 @@ async def get_stock_quote(symbol: str, ctx: Context) -> dict[str, Any]:
     주문 전에 호출하면 tickSize(호가단위)·upperLimit(상한가)·lowerLimit(하한가)를
     받을 수 있어 유효한 가격을 제안할 수 있다.
 
+    장이 닫혀 있어도 조회된다. marketOpen 이 false 면 price 는 직전 거래일 종가이므로
+    "현재가"가 아니라 "종가"라고 말한다.
+
     symbol 은 6자리 종목코드다. 종목명만 안다면 search_stock 을 먼저 쓴다.
     """
     rc = extract_context(ctx)
     # 💰 클라이언트를 먼저 만든다. 실연동에서 여기서 인증정보를 한 번 로드하고
     # 아래 호출들이 그걸 공유한다 — 호출마다 만들면 DB·Redis 를 매번 왕복한다.
     client = await get_kis_client(rc)
-    await check_market_open(client)
+    # 장이 닫혀도 막지 않는다. KIS 가 종가를 주고, 사용자는 "얼마야"에 종가라도 들어야 한다.
+    # marketOpen 이 false 면 price 는 종가다 — LLM 이 "현재가" 대신 "종가"라고 말할 근거.
+    market_open = await market_is_open(client)
     res = await client.inquire_price(symbol)
-    return to_quote(res.get("output") or {}, symbol)
+    return {**to_quote(res.get("output") or {}, symbol), "marketOpen": market_open}
 
 
 @mcp.tool()
