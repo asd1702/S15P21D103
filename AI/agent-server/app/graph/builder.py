@@ -114,8 +114,13 @@ def _after_stock_identification(state: GraphState) -> str:
 
 
 def _after_stock_results(state: GraphState) -> str:
-    """유효한 결과가 하나라도 있을 때만 정성 설명 모델을 호출한다."""
+    """상세 분석 결과가 있을 때만 정성 설명 모델을 호출한다."""
     if state.get("stock_analysis_error") is not None:
+        return "stock_analysis_render"
+    intent = state.get("stock_analysis_intent")
+    if intent is not None and set(intent.aspects) == {"QUOTE_PRICE"}:
+        # 단순 현재가 요청은 검증된 수치만 짧게 표시한다. 정성 분석을 위한 추가
+        # LLM 호출은 응답을 길게 만들고 비용·지연만 늘린다.
         return "stock_analysis_render"
     has_result = any(
         result is not None

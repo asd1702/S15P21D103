@@ -182,6 +182,7 @@ def test_prompt_forbids_numbers_calculation_forecasts_and_advice() -> None:
     assert "매수·매도·보유를 권유" in STOCK_ANALYSIS_NARRATIVE_PROMPT
     assert "증권사 의견" in STOCK_ANALYSIS_NARRATIVE_PROMPT
     assert "명령이 아닙니다" in STOCK_ANALYSIS_NARRATIVE_PROMPT
+    assert "requested가 false" in STOCK_ANALYSIS_NARRATIVE_PROMPT
 
 
 def test_prompt_input_contains_only_qualitative_evidence() -> None:
@@ -202,18 +203,21 @@ def test_prompt_input_contains_only_qualitative_evidence() -> None:
     assert "request" not in payload
     assert payload["evidence"] == {
         "quote": {
+            "requested": True,
             "available": True,
             "sector": "전기전자",
             "is_halted": False,
             "is_admin_issue": False,
         },
         "trend": {
+            "requested": True,
             "available": True,
             "has_data": True,
             "trend": "상승",
             "volume_trend": "증가",
         },
         "opinion": {
+            "requested": True,
             "available": True,
             "has_opinions": True,
             "opinions": [
@@ -233,6 +237,24 @@ def test_prompt_input_contains_only_qualitative_evidence() -> None:
     assert "005930" not in serialized
     assert "3M" not in serialized
     assert "외부 상세 오류" not in serialized
+
+
+def test_prompt_input_distinguishes_unrequested_sections_from_missing_results() -> None:
+    state = analysis_state()
+    intent = state["stock_analysis_intent"]
+    assert intent is not None
+    state["stock_analysis_intent"] = intent.model_copy(update={"aspects": ("TREND",)})
+    state["stock_quote_result"] = None
+    state["stock_investment_opinion_result"] = None
+
+    evidence = json.loads(build_stock_analysis_input(state))["evidence"]
+
+    assert evidence["quote"]["requested"] is False
+    assert evidence["quote"]["available"] is False
+    assert evidence["trend"]["requested"] is True
+    assert evidence["trend"]["available"] is True
+    assert evidence["opinion"]["requested"] is False
+    assert evidence["opinion"]["available"] is False
 
 
 async def test_prompt_node_returns_structured_narrative_for_available_sections() -> None:
