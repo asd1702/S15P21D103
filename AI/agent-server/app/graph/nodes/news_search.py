@@ -9,6 +9,7 @@ from app.clients.gms_responses import (
     get_gms_responses_client,
 )
 from app.graph.state import GraphState, NewsIntent
+from app.worker import progress as tool_progress
 
 KOREA_TIMEZONE = timezone(timedelta(hours=9), name="Asia/Seoul")
 
@@ -126,7 +127,13 @@ async def news_search_node(
 
     query = build_news_search_query(intent, current_date=current_date_provider())
     search_client = client or get_gms_responses_client()
-    result = await search_client.web_search(query)
+    # 뉴스 검색은 MCP 를 거치지 않아 인터셉터가 못 본다. 여기서 직접 진행 이벤트를 낸다.
+    progress = tool_progress.current()
+    if progress is None:
+        result = await search_client.web_search(query)
+    else:
+        async with progress.track("news_search"):
+            result = await search_client.web_search(query)
     return {
         "news_search_query": query,
         "news_search_result": result,
