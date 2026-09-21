@@ -4,6 +4,10 @@ import { getGoogleAuthUrl, googleLogin } from "../api/authApi";
 import { useAuthStore } from "../../../store/authStore";
 
 const STATE_STORAGE_KEY = "google_oauth_state";
+
+/** 계좌가 없으면 대화를 시작해도 할 수 있는 게 없다. 연결 화면을 먼저 거친다. */
+export const landingPathFor = (isAccountConnected: boolean) =>
+  isAccountConnected ? "/chat" : "/company";
 const LOGIN_FAILED_MESSAGE = "로그인에 실패했어요. 다시 시도해주세요.";
 
 export const getGoogleRedirectUri = () =>
@@ -69,7 +73,7 @@ export const useGoogleCallback = () => {
       try {
         const data = await googleLogin({ code });
         login(data);
-        navigate("/chat", { replace: true });
+        navigate(landingPathFor(data.user.isAccountConnected), { replace: true });
       } catch (caught) {
         console.error(caught);
         navigate("/login", { replace: true, state: { loginError: LOGIN_FAILED_MESSAGE } });
