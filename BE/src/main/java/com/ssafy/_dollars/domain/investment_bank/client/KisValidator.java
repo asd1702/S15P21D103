@@ -1,6 +1,7 @@
 package com.ssafy._dollars.domain.investment_bank.client;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -19,8 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.HttpServerErrorException;
-import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -28,7 +28,13 @@ import org.springframework.web.client.RestClientException;
 @Slf4j
 public class KisValidator implements IbKeyValidator {
 
-    private static final String RATE_LIMIT_CODE = "EGW00133";
+    /**
+     * 💰 KIS 레이트리밋은 HTTP 429 가 아니라 <b>500 + {@code msg_cd=EGW00201}</b> 로 온다
+     * (MCP 실측 2026-09-04). EGW00133 은 토큰 발급 경로에서 보던 값. 상태 코드로 먼저
+     * 갈라 5xx 를 UNAVAILABLE 로 보내면 재시도 가능한 오류가 영구 오류로 매핑된다 —
+     * 그래서 본문 코드를 상태 코드보다 먼저 본다. {@link KisBalanceClient} 와 같은 규칙.
+     */
+    private static final List<String> RATE_LIMIT_CODES = List.of("EGW00201", "EGW00133");
     private static final String TARGET = "KIS";
     private static final String OPERATION_ISSUE_TOKEN = "ISSUE_TOKEN";
     private static final String OPERATION_VERIFY_ACCOUNT = "VERIFY_ACCOUNT";
@@ -169,14 +175,15 @@ public class KisValidator implements IbKeyValidator {
 
             logSuccess(startedAt, OPERATION_ISSUE_TOKEN);
             return new IbToken(response.accessToken(), response.accessTokenExpired());
-        } catch (HttpClientErrorException exception) {
+        } catch (HttpStatusCodeException exception) {
             if (isRateLimited(exception)) {
                 logFailure(startedAt, OPERATION_ISSUE_TOKEN, "RATE_LIMITED");
                 throw new BusinessException(ErrorCode.IB_RATE_LIMITED);
             }
-            logFailure(startedAt, OPERATION_ISSUE_TOKEN, "INVALID_CREDENTIALS");
-            throw new BusinessException(ErrorCode.INVALID_IB_CREDENTIALS);
-        } catch (HttpServerErrorException | ResourceAccessException exception) {
+            if (exception instanceof HttpClientErrorException) {
+                logFailure(startedAt, OPERATION_ISSUE_TOKEN, "INVALID_CREDENTIALS");
+                throw new BusinessException(ErrorCode.INVALID_IB_CREDENTIALS);
+            }
             logFailure(startedAt, OPERATION_ISSUE_TOKEN, "UNAVAILABLE");
             throw new BusinessException(ErrorCode.IB_UNAVAILABLE);
         } catch (RestClientException exception) {
@@ -220,19 +227,25 @@ public class KisValidator implements IbKeyValidator {
                     .body(KisBalanceResponse.class);
 
             if (response == null || !"0".equals(response.returnCode())) {
+                // rt_cd 는 HTTP 200 안에서도 갈린다. 여기서도 레이트리밋 코드가 올 수 있다.
+                if (response != null && RATE_LIMIT_CODES.contains(response.messageCode())) {
+                    logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "RATE_LIMITED");
+                    throw new BusinessException(ErrorCode.IB_RATE_LIMITED);
+                }
                 logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "INVALID_ACCOUNT");
                 throw new BusinessException(ErrorCode.INVALID_IB_ACCOUNT);
             }
 
             logSuccess(startedAt, OPERATION_VERIFY_ACCOUNT);
-        } catch (HttpClientErrorException exception) {
+        } catch (HttpStatusCodeException exception) {
             if (isRateLimited(exception)) {
                 logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "RATE_LIMITED");
                 throw new BusinessException(ErrorCode.IB_RATE_LIMITED);
             }
-            logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "INVALID_ACCOUNT");
-            throw new BusinessException(ErrorCode.INVALID_IB_ACCOUNT);
-        } catch (HttpServerErrorException | ResourceAccessException exception) {
+            if (exception instanceof HttpClientErrorException) {
+                logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "INVALID_ACCOUNT");
+                throw new BusinessException(ErrorCode.INVALID_IB_ACCOUNT);
+            }
             logFailure(startedAt, OPERATION_VERIFY_ACCOUNT, "UNAVAILABLE");
             throw new BusinessException(ErrorCode.IB_UNAVAILABLE);
         } catch (RestClientException exception) {
@@ -267,9 +280,12 @@ public class KisValidator implements IbKeyValidator {
         }
     }
 
-    private boolean isRateLimited(HttpClientErrorException exception) {
-        return exception.getStatusCode().value() == 429
-                || exception.getResponseBodyAsString().contains(RATE_LIMIT_CODE);
+    private boolean isRateLimited(HttpStatusCodeException exception) {
+        if (exception.getStatusCode().value() == 429) {
+            return true;
+        }
+        String body = exception.getResponseBodyAsString();
+        return RATE_LIMIT_CODES.stream().anyMatch(body::contains);
     }
 
     private void logSuccess(long startedAt, String operation) {

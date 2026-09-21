@@ -1,175 +1,301 @@
 # Backend Kubernetes 런타임 설정
 
-Backend의 런타임 설정은 Git에 실제 값을 저장하지 않는 env 파일과 Kubernetes의
-ConfigMap/Secret으로 관리한다. Deployment는 이름이 고정된 아래 리소스를
-참조하므로, Backend 배포 전에 환경 설정을 먼저 적용해야 한다.
+AWS/k3s runtime의 non-secret desired state는 Git의
+`k3s/backend/env/prod.config.env`로 관리한다. 실제 Backend Secret은 GitLab File
+Variable로만 CI job에 전달된다. 이 디렉터리의 example과 validator는 AWS/k3s 통합
+runtime의 `prod` Spring profile 계약을 정의한다.
+
+## Profile과 replica policy
+
+```text
+Spring profile
+local = 개발자 PC
+prod  = AWS/k3s 통합 runtime
+
+Kubernetes capacity profile
+low-cost = Backend / Agent / MCP 각각 1 replica
+ha       = Backend / Agent / MCP 각각 3 replicas
+```
+
+`low-cost`와 `ha`는 replica/topology 선택일 뿐 Spring profile이 아니다. 두 overlay
+모두 `SPRING_PROFILES_ACTIVE=prod`를 사용한다. Git의 `Dev` branch 역시 Spring의
+`dev` profile을 뜻하지 않는다.
+
+## Runtime resource ownership
 
 ```text
 saddallar-backend-config (ConfigMap)
-├─ SPRING_PROFILES_ACTIVE
-├─ SECURE
-├─ SPRING_DATASOURCE_URL
-├─ GOOGLE_CLIENT_ID
-└─ GOOGLE_REDIRECT_URI
+├─ non-secret Backend application configuration
+└─ SPRING_PROFILES_ACTIVE=prod
 
 saddallar-backend-secret (Secret)
-├─ JWT_SECRET
-└─ GOOGLE_CLIENT_SECRET
+├─ Backend secrets
+└─ versioned credential-encryption keys
 
-saddallar-db-app (기존 CloudNativePG Secret)
+saddallar-db-app (CloudNativePG Secret)
 ├─ username
+└─ password
+
+saddallar-redis-secret (Redis Secret)
 └─ password
 ```
 
-DB credential은 CloudNativePG가 관리하는 `saddallar-db-app`을 그대로 사용한다.
-Backend의 일반 설정/애플리케이션 Secret과 합치지 않는다.
+Deployment는 `saddallar-backend-config`와 `saddallar-backend-secret`을 `envFrom`으로
+가져온다. DB username/password만 CloudNativePG가 소유하는 `saddallar-db-app`에서
+명시적으로 주입한다. Redis password는 `saddallar-redis-secret/password`에서
+`SPRING_DATA_REDIS_PASSWORD`로 직접 주입한다. DB/Redis credential을 Backend Secret에
+중복 저장하지 않는다.
 
-## 환경변수 근거와 분류
+`OUTBOX_RELAY_INSTANCE_ID`는 ConfigMap에 두지 않는다. Deployment가 Downward API의
+`metadata.name`을 각 Pod에 주입하므로 low-cost와 HA 모두 claim owner가 고유하다.
 
-| 환경변수 | Spring 설정 | Java 사용 | 분류 | 주입 방식 |
-| --- | --- | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE` | `spring.profiles.active` | Spring profile 선택 | 비민감 | ConfigMap `envFrom` |
-| `SECURE` | `cookie.secure` | `AuthController`의 `@Value` | 비민감 | ConfigMap `envFrom` |
-| `SPRING_DATASOURCE_URL` | `spring.datasource.url` | Spring datasource | 비민감 | ConfigMap `envFrom` |
-| `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | Spring datasource | 민감 | `saddallar-db-app` 명시적 env mapping |
-| `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | Spring datasource | 민감 | `saddallar-db-app` 명시적 env mapping |
-| `JWT_SECRET` | `jwt.secret` | `JwtProperties`, `JwtProvider` | 민감 | Secret `envFrom` |
-| `GOOGLE_CLIENT_ID` | `oauth.google.client-id` | `GoogleOauthProperties` | 비민감 | ConfigMap `envFrom` |
-| `GOOGLE_CLIENT_SECRET` | `oauth.google.client-secret` | `GoogleOauthProperties` | 민감 | Secret `envFrom` |
-| `GOOGLE_REDIRECT_URI` | `oauth.google.redirect-uri` | `GoogleOauthProperties` | 비민감 | ConfigMap `envFrom` |
+## Runtime contract
 
-`application.yaml`의 Google token/user-info URI와 JWT 만료 시간은 코드에 고정된
-비민감 설정이라 Kubernetes 환경변수로 주입하지 않는다.
+ConfigMap key:
 
-현재 k3s도 `SPRING_PROFILES_ACTIVE=local`을 사용한다. 향후에는
-`local`(개발자 PC) / `dev`(k3s) / `prod`(운영) profile을 분리하는 것이 적절하지만,
-이번 작업에서는 profile 구조를 변경하지 않는다.
+```text
+SPRING_PROFILES_ACTIVE
+SECURE
+SPRING_DATASOURCE_URL
+KAFKA_BOOTSTRAP_SERVERS
+SPRING_DATA_REDIS_HOST
+SPRING_DATA_REDIS_PORT
+SPRING_DATA_REDIS_USERNAME
+APP_CORS_ALLOWED_ORIGINS
+GOOGLE_CLIENT_ID
+GOOGLE_REDIRECT_URI
+KIS_URL
+APPKEY_ENC_CURRENT_KEY_ID
+AI_OUTBOX_RELAY_ENABLED
+AI_CHAT_EVENTS_CONSUMER_ENABLED
+AI_NOTIFICATIONS_ENABLED
+AI_JOB_WATCHDOG_ENABLED
+```
 
-## 최초 설정
+Backend Secret key:
+
+```text
+JWT_SECRET
+GOOGLE_CLIENT_SECRET
+APPKEY_ENC_KEY_V<n>
+```
+
+`APPKEY_ENC_CURRENT_KEY_ID` is a lowercase `v<positive-integer>` such as `v2`.
+The Secret must contain its uppercase counterpart, for example
+`APPKEY_ENC_KEY_V2`. Older `APPKEY_ENC_KEY_V<n>` keys may coexist during key
+rotation while encrypted data still references them. Every encryption key must
+be canonical standard Base64 and decode to exactly 32 bytes.
+
+The common Spring configuration provides tuning defaults such as retry/backoff,
+watchdog batch size, and Redis notification channel. Do not add those values to
+the runtime env files unless an operator intentionally needs an override.
+
+## Normal CI runtime configuration path
+
+The normal deployment path is GitLab CI, not control-plane SSH.
+
+```text
+Git: k3s/backend/env/prod.config.env
+GitLab File Variable: BACKEND_PROD_SECRET_ENV
+GitLab File Variable: REDIS_PROD_SECRET_ENV
+        ↓
+runtime-validate
+        ↓
+G-4/G-5 generated Kustomize deployment
+```
+
+Configure these project variables in GitLab:
+
+```text
+BACKEND_PROD_SECRET_ENV  Type: File
+REDIS_PROD_SECRET_ENV    Type: File
+```
+
+`BACKEND_PROD_SECRET_ENV` follows `prod.secret.env.example` and contains only
+`JWT_SECRET`, `GOOGLE_CLIENT_SECRET`, and one or more `APPKEY_ENC_KEY_V<n>`
+entries. `REDIS_PROD_SECRET_ENV` contains exactly the `password` entry for
+`saddallar-redis-secret`. File variable values are temporary filesystem paths
+inside the CI job; the scripts use them as paths and never source or print them.
+The `runtime-validate` job validates first, materializes generator inputs only
+inside its own workspace, verifies their presence, then removes them before the
+job exits. It does not create Kubernetes resources and never passes generated
+inputs through artifacts or cache.
+
+Use Protected variables only when the deployment branch is protected; GitLab
+does not expose a Protected variable to an unprotected branch. Real values must
+not be committed, copied into pipeline logs, or added to examples.
+
+`prod.config.env` must contain no passwords, tokens, or private keys. Its
+example documents the required keys. The checked-in Kafka placeholder is
+intentionally rejected by the validator until a real Kafka endpoint is decided;
+the first runtime validation must fail rather than deploy a dummy or localhost
+broker.
+
+The CI validator rejects unknown/duplicate/missing keys, empty values,
+placeholders, shell expressions, invalid UTF-8/LF format, non-prod profile
+values, invalid booleans, an invalid PostgreSQL JDBC URL, invalid Redis port,
+short JWT secret, and an encryption current-key/key-set mismatch. The Redis
+validator accepts only one `password` key, rejects placeholders and shell syntax,
+and enforces a compatibility minimum of 16 UTF-8 bytes; use 32 or more random
+bytes for newly generated passwords.
+
+## Shared runtime deployment lock
+
+Every CI job that mutates the shared `saddallar` runtime cluster must use the
+common GitLab `resource_group: runtime-deploy` unless concurrent mutation has
+been explicitly proven safe. Currently this serializes `redis-deploy`,
+`backend-deploy`, and `backend-config-deploy`. The
+`runtime-validate` gate does not mutate Kubernetes and does not need this lock;
+database migration keeps its separate PostgreSQL lock.
+
+The Redis generation consistency check in `backend-deploy` remains necessary in
+addition to this mutual exclusion. A stale pipeline must fail before Backend
+apply if its rendered Redis Secret generation differs from the live Redis
+Deployment generation. GitLab scheduling order is not treated as a correctness
+guarantee.
+
+The desired process policy for this shared lock is tracked at
+`k3s/runtime/gitlab/resource-group-policy.env`:
+
+```text
+RUNTIME_RESOURCE_GROUP_KEY=runtime-deploy
+RUNTIME_RESOURCE_GROUP_PROCESS_MODE=oldest_first
+```
+
+`oldest_first` drains queued runtime mutations by oldest pipeline ID. The shared
+lock prevents concurrent mutation, while the Redis generation check still
+rejects a stale Backend render immediately before apply; all three layers are
+required. The current jobs are ordinary jobs in the same top-level pipeline;
+this repository has no child pipeline that holds `runtime-deploy`, so there is
+no parent/child resource-group deadlock path to configure here.
+
+An operator can reconcile and verify the GitLab Resource Group API setting
+without touching Kubernetes:
 
 ```bash
-cp k3s/backend/env/dev.config.env.example \
-   k3s/backend/env/dev.config.env
-
-cp k3s/backend/env/dev.secret.env.example \
-   k3s/backend/env/dev.secret.env
+export CI_API_V4_URL='<GitLab API base URL>'
+export CI_PROJECT_ID='<numeric project ID or raw project path>'
+export GITLAB_RESOURCE_GROUP_TOKEN='<masked operator/API token>'
+./k3s/runtime/scripts/configure-gitlab-resource-group.py
 ```
 
-복사한 실제 env 파일에 아래 값을 입력한다. `dev.config.env`와 `dev.secret.env`는
-`.gitignore`의 `*.env` 규칙으로 Git 추적에서 제외된다.
+The token must be supplied as a protected/masked environment or GitLab
+variable; its value is never printed or committed. The helper performs GET,
+conditional PUT, and final GET verification, and fails closed when the
+`runtime-deploy` group does not exist. It is intentionally not a CI job yet;
+promotion to an administrative manual job remains a later operational
+decision after runtime rules and trigger alignment are reviewed.
 
-비민감 설정 예:
+## Unified Backend generator deployment
 
-```dotenv
-SPRING_PROFILES_ACTIVE=local
-SECURE=true
-SPRING_DATASOURCE_URL=jdbc:postgresql://saddallar-db-rw:5432/saddallar
-GOOGLE_CLIENT_ID=<actual client id>
-GOOGLE_REDIRECT_URI=<actual redirect uri>
+Normal code deployment and explicit config/Secret-only deployment use the same
+implementation: `k3s/runtime/scripts/deploy-backend-runtime.sh`.
+
+```text
+Normal code path:
+backend-build + database-migrate + runtime-validate + redis-deploy
+        ↓
+backend-deploy
+        ↓
+new CI_COMMIT_SHA Backend image + generated runtime references
+
+Config/Secret-only path:
+RUNTIME_CONFIG_ONLY=true web pipeline
+        ↓
+runtime-validate → redis-deploy → backend-config-deploy
+        ↓
+current live Backend image + generated runtime references
 ```
 
-민감 설정 예:
+The config-only job reads the live Backend image under the shared
+`runtime-deploy` lock and accepts it only when it belongs to the configured
+Backend image repository. It does not run Backend build or database migration,
+and it never uses imperative `kubectl rollout restart`; changed generator
+references cause the normal Deployment rollout mechanism. If config and image
+are unchanged, `kubectl apply` may leave the existing ReplicaSet in place while
+rollout status still verifies readiness.
 
-```dotenv
-JWT_SECRET=<generated jwt secret>
-GOOGLE_CLIENT_SECRET=<actual google client secret>
+Both paths materialize their own temporary runtime inputs and invoke the same
+selector, Redis-generation consistency, image/reference verification, and
+sensitive cleanup logic. Generated inputs are not passed between jobs as
+artifacts or cache. The legacy `backend-runtime-rollout` job has been removed.
+
+## Generated runtime generation retention
+
+`k3s/runtime/pruning/policy.env` sets
+`RUNTIME_GENERATION_HISTORY=2`. After all Backend apply, rollout, and runtime
+contract checks succeed, `deploy-backend-runtime.sh` invokes
+`prune-runtime-generations.sh --apply` while the same `runtime-deploy` lock is
+held. The policy is applied independently to each generated family:
+
+```text
+current Backend ConfigMap + 2 historical generations
+current Backend Secret     + 2 historical generations
+current Redis Secret       + 2 historical generations
 ```
 
-JWT Secret은 현재 `JwtProvider`가 UTF-8 문자열을 그대로 HMAC 키로 사용하므로
-최소 32 bytes여야 한다. 다음 명령은 64자 hexadecimal 문자열을 생성하므로 충분하다.
+The current references are read from the live Backend/Redis Deployments and are
+always protected, even when their creation timestamp is older than another
+generation. Candidates must also match the expected Kind, runtime-component
+label, and hashed family prefix. Stable names such as
+`saddallar-backend-config`, `saddallar-backend-secret`, and
+`saddallar-redis-secret` are never candidates. Deletion uses exact resource
+names only; `kubectl apply --prune` and broad label deletion are not used.
+
+The pruning helper defaults to a safe `--dry-run` and accepts explicit
+`--apply` for the deploy integration. It validates the full plan before the
+first delete. A validation or delete failure fails the CI job without deleting
+the current generation; a partial delete is not rolled back. Because pruning is
+post-deployment, the new Backend may already be live if the job fails during
+pruning. The retained history is an immediate rollback convenience only;
+rolling back to an older revision whose generated resources were pruned
+requires checking out the corresponding Git revision and running a normal
+generator deployment.
+
+## Break-glass/manual recovery only
+
+`apply-prod-env.sh` is retained for approved emergency recovery, not routine
+deployment. It requires ignored local secret files:
 
 ```bash
-openssl rand -hex 32
+cp k3s/backend/env/prod.secret.env.example \
+   k3s/backend/env/prod.secret.env
+cp k3s/redis/env/prod.secret.env.example \
+   k3s/redis/env/prod.secret.env
+
+chmod 600 k3s/backend/env/prod.secret.env k3s/redis/env/prod.secret.env
+export KUBE_CONTEXT='<target runtime kubeconfig context>'
+./k3s/backend/scripts/apply-prod-env.sh
 ```
 
-## 설정 적용
+The script delegates to the shared validator and then performs the legacy
+stable-name ConfigMap/Secret reconcile. This mutation path is intentionally
+different from normal CI and must be used only for approved break-glass
+recovery. It does not restart, scale, or wait for a Deployment. Existing Pods
+keep their old environment values; use an approved rollout only after
+compatible application code is available.
 
-env 파일을 작성한 뒤 다음 script를 실행한다.
+After G-5, normal Backend Pods use generated hashed ConfigMap/Secret names.
+Consequently this stable-name break-glass path is legacy and must not be relied
+on for normal or emergency configuration changes until generator-based
+break-glass finalization is completed.
 
-```bash
-export KUBE_CONTEXT='<개발 클러스터의 kubeconfig context 이름>'
-./k3s/backend/scripts/apply-dev-env.sh
-```
+## Controlled release order
 
-Python 3와 kubectl이 필요하다. `KUBE_CONTEXT`는 반드시 명시해야 하며, 현재
-context에 자동으로 적용하지 않는다. 로컬 kubeconfig에 등록된 개발 context를
-사용한다. GitLab Agent context가 로컬에도 존재한다고 가정하지 않는다.
-모든 kubectl 호출에 같은 context와 namespace를 전달한다.
-기본 namespace는 `saddallar`이며 `KUBE_NAMESPACE`로 override할 수 있다.
-Deployment의 namespace와 일치시켜야 한다. Script는 다음을 fail-fast로 검증한다.
+1. Prepare Backend code compatible with the `prod` runtime contract.
+2. Configure the two GitLab File variables above (or rotate them in GitLab UI).
+3. Run CI test/build and DB migration when the release requires one.
+4. Let `runtime-validate` validate File Variables and materialize/clean
+   generator inputs without Kubernetes access.
+5. Deploy generated Redis and Backend Kustomize resources.
+6. Check rollout status.
+7. Run readiness and API smoke checks.
 
-- 두 env 파일 존재 여부
-- 필수 key 존재 여부와 중복 정의 여부
-- 빈 값 및 `<...>` placeholder 잔존 여부
-- `SECURE`의 `true`/`false` 여부
-- PostgreSQL JDBC URL 형식
-- `JWT_SECRET`의 UTF-8 32 bytes 이상 여부
-
-각 env 파일은 지정된 key만 허용한다. ConfigMap용 파일에 `JWT_SECRET` 또는
-`GOOGLE_CLIENT_SECRET`을 넣거나 두 파일 사이에 key가 중복되면 적용하지 않는다.
-새 설정 추가 시 example과 `scripts/validate_env.py`의 허용 목록을 함께 수정한다.
-
-파일은 UTF-8(BOM 없음), LF 줄바꿈의 `KEY=value` 형식으로 작성한다.
-값을 따옴표로 감싸지 않는다. CRLF, 공백뿐인 값, 값 안의 공백/제어문자,
-따옴표, `<...>` placeholder 및 `$`/백틱 표현식을 거부한다.
-`export KEY=...`, 변수 치환, 값 뒤의 공백을 동반한 인라인 주석은 지원하지 않는다.
-주석은 별도 줄의 첫 글자를 `#`로 작성한다. env 파일을 shell로 source하지 않는다.
-kubectl은 따옴표를 자동 제거하지 않으므로 일반 dotenv 문법과 구분해야 한다.
-
-실제 env 파일은 접근을 제한한다 (`chmod 600 k3s/backend/env/dev.*.env`).
-적용 중 파일을 편집하지 않는다. 두 리소스 갱신은 하나의 트랜잭션이 아니다.
-Secret 적용이 실패하면 ConfigMap만 변경됐을 수 있으므로 오류를 해결하고
-스크립트를 재실행한 뒤 Pod를 교체한다.
-
-Secret 값은 stdout/stderr에 출력하지 않는다. 정상 완료 시 리소스 이름만 출력한다.
-
-적용 후 값 노출 없이 존재 여부와 Secret key 구조를 확인한다.
-
-```bash
-kubectl --context "$KUBE_CONTEXT" get configmap saddallar-backend-config -n saddallar
-kubectl --context "$KUBE_CONTEXT" get secret saddallar-backend-secret -n saddallar
-
-kubectl --context "$KUBE_CONTEXT" get secret saddallar-backend-secret \
-  -n saddallar \
-  -o jsonpath='{.data}' | jq 'keys'
-```
-
-Secret key 확인 결과는 다음과 같아야 한다.
-
-```json
-[
-  "GOOGLE_CLIENT_SECRET",
-  "JWT_SECRET"
-]
-```
-
-## 배포 순서
-
-1. example 파일을 실제 env 파일로 복사한다.
-2. Google OAuth 값과 JWT Secret을 안전한 로컬 파일에 입력한다.
-3. `apply-dev-env.sh`를 실행한다.
-4. ConfigMap/Secret 존재와 Secret key 이름을 확인한다.
-5. Dev merge 후 pipeline을 실행하고, 필요한 migration 승인 및 Backend rollout을 확인한다.
-
-최초 전환에서는 기존 `saddallar-backend-auth`/`saddallar-backend-oauth`가 있어도
-새 이름의 ConfigMap/Secret을 먼저 준비해야 한다. 기존 JWT 키를 유지해야 기존
-토큰을 계속 검증할 수 있다. 새 키를 생성해 교체하면 기존 토큰은 무효화된다.
-이 스크립트는 기존 Secret을 삭제하거나 DB Secret을 변경하지 않는다.
-
-### 설정만 변경하는 경우
-
-env 파일은 Git에서 제외되므로 값을 바꿔도 CI가 자동 실행되지 않는다.
-ConfigMap/Secret의 envFrom 값은 이미 실행 중인 Pod에 자동 반영되지 않는다.
-새 이미지 배포가 예정돼 있으면 설정 적용 후 그 배포에서 Pod가 교체될 때 반영된다.
-같은 이미지에서 설정만 갱신한다면 운영자가 설정 적용 성공 후 별도 실행한다.
-
-```bash
-kubectl --context "$KUBE_CONTEXT" -n "${KUBE_NAMESPACE:-saddallar}" rollout restart deployment/backend
-kubectl --context "$KUBE_CONTEXT" -n "${KUBE_NAMESPACE:-saddallar}" rollout status deployment/backend --timeout=180s
-```
-
-이는 운영자용 절차이며 `apply-dev-env.sh`는 rollout을 자동 실행하지 않는다.
-설정만 바뀐 경우 이 절차 자체에 DB migration은 필요하지 않다.
-
-실제 env 파일, Secret 값, `kubectl get secret -o yaml` 결과는 Git·CI 로그·문서에
-기록하지 않는다.
+G-6 config-only generator deployment is now available, while G-7
+generated-resource pruning and generator-based break-glass finalization remain
+deferred. Before the first live runtime deployment, an operator must run
+`configure-gitlab-resource-group.py` and verify the GitLab
+`runtime-deploy=oldest_first` policy. Do not update ConfigMap/Secret and force
+a rollout of an incompatible legacy Backend image. Do not record real Secret
+files, Secret values, or `kubectl get secret -o yaml` output in Git, CI logs, or
+documentation.

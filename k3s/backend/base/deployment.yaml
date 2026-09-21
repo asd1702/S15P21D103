@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: backend
+  labels:
+    saddallar.io/runtime-component: backend
 
 spec:
   replicas: 1
@@ -44,6 +46,11 @@ spec:
                 name: saddallar-backend-secret
 
           env:
+            - name: OUTBOX_RELAY_INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -54,6 +61,12 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: saddallar-db-app
+                  key: password
+
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: saddallar-redis-secret
                   key: password
 
           resources:

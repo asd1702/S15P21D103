@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
@@ -80,6 +81,17 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(response.getBody()).isEqualTo(ApiResponse.fail(ErrorCode.RESOURCE_NOT_FOUND));
         assertThat(appender.list).isEmpty();
+    }
+
+    @Test
+    void ignoresAsyncRequestNotUsableWithoutUnhandledExceptionLog() {
+        handler.handleAsyncRequestNotUsable(
+                new AsyncRequestNotUsableException("ServletResponse failed to flushBuffer")
+        );
+
+        assertThat(appender.list)
+                .extracting(ILoggingEvent::getLevel)
+                .doesNotContain(Level.ERROR, Level.WARN);
     }
 
     private ILoggingEvent singleEvent() {

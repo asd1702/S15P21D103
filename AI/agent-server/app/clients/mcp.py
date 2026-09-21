@@ -11,6 +11,7 @@ from langchain_mcp_adapters.interceptors import MCPToolCallRequest, MCPToolCallR
 from app.config import Settings, get_settings
 from app.graph.state import Feature, OrderIntentKind, PortfolioIntentKind, RequestContext
 from app.schemas import Env
+from app.worker.progress import report_tool_progress
 
 logger = logging.getLogger(__name__)
 
@@ -242,7 +243,8 @@ async def load_mcp_tools(settings: Settings | None = None) -> list[BaseTool]:
                 "sse_read_timeout": settings.mcp_timeout_seconds,
             }
         },
-        tool_interceptors=[inject_context_headers],
+        # 순서: 헤더 주입 → 진행 이벤트. 진행 보고자는 worker 가 바인딩할 때만 동작한다.
+        tool_interceptors=[inject_context_headers, report_tool_progress],
         handle_tool_errors=True,
     )
     try:

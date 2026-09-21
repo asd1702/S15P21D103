@@ -49,7 +49,7 @@ public class AccountDisconnectService {
 
         Optional<AccountDisconnectCommitResult> coordinated;
         try {
-            coordinated = coordinator.tryExecute(userId, () -> disconnectUnderLock(userId));
+            coordinated = coordinator.execute(userId, () -> disconnectUnderLock(userId));
         } catch (UserKisCoordinationException exception) {
             log.atError()
                     .addKeyValue("event", "account_disconnect_coordination_failed")

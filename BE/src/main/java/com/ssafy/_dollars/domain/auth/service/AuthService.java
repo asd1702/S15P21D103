@@ -1,5 +1,6 @@
 package com.ssafy._dollars.domain.auth.service;
 
+import com.ssafy._dollars.domain.account.service.AccountService;
 import com.ssafy._dollars.domain.auth.client.GoogleOAuthClient;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleTokenResponse;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleUserInfo;
@@ -24,6 +25,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +35,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtProvider jwtProvider;
+    private final AccountService accountService;
 
     @Transactional
     public LoginResult loginWithGoogle(String code) {
@@ -41,6 +44,11 @@ public class AuthService {
 
         User user = userRepository.findByProviderAndProviderUserId(Provider.GOOGLE, info.sub())
                 .orElse(null);
+        if (user != null && user.isDeleted()) {
+            // 탈퇴 후 같은 구글 계정으로 다시 왔다. UNIQUE(provider, provider_user_id) 라 새 행을
+            // 만들 수 없고, 탈퇴 때 지운 개인정보를 구글이 지금 준 값으로 다시 채운다.
+            user.reactivate(resolveName(info), info.email(), info.picture());
+        }
         if (user == null) {
             user = userRepository.save(
                     User.builder()
@@ -53,10 +61,11 @@ public class AuthService {
             );
         }
 
+        boolean accountConnected = accountService.isConnected(user.getId());
         String accessToken = jwtProvider.createAccessToken(user.getId(), user.getRole());
         String refreshToken = issueRefreshToken(user.getId());
 
-        return new LoginResult(accessToken, refreshToken, user);
+        return new LoginResult(accessToken, refreshToken, user, accountConnected);
     }
 
     @Transactional
@@ -92,13 +101,17 @@ public class AuthService {
     }
 
     @Transactional
-    public void logout(String refreshToken) {
+    public Optional<Long> logout(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
-            return;
+            return Optional.empty();
         }
-
-        refreshTokenRepository.findByTokenHash(hash(refreshToken))
-                .ifPresent(token -> token.revoke(LocalDateTime.now()));
+        Optional<RefreshToken> found = refreshTokenRepository.findByTokenHash(hash(refreshToken));
+        if(found.isPresent()){
+            RefreshToken token = found.get();
+            token.revoke(LocalDateTime.now());
+            return Optional.of(token.getUserId());
+        }
+        return Optional.empty();
     }
 
     private String issueRefreshToken(Long userId) {

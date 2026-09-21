@@ -34,7 +34,9 @@ spec:
 
           envFrom:
             - configMapRef:
-                name: mcp-server-config
+                name: saddallar-mcp-config
+            - secretRef:
+                name: saddallar-mcp-secret
 
           resources:
             requests:

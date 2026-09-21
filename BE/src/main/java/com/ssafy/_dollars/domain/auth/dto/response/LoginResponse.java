@@ -13,15 +13,17 @@ public record LoginResponse(
             String name,
             String email,
             String profileImg,
-            Role role
+            Role role,
+            boolean isAccountConnected
     ) {
-        public static UserSummary from(User user) {
+        public static UserSummary from(User user, boolean isAccountConnected) {
             return new UserSummary(
                     user.getId(),
                     user.getName(),
                     user.getEmail(),
                     user.getProfileImg(),
-                    user.getRole()
+                    user.getRole(),
+                    isAccountConnected
             );
         }
     }

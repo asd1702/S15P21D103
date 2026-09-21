@@ -67,3 +67,16 @@ variables:
 
   before_script:
     - kubectl config use-context "$KUBE_CONTEXT"
+
+
+# Runtime generator deploy scripts use /usr/bin/env bash. GitLab replaces
+# before_script arrays during inheritance, so this template explicitly keeps
+# the Kubernetes Agent context setup while adding Bash to the pinned Alpine
+# kubectl/kustomize image.
+.runtime-bash-deploy:
+  extends: .k8s-deploy
+
+  before_script:
+    - apk add --no-cache bash
+    - command -v bash >/dev/null
+    - kubectl config use-context "$KUBE_CONTEXT"

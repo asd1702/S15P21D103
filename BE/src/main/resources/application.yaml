@@ -1,8 +1,6 @@
 spring:
   application:
     name: 4dollars
-  profiles:
-    active: ${SPRING_PROFILES_ACTIVE:local}
 
   jpa:
     open-in-view: false
@@ -17,11 +15,43 @@ spring:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
       timeout: ${REDIS_TIMEOUT:2s}
 
+  kafka:
+    consumer:
+      group-id: ${AI_CHAT_EVENTS_GROUP_ID:backend-ai-events}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+
+ai:
+  notifications:
+    redis-channel: ${AI_NOTIFICATIONS_REDIS_CHANNEL:ai.chat.notifications}
+    sse-event-name: ${AI_NOTIFICATION_SSE_EVENT_NAME:ai-chat-event}
+  outbox:
+    relay:
+      instance-id: ${OUTBOX_RELAY_INSTANCE_ID:${HOSTNAME:local}}
+      poll-delay-ms: ${AI_OUTBOX_RELAY_POLL_DELAY_MS:500}
+      batch-size: ${AI_OUTBOX_RELAY_BATCH_SIZE:1}
+      lease-duration: ${AI_OUTBOX_RELAY_LEASE_DURATION:30s}
+      publish-timeout: ${AI_OUTBOX_RELAY_PUBLISH_TIMEOUT:12s}
+      max-attempts: ${AI_OUTBOX_RELAY_MAX_ATTEMPTS:10}
+      base-backoff: ${AI_OUTBOX_RELAY_BASE_BACKOFF:1s}
+      max-backoff: ${AI_OUTBOX_RELAY_MAX_BACKOFF:60s}
+  job-watchdog:
+    fixed-delay-ms: ${AI_JOB_WATCHDOG_DELAY_MS:5000}
+    batch-size: ${AI_JOB_WATCHDOG_BATCH_SIZE:50}
+
 oauth:
   google:
-    client-id: ${GOOGLE_CLIENT_ID}
-    client-secret: ${GOOGLE_CLIENT_SECRET}
-    redirect-uri: ${GOOGLE_REDIRECT_URI}
     token-uri: https://oauth2.googleapis.com/token
     user-info-uri: https://www.googleapis.com/oauth2/v3/userinfo
 
@@ -36,7 +66,6 @@ jwt:
 
 ib:
   kis:
-    base-url: ${KIS_URL}
     connect-timeout: ${KIS_CONNECT_TIMEOUT:3s}
     read-timeout: ${KIS_READ_TIMEOUT:10s}
 
@@ -46,6 +75,7 @@ account:
       maximum-size: ${KIS_COORDINATION_POOL_MAX_SIZE:3}
       minimum-idle: ${KIS_COORDINATION_POOL_MIN_IDLE:0}
       connection-timeout: ${KIS_COORDINATION_POOL_CONNECTION_TIMEOUT:1s}
+    operation-wait-duration: ${KIS_COORDINATION_OPERATION_WAIT_DURATION:2s}
   token-refresh:
     lock-wait-duration: ${TOKEN_REFRESH_LOCK_WAIT_DURATION:2s}
     poll-interval: ${TOKEN_REFRESH_POLL_INTERVAL:100ms}
@@ -91,3 +121,7 @@ management:
       show-details: never
       probes:
         enabled: true
+
+app:
+  cors:
+    allowed-origins: []
