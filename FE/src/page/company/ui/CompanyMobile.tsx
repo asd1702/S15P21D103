@@ -213,9 +213,6 @@ export default function CompanyMobile() {
             <button className={style.primaryButton} type="button" onClick={() => setup.setStep("credentials")}>
               다음
             </button>
-            <button className={style.skipButton} type="button">
-              나중에 연결하기
-            </button>
           </div>
         </div>
       )}

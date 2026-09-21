@@ -26,6 +26,15 @@ export const useSocialLogin = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(routedError ?? "");
 
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setIsLoading(false);
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
+
   const loginWithGoogle = () => {
     setError("");
     setIsLoading(true);
