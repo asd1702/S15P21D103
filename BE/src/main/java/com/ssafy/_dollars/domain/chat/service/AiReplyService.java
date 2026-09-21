@@ -19,6 +19,7 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 @Slf4j
@@ -34,6 +35,7 @@ public class AiReplyService {
     private final MessageRepository messageRepository;
     private final SseEmitterRegistry sseEmitterRegistry;
     private final OrderApprovalService orderApprovalService;
+    private final Clock clock;
 
     public MessageResponse handleReply(Long userId, Long chatId, String threadId, String content) {
         return handleReply(userId, chatId, threadId, content, null);
@@ -119,7 +121,7 @@ public class AiReplyService {
 
         int bound;
         try {
-            bound = chatRepository.bindThreadId(chatId, threadId, LocalDateTime.now());
+            bound = chatRepository.bindThreadId(chatId, threadId, LocalDateTime.now(clock));
         } catch (TransientDataAccessException
                  | DataAccessResourceFailureException
                  | CannotCreateTransactionException exception) {
