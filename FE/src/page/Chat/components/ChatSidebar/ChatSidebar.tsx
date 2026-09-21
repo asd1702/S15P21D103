@@ -7,6 +7,7 @@ import {
   LogOut,
   PanelLeftClose,
   Plus,
+  ReceiptText,
   Search,
   User,
   X,
@@ -21,8 +22,9 @@ import style from "./ChatSidebar.module.css";
 const SKELETON_ROWS = [1, 2, 3, 4, 5];
 
 const QUICK_START = [
-  { icon: LineChart, label: "오늘의 시장" },
-  { icon: Clock, label: "내 투자 현황" },
+  { icon: LineChart, label: "오늘의 시장", path: null },
+  { icon: Clock, label: "내 투자 현황", path: "/mypage" },
+  { icon: ReceiptText, label: "주문·체결 내역", path: "/orders" },
 ];
 
 interface ChatSidebarProps {
@@ -220,9 +222,15 @@ export default function ChatSidebar({
       <nav className={style.section} aria-label="빠른 시작">
         <p className={style.sectionLabel}>빠른 시작</p>
         <ul className={style.list}>
-          {QUICK_START.map(({ icon: Icon, label }) => (
+          {QUICK_START.map(({ icon: Icon, label, path }) => (
             <li key={label}>
-              <button type="button" className={style.item}>
+              <button
+                type="button"
+                className={style.item}
+                onClick={() => {
+                  if (path) navigate(path);
+                }}
+              >
                 <Icon className={style.itemIcon} size={16} />
                 <span className={style.itemLabel}>{label}</span>
               </button>

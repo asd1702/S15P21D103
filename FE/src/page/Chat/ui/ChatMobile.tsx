@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronRight, LineChart, MessageSquarePlus, PanelLeft, Pencil, Plus, Search, Settings, Trash2, Wallet, X } from "lucide-react";
+import { ArrowRight, ChevronRight, LineChart, MessageSquarePlus, PanelLeft, Pencil, Plus, ReceiptText, Search, Settings, Trash2, Wallet, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
 import { SERVER_EVENT } from "../../../api/eventStream";
@@ -50,10 +50,16 @@ const formatDateLabel = (isoString: string) => {
 const isSameDay = (left: string, right: string) =>
   new Date(left).toDateString() === new Date(right).toDateString();
 
-export default function ChatMobile() {
+interface ChatMobileProps {
+  initialDraft?: string;
+}
+
+export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const navigate = useNavigate();
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() =>
+    initialDraft.slice(0, MESSAGE_MAX_LENGTH),
+  );
   const [replyDraft, setReplyDraft] = useState("");
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -445,6 +451,21 @@ export default function ChatMobile() {
                   </span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              className={style.summaryCard}
+              onClick={() => { closeDrawer(); navigate("/orders"); }}
+            >
+              <span className={style.summaryHead}>
+                <ReceiptText size={15} aria-hidden="true" />주문·체결 내역
+              </span>
+              <strong>내 주문 상태 확인하기</strong>
+              <span className={style.summaryHint}>
+                접수·미체결·체결 내역을 모아봐요
+                <ChevronRight size={14} aria-hidden="true" />
+              </span>
             </button>
           </div>
         )}

@@ -1,5 +1,6 @@
 import type { FormEvent, KeyboardEvent } from "react";
-import { LoaderCircle, Plus, SendHorizontal } from "lucide-react";
+import { LoaderCircle, SendHorizontal } from "lucide-react";
+import ComposerActionMenu from "./ComposerActionMenu";
 import style from "./ChatComposer.module.css";
 
 interface ChatComposerProps {
@@ -47,14 +48,13 @@ export default function ChatComposer({
 
   return (
     <form className={`${style.composer} ${className}`} onSubmit={handleSubmit}>
-      <button
-        type="button"
-        className={style.icon}
-        aria-label="첨부"
-        disabled={disabled}
-      >
-        <Plus size={22} />
-      </button>
+      <ComposerActionMenu
+        value={value}
+        onChange={onChange}
+        disabled={disabled || isSubmitting}
+        triggerClassName={style.icon}
+        maxLength={maxLength}
+      />
       <span className={style.divider} />
       <input
         className={style.input}
