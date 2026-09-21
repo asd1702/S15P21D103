@@ -8,11 +8,16 @@ import {
   sendChatMessage,
   type ChatMessage,
 } from "../api/chatApi";
-import { parseChatMessage, parseOrderUpdate } from "../api/chatEvents";
+import {
+  parseAiJobEvent,
+  parseChatMessage,
+  parseOrderUpdate,
+} from "../api/chatEvents";
 
 const LOAD_FAILED_MESSAGE = "대화를 불러오지 못했어요.";
 const LOAD_OLDER_FAILED_MESSAGE = "이전 대화를 불러오지 못했어요.";
 const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 확인해주세요.";
+const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해주세요.";
 const REPLY_TIMEOUT_MS = 60000;
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
@@ -102,6 +107,9 @@ export const useChatMessages = (activeChatId: number | null) => {
     () => new Set(),
   );
   const [replyWaitRound, setReplyWaitRound] = useState(0);
+  const [failedReplies, setFailedReplies] = useState<Record<number, string>>(
+    {},
+  );
   const [submittingApprovalIds, setSubmittingApprovalIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
@@ -121,13 +129,21 @@ export const useChatMessages = (activeChatId: number | null) => {
     [],
   );
 
-  const clearReplyTimeout = useCallback((chatId: number) => {
+  const clearReplyState = useCallback((chatId: number) => {
     setTimedOutChatIds((prev) => {
       if (!prev.has(chatId)) {
         return prev;
       }
       const next = new Set(prev);
       next.delete(chatId);
+      return next;
+    });
+    setFailedReplies((prev) => {
+      if (prev[chatId] === undefined) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[chatId];
       return next;
     });
   }, []);
@@ -140,7 +156,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         return;
       }
 
-      clearReplyTimeout(message.chatId);
+      clearReplyState(message.chatId);
       setConversations((prev) => {
         const conversation = prev[message.chatId];
 
@@ -162,7 +178,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         };
       });
     },
-    [clearReplyTimeout],
+    [clearReplyState],
   );
 
   useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
@@ -328,6 +344,32 @@ export const useChatMessages = (activeChatId: number | null) => {
     setReloadKey((key) => key + 1);
   }, []);
 
+  const receiveAiJobEvent = useCallback(
+    (data: unknown) => {
+      const event = parseAiJobEvent(data);
+
+      if (event === null) {
+        return;
+      }
+
+      if (event.outcome === "COMPLETED") {
+        clearReplyState(event.chatId);
+        if (event.chatId === activeChatId) {
+          retry();
+        }
+        return;
+      }
+
+      setFailedReplies((prev) => ({
+        ...prev,
+        [event.chatId]: event.message ?? REPLY_FAILED_MESSAGE,
+      }));
+    },
+    [activeChatId, clearReplyState, retry],
+  );
+
+  useServerEvent(SERVER_EVENT.AI_CHAT, receiveAiJobEvent);
+
   const conversation =
     activeChatId === null
       ? EMPTY_CONVERSATION
@@ -423,7 +465,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         isLocal: true,
       };
 
-      clearReplyTimeout(chatId);
+      clearReplyState(chatId);
       setSending(chatId, true);
       updateConversation(chatId, (previous) => ({
         ...previous,
@@ -433,7 +475,7 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       return true;
     },
-    [clearReplyTimeout, deliver, setSending, updateConversation],
+    [clearReplyState, deliver, setSending, updateConversation],
   );
 
   const resend = useCallback(
@@ -467,6 +509,9 @@ export const useChatMessages = (activeChatId: number | null) => {
     isAwaitingReply &&
     activeChatId !== null &&
     timedOutChatIds.has(activeChatId);
+  const replyFailure =
+    activeChatId === null ? undefined : failedReplies[activeChatId];
+  const isReplyFailed = isAwaitingReply && replyFailure !== undefined;
 
   useEffect(() => {
     if (activeChatId === null || awaitingMessageId === null) {
@@ -486,10 +531,10 @@ export const useChatMessages = (activeChatId: number | null) => {
       return;
     }
 
-    clearReplyTimeout(activeChatId);
+    clearReplyState(activeChatId);
     setReplyWaitRound((round) => round + 1);
     retry();
-  }, [activeChatId, clearReplyTimeout, retry]);
+  }, [activeChatId, clearReplyState, retry]);
 
   return {
     messages: conversation.messages,
@@ -510,8 +555,13 @@ export const useChatMessages = (activeChatId: number | null) => {
     submitOrder,
     submittingApprovalIds,
     orderErrors,
-    isAwaitingReply: isAwaitingReply && !isReplyTimedOut,
-    replyError: isReplyTimedOut ? REPLY_TIMEOUT_MESSAGE : "",
+    isAwaitingReply: isAwaitingReply && !isReplyTimedOut && !isReplyFailed,
+    replyError: isReplyFailed
+      ? (replyFailure ?? "")
+      : isReplyTimedOut
+        ? REPLY_TIMEOUT_MESSAGE
+        : "",
+    canRetryReply: isReplyTimedOut && !isReplyFailed,
     retryReply,
   };
 };
