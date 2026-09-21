@@ -1,14 +1,14 @@
 # MCP Server runtime configuration
 
-`prod.config.env` is the tracked, non-secret production desired state. The
-first deployment stays in `MCP_MODE=mock` with `TRADING_ENABLED=false` and
-`DEV_MODE=true`, so it does not require fake KIS, database, Redis, or AES
-credentials merely to start.
+`prod.config.env` is the tracked, non-secret production desired state.
+Production runs in `MCP_MODE=live` with `TRADING_ENABLED=false` and
+`DEV_MODE=false`. Live mode enables the database, Redis, and KIS read-side
+integrations used by Agent workflows, while actual order execution remains
+owned by the Java Backend and cannot be initiated through MCP.
 
 `prod.secret.env` is ignored. In GitLab, create the File variable
-`MCP_PROD_SECRET_ENV`. It may contain no entries while mock mode is active.
-For a future `live` mode it must contain `DATABASE_URL`, `REDIS_URL`, and one
-or more `APPKEY_ENC_KEY_V<n>` values; the direct `KIS_APPKEY`,
+`MCP_PROD_SECRET_ENV`. Production live mode requires `DATABASE_URL`,
+`REDIS_URL`, and one or more `APPKEY_ENC_KEY_V<n>` values; the direct `KIS_APPKEY`,
 `KIS_APPSECRET`, and `KIS_CANO` settings are local `kis_smoke.py` inputs, not
 the server runtime credential path.
 
