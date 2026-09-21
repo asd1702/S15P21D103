@@ -20,6 +20,81 @@ backend-test:
     - ./gradlew test
 
 
+backend-order-concurrency-test:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image: eclipse-temurin:17-jdk
+
+  services:
+    - name: postgres:16
+      alias: postgres
+
+  variables:
+    POSTGRES_DB: order_approval_test
+    POSTGRES_USER: test
+    POSTGRES_PASSWORD: test
+    TEST_POSTGRES_URL: "jdbc:postgresql://postgres:5432/order_approval_test"
+    TEST_POSTGRES_USER: test
+    TEST_POSTGRES_PASSWORD: test
+    FLYWAY_VERSION: "11.15.0"
+    KIS_URL: "http://127.0.0.1:18080"
+    # Deterministic test-only 32-byte AES key; never a production credential.
+    APPKEY_ENC_CURRENT_KEY_ID: "v1"
+    APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - .gitlab/backend.yml
+        - k3s/ACTIVE_PROFILE
+
+  allow_failure: false
+
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends ca-certificates postgresql-client wget
+    - mkdir -p "$CI_PROJECT_DIR/.ci-tools"
+    - |
+      if [ ! -x "$CI_PROJECT_DIR/.ci-tools/flyway-${FLYWAY_VERSION}/flyway" ]; then
+        wget -q \
+          "https://github.com/flyway/flyway/releases/download/flyway-${FLYWAY_VERSION}/flyway-commandline-${FLYWAY_VERSION}-linux-x64.tar.gz" \
+          -O /tmp/flyway.tar.gz
+        tar -xzf /tmp/flyway.tar.gz -C "$CI_PROJECT_DIR/.ci-tools"
+      fi
+    - |
+      for attempt in $(seq 1 60); do
+        if pg_isready -h postgres -p 5432 -U "$TEST_POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+          echo "PostgreSQL 16 service is ready."
+          break
+        fi
+        if [ "$attempt" -eq 60 ]; then
+          echo "PostgreSQL service did not become ready." >&2
+          exit 1
+        fi
+        sleep 1
+      done
+
+  script:
+    - export FLYWAY_BIN="$CI_PROJECT_DIR/.ci-tools/flyway-${FLYWAY_VERSION}/flyway"
+    - |
+      "$FLYWAY_BIN" \
+        -url="$TEST_POSTGRES_URL" \
+        -user="$TEST_POSTGRES_USER" \
+        -password="$TEST_POSTGRES_PASSWORD" \
+        -locations="filesystem:$CI_PROJECT_DIR/database/migrations" \
+        -validateMigrationNaming=true \
+        -connectRetries=30 \
+        migrate
+    - cd "$CI_PROJECT_DIR/BE"
+    - chmod +x gradlew
+    - ./gradlew test --tests '*OrderApprovalPostgresIntegrationTest'
+
+
 backend-build:
   extends: .buildkit-ecr
 
