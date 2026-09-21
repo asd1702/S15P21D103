@@ -357,3 +357,45 @@ async def test_render_node_appends_one_final_ai_message() -> None:
     [message] = update["messages"]
     assert isinstance(message, AIMessage)
     assert "삼성전자(005930) 종목 분석" in message.text
+
+
+# --- 장 마감 후 시세 (2026-09-21) --------------------------------------------
+
+
+def test_marketOpen_필드를_받아들인다() -> None:
+    """extra=forbid 라 MCP 가 필드를 추가하면 여기서 안 받으면 응답 전체가 무효다."""
+    assert quote(marketOpen=False).market_open is False
+    assert quote(marketOpen=True).market_open is True
+    assert quote().market_open is None  # 옛 MCP 응답도 그대로 읽힌다
+
+
+def test_장_마감이면_현재가_대신_종가라고_쓴다() -> None:
+    rendered = render_stock_quote(quote(marketOpen=False))
+
+    assert "(장 마감 · 종가 기준)" in rendered
+    assert "- 종가: 75,000원" in rendered
+    assert "- 현재가:" not in rendered
+
+
+def test_장중이면_현재가_그대로다() -> None:
+    rendered = render_stock_quote(quote(marketOpen=True))
+    assert "- 현재가: 75,000원" in rendered
+    assert "장 마감" not in rendered
+
+
+def test_단순_가격_질문도_마감이면_종가로_답한다() -> None:
+    state = resolved_state()
+    state.update(
+        {
+            "stock_analysis_intent": StockAnalysisIntent(
+                origin_utterance="삼성전자 얼마야", stock="삼성전자", aspects=("QUOTE_PRICE",)
+            ),
+            "stock_quote_result": quote(marketOpen=False),
+            "stock_analysis_narrative": narrative(),
+        }
+    )
+
+    rendered = render_stock_analysis(state)
+
+    assert rendered.startswith("삼성전자(005930)의 종가는 75,000원입니다. (장 마감)")
+    assert "현재가" not in rendered

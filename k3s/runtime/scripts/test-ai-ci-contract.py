@@ -51,9 +51,12 @@ def main() -> None:
     for fragment in (
         "materialize-ai-runtime-inputs.sh",
         "cleanup-ai-runtime-inputs.sh",
+        'DEPLOYMENT_NAMES=("agent-server" "agent-worker")',
+        'DEPLOYMENT_NAMES=("mcp-server")',
         "kustomize build",
         "--dry-run=client",
         "kubectl apply",
+        'for deployment_name in "${DEPLOYMENT_NAMES[@]}"',
         "rollout status",
         "ConfigMap reference is not hashed",
         "Secret reference is not hashed",

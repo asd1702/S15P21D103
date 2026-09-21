@@ -9,6 +9,8 @@ resources:
 replicas:
   - name: agent-server
     count: 1
+  - name: agent-worker
+    count: 1
 
 configMapGenerator:
   - name: saddallar-agent-config

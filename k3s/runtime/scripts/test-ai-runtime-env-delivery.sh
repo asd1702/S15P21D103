@@ -76,16 +76,18 @@ assert_render() {
   local profile="$2"
   local output="$3"
   local expected_replicas="$4"
-  local expected_mcp_mode="${5:-live}"
+  local expected_worker_replicas="${5:-0}"
+  local expected_mcp_mode="${6:-live}"
 
   kubectl kustomize "${REPO_ROOT}/k3s/${service}/overlays/${profile}" > "${output}"
-  python3 - "${output}" "${service}" "${expected_replicas}" "${expected_mcp_mode}" <<'PY'
+  python3 - "${output}" "${service}" "${expected_replicas}" \
+    "${expected_worker_replicas}" "${expected_mcp_mode}" <<'PY'
 import sys
 from pathlib import Path
 
 import yaml
 
-path, service, expected_replicas, expected_mcp_mode = sys.argv[1:]
+path, service, expected_replicas, expected_worker_replicas, expected_mcp_mode = sys.argv[1:]
 documents = [item for item in yaml.safe_load_all(Path(path).read_text()) if item]
 expected = {
     "agent-server": ("saddallar-agent-config", "saddallar-agent-secret", "agent-server"),
@@ -108,22 +110,82 @@ config = one("ConfigMap", lambda item: item["metadata"]["name"].startswith(confi
 secret = one("Secret", lambda item: item["metadata"]["name"].startswith(secret_logical + "-"))
 deployment = one("Deployment", lambda item: item["metadata"]["name"] == deployment_name)
 service_doc = one("Service", lambda item: item["metadata"]["name"] == deployment_name)
+deployments = [item for item in documents if item.get("kind") == "Deployment"]
+expected_deployment_names = {
+    "agent-server": {"agent-server", "agent-worker"},
+    "mcp-server": {"mcp-server"},
+}[service]
+if len(deployments) != len(expected_deployment_names) or {
+    item["metadata"]["name"] for item in deployments
+} != expected_deployment_names:
+    raise AssertionError("AI Deployment set drifted.")
+services = [item for item in documents if item.get("kind") == "Service"]
+if len(services) != 1 or services[0]["metadata"]["name"] != deployment_name:
+    raise AssertionError("AI runtime must expose only its API Deployment Service.")
 if any(item["metadata"].get("namespace") != "saddallar" for item in documents):
     raise AssertionError("AI runtime namespace drifted.")
 if deployment["spec"]["replicas"] != int(expected_replicas):
     raise AssertionError("Replica contract drifted.")
 if service_doc["spec"].get("type") != "ClusterIP":
     raise AssertionError("AI Service must remain ClusterIP.")
+if service_doc["spec"].get("selector") != {"app": deployment_name}:
+    raise AssertionError("AI Service selector drifted.")
 
-container = deployment["spec"]["template"]["spec"]["containers"][0]
-config_refs = [entry["configMapRef"]["name"] for entry in container["envFrom"] if "configMapRef" in entry]
-secret_refs = [entry["secretRef"]["name"] for entry in container["envFrom"] if "secretRef" in entry]
-if config_refs != [config["metadata"]["name"]] or secret_refs != [secret["metadata"]["name"]]:
-    raise AssertionError("Deployment envFrom did not receive generated hashed references.")
+def container_for(item):
+    containers = item["spec"]["template"]["spec"]["containers"]
+    if len(containers) != 1:
+        raise AssertionError("AI Deployment container set drifted.")
+    return containers[0]
+
+def generated_refs(container):
+    config_refs = [
+        entry["configMapRef"]["name"]
+        for entry in container["envFrom"]
+        if "configMapRef" in entry
+    ]
+    secret_refs = [
+        entry["secretRef"]["name"]
+        for entry in container["envFrom"]
+        if "secretRef" in entry
+    ]
+    expected_refs = ([config["metadata"]["name"]], [secret["metadata"]["name"]])
+    if (config_refs, secret_refs) != expected_refs:
+        raise AssertionError("Deployment envFrom did not receive generated hashed references.")
+    return config_refs[0], secret_refs[0]
+
+container = container_for(deployment)
+primary_refs = generated_refs(container)
 if service == "agent-server":
     mcp_url = config.get("data", {}).get("MCP_SERVER_URL")
     if mcp_url != "http://mcp-server:8000/mcp" or "127.0.0.1" in mcp_url or "localhost" in mcp_url:
         raise AssertionError("Agent MCP endpoint is not the internal Service DNS endpoint.")
+    required_worker_config = {
+        "KAFKA_BOOTSTRAP_SERVERS",
+        "KAFKA_REQUEST_TOPIC",
+        "KAFKA_EVENTS_TOPIC",
+        "KAFKA_CONSUMER_GROUP",
+        "KAFKA_MAX_POLL_RECORDS",
+        "WORKER_ENV",
+        "WORKER_HEALTH_PORT",
+    }
+    if not required_worker_config.issubset(config.get("data", {})):
+        raise AssertionError("Agent worker configuration is incomplete.")
+    worker = one("Deployment", lambda item: item["metadata"]["name"] == "agent-worker")
+    if worker["spec"]["replicas"] != int(expected_worker_replicas):
+        raise AssertionError("Agent worker replica contract drifted.")
+    worker_container = container_for(worker)
+    if generated_refs(worker_container) != primary_refs:
+        raise AssertionError("Agent API and worker generations differ.")
+    if worker_container.get("image") != container.get("image"):
+        raise AssertionError("Agent API and worker images differ.")
+    if worker_container.get("command") != ["/opt/venv/bin/python", "-m", "app.worker"]:
+        raise AssertionError("Agent worker command drifted.")
+    if worker_container.get("ports") != [{"containerPort": 8002, "name": "health"}]:
+        raise AssertionError("Agent worker health port drifted.")
+    for probe_name in ("startupProbe", "readinessProbe", "livenessProbe"):
+        http_get = worker_container.get(probe_name, {}).get("httpGet")
+        if http_get != {"path": "/health", "port": "health"}:
+            raise AssertionError(f"Agent worker {probe_name} drifted.")
 if service == "mcp-server":
     expected_mcp_policy = {
         "MCP_MODE": expected_mcp_mode,
@@ -147,6 +209,7 @@ materialize_and_check() {
   local variable_name="$3"
   local source="$4"
   local expected_replicas="$5"
+  local expected_worker_replicas="${6:-0}"
   local key="${service}:${profile}"
   local config_source="${REPO_ROOT}/k3s/${service}/env/prod.config.env"
   local before after log_file="${WORK_DIR}/${service}-${profile}.log"
@@ -167,7 +230,8 @@ materialize_and_check() {
   [[ "$(stat -c '%a' "$(generated_dir "${service}" "${profile}")")" == 700 ]] || fail "Generated directory mode must be 700."
   grep -Fq 'AI_PRE_DEPLOY_TEST_' "${log_file}" && fail "Secret marker leaked to materializer output."
   [[ ! -e "$(generated_dir "${service}" ha)" || "${profile}" == ha ]] || fail "Profile isolation failed."
-  assert_render "${service}" "${profile}" "${WORK_DIR}/${service}-${profile}.yaml" "${expected_replicas}"
+  assert_render "${service}" "${profile}" "${WORK_DIR}/${service}-${profile}.yaml" \
+    "${expected_replicas}" "${expected_worker_replicas}"
   if env "${variable_name}=${source}" bash "${SCRIPT_DIR}/materialize-ai-runtime-inputs.sh" "${service}" "${profile}" >/dev/null 2>&1; then
     fail "Materializer overwrote existing generated inputs."
   fi
@@ -198,7 +262,7 @@ materialize_comments_only_mcp() {
   grep -Fq '# render-only fixture intentionally has no runtime secrets' "${log_file}" && \
     fail "Comments-only MCP secret content leaked to materializer output."
 
-  assert_render mcp-server "${profile}" "${rendered}" 1 mock
+  assert_render mcp-server "${profile}" "${rendered}" 1 0 mock
   python3 - "${rendered}" <<'PY'
 import sys
 from pathlib import Path
@@ -237,8 +301,8 @@ if MCP_PROD_SECRET_ENV="${WORK_DIR}/empty.secret.env" \
   fail "Empty MCP_PROD_SECRET_ENV path unexpectedly succeeded."
 fi
 
-materialize_and_check agent-server low-cost AGENT_PROD_SECRET_ENV "${WORK_DIR}/agent.secret.env" 1
-materialize_and_check agent-server ha AGENT_PROD_SECRET_ENV "${WORK_DIR}/agent.secret.env" 3
+materialize_and_check agent-server low-cost AGENT_PROD_SECRET_ENV "${WORK_DIR}/agent.secret.env" 1 1
+materialize_and_check agent-server ha AGENT_PROD_SECRET_ENV "${WORK_DIR}/agent.secret.env" 3 3
 materialize_and_check mcp-server low-cost MCP_PROD_SECRET_ENV "${WORK_DIR}/mcp.secret.env" 1
 materialize_comments_only_mcp
 materialize_and_check mcp-server ha MCP_PROD_SECRET_ENV "${WORK_DIR}/mcp.secret.env" 3
