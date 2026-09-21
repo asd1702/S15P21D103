@@ -93,7 +93,8 @@ async def load_credentials(rc: RequestContext) -> KisCredentials:
         logger.error("복호화된 계좌번호 형식이 올바르지 않다")
         raise ToolError(ErrorCode.AUTH_FAILED)
 
-    token = await token_store.get_access_token(row.environment, row.user_id)
+    # account_id 는 방금 읽은 DB 행에서 온다. 헤더·tool 인자가 아니다.
+    token = await token_store.get_access_token(row.environment, row.user_id, row.account_id)
     if not token:
         # Java 가 갱신 후 1회 재시도한다. MCP 는 토큰을 발급할 수 없다.
         raise ToolError(ErrorCode.AUTH_EXPIRED)

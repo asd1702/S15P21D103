@@ -2,8 +2,16 @@
 
 🔒 **MCP 는 읽기만 한다.** 쓰는 키가 하나도 없다.
 
-    kis:token:{environment}:{userId}   토큰 문자열. 값에 JSON 을 쓰지 않는다
-    trading:enabled                    "false" 면 차단. 없으면 환경변수를 따른다
+    kis:token:{environment}:{userId}:{accountId}   토큰 문자열. 값에 JSON 을 쓰지 않는다
+    trading:enabled                                "false" 면 차단. 없으면 환경변수를 따른다
+
+**키에 accountId 가 있는 이유 (BE 확정, 2026-09-14)** — KIS 토큰은 사용자가 아니라
+**앱키 쌍에** 묶여 있고, 앱키는 계좌 행마다 있다. 토큰의 진짜 주인은 계좌다. 지금은
+`UNIQUE(user_id)` 라 사용자와 1:1 이지만 다계좌가 되면 userId 만으로는 못 가린다.
+
+🔒 accountId 는 **헤더나 tool 인자가 아니라 DB 행에서 온다.** `X-User-Id` 로 계좌
+행을 먼저 읽고 그 `account_id` 로 키를 만든다. LLM 이 만질 수 있는 값이 인증 경로에
+들어가지 않는다 (불변조건 1).
 
 **값을 문자열로 두는 이유** — MCP 는 만료 시각을 쓸 일이 없다. Redis 에 있으면
 유효하고 없으면 `AUTH_EXPIRED` 다. 만료 판단이 두 곳에 있으면 어긋난다.
@@ -56,8 +64,11 @@ async def close() -> None:
         _client = None
 
 
-def token_key(environment: str, user_id: int) -> str:
-    return f"kis:token:{environment}:{user_id}"
+def token_key(environment: str, user_id: int, account_id: int) -> str:
+    """💰 Java 가 쓰는 키와 **글자 단위로** 같아야 한다. 다르면 모든 조회가 MISS 라
+    전부 AUTH_EXPIRED 가 되고, Java 는 "만료됐다"고 믿고 갱신·재시도를 반복한다.
+    """
+    return f"kis:token:{environment}:{user_id}:{account_id}"
 
 
 def _text(value: object) -> str:
@@ -70,12 +81,12 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-async def get_access_token(environment: str, user_id: int) -> str | None:
+async def get_access_token(environment: str, user_id: int, account_id: int) -> str | None:
     """KIS access token. 없으면 None → 호출부가 `AUTH_EXPIRED` 로 바꾼다.
 
     🔒 토큰 값을 로그에 남기지 않는다. 24시간 유효하고 주문까지 낼 수 있다.
     """
-    value = await _redis().get(token_key(environment, user_id))
+    value = await _redis().get(token_key(environment, user_id, account_id))
     return _text(value) or None
 
 

@@ -12,8 +12,16 @@ from mcp.types import CallToolResult, TextContent
 from mcp.types import Tool as MCPTool
 
 from app.graph.builder import build_graph
-from app.graph.nodes.portfolio import PORTFOLIO_TOOL_REQUIRED_REPLY
-from app.graph.state import OrderIntent, PortfolioIntent, RequestContext
+from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
+from app.graph.nodes.portfolio_narrative import create_portfolio_narrative_node
+from app.graph.state import (
+    OrderIntent,
+    PortfolioIntent,
+    RequestContext,
+    ResolvedStock,
+    StockAnalysisIntent,
+    StockAnalysisNarrative,
+)
 
 
 class FakeLLM:
@@ -76,13 +84,22 @@ def test_graph_compiles_with_feature_nodes():
         "order_guardrail",
         "order_guardrail_reply",
         "order_tools",
-        "stock_analysis_agent",
-        "stock_analysis_tools",
+        "stock_analysis_intent",
+        "stock_search_tool_call",
+        "stock_identification_tools",
+        "stock_search_result",
+        "stock_analysis_tool_call",
+        "stock_analysis_data_tools",
+        "stock_result_guardrail",
+        "stock_analysis_prompt",
+        "stock_analysis_render",
         "portfolio_guardrail",
         "portfolio_guardrail_reply",
         "portfolio_tool_call",
         "portfolio_tools",
         "portfolio_result_guardrail",
+        "portfolio_narrative",
+        "portfolio_render",
         "insight_agent",
         "insight_tools",
         "capture_order_approval",
@@ -91,6 +108,9 @@ def test_graph_compiles_with_feature_nodes():
     } <= set(nodes)
     # 포트폴리오는 LLM agent 없이 Intent에 대응하는 Tool을 결정적으로 호출한다.
     assert "portfolio_agent" not in nodes
+    # 종목 분석도 범용 ReAct Agent 대신 검증 단계가 고정된 전용 그래프를 사용한다.
+    assert "stock_analysis_agent" not in nodes
+    assert "stock_analysis_tools" not in nodes
 
 
 async def test_general_graph_appends_response(monkeypatch):
@@ -133,44 +153,99 @@ async def test_order_guardrail_stops_incomplete_order_before_agent(monkeypatch):
     )
 
     assert result["messages"][-1].text == (
-        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가)."
+        "주문을 준비하려면 다음 정보를 말씀해 주세요: 수량, 주문 유형(지정가·시장가). "
+        "시장가는 지금 가격으로 바로 체결되고, 지정가는 원하는 가격을 직접 정합니다."
     )
     assert fake.calls == []
 
 
-async def test_feature_agent_calls_only_bound_tool_and_returns_to_agent(monkeypatch):
+async def test_stock_graph_uses_dedicated_quote_pipeline_without_agent_llm(monkeypatch):
+    calls: list[str] = []
+
     @tool
     def get_stock_quote(symbol: str) -> dict:
         """현재 주가를 조회한다."""
-        return {"ok": True, "data": {"symbol": symbol, "price": 1000}}
+        calls.append(symbol)
+        return {
+            "ok": True,
+            "data": {
+                "symbol": symbol,
+                "name": "삼성전자",
+                "market": "KOSPI",
+                "sector": "전기전자",
+                "price": 75000,
+                "change": 1000,
+                "changeRate": 1.35,
+                "open": 74200,
+                "high": 75500,
+                "low": 74000,
+                "prevClose": 74000,
+                "volume": 12345678,
+                "tickSize": 100,
+                "upperLimit": 96200,
+                "lowerLimit": 51800,
+                "per": 15.2,
+                "pbr": 1.4,
+                "eps": 4934,
+                "bps": 53571,
+                "high52w": 80000,
+                "low52w": 52000,
+                "marketCap": 4470000,
+                "sharesOutstanding": 5969782550,
+                "isHalted": False,
+                "isAdminIssue": False,
+                "asOf": "2026-09-16T10:00:00+09:00",
+            },
+        }
 
-    fake = FakeLLM(
-        [
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "get_stock_quote",
-                        "args": {"symbol": "005930"},
-                        "id": "call-1",
-                        "type": "tool_call",
-                    }
-                ],
+    async def fixed_stock_intent(state):
+        return {
+            "stock_analysis_intent": StockAnalysisIntent(
+                origin_utterance="005930 현재가 알려줘",
+                symbol="005930",
+                aspects=("QUOTE_BASIC",),
             ),
-            AIMessage(content="현재가는 1,000원입니다."),
-        ]
-    )
+            "stock_analysis_missing_slots": (),
+            "stock_identification_status": "RESOLVED",
+            "stock_search_candidates": (),
+            "resolved_stock": ResolvedStock(symbol="005930", source="USER_SYMBOL"),
+            "stock_identification_error": None,
+            "stock_analysis_error": None,
+            "stock_quote_result": None,
+            "stock_price_history_result": None,
+            "stock_investment_opinion_result": None,
+            "stock_tool_errors": (),
+            "stock_analysis_narrative": None,
+        }
+
+    async def fixed_stock_prompt(state):
+        return {
+            "stock_analysis_narrative": StockAnalysisNarrative(
+                overview="검증된 현재 시세와 기본정보입니다.",
+                quote_comment="거래 정지나 관리종목 상태가 아닙니다.",
+                caveats=("조회 정보는 투자 판단을 대신하지 않습니다.",),
+            )
+        }
+
+    fake = FakeLLM()
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
 
-    graph = build_graph([get_stock_quote], router=stock_router)
+    graph = build_graph(
+        [get_stock_quote],
+        router=stock_router,
+        stock_intent=fixed_stock_intent,
+        stock_prompt=fixed_stock_prompt,
+    )
     result = await graph.ainvoke(
-        {"messages": [HumanMessage(content="삼성전자 얼마야?")], "iteration": 0},
+        {"messages": [HumanMessage(content="005930 현재가 알려줘")], "iteration": 0},
         context=request_context(),
     )
 
-    assert result["messages"][-1].text == "현재가는 1,000원입니다."
-    assert fake.bound_tool_names == ["get_stock_quote"]
-    assert result["iteration"] == 2
+    assert calls == ["005930"]
+    assert "현재가: 75,000원" in result["messages"][-1].text
+    assert "정성 설명: 거래 정지나 관리종목 상태가 아닙니다." in result["messages"][-1].text
+    assert result["stock_quote_result"].price == 75000
+    assert fake.calls == []
 
 
 PORTFOLIO_BALANCE_DATA = {
@@ -204,6 +279,45 @@ PORTFOLIO_ANALYSIS_DATA = {
     "topLoser": None,
     "positionCount": 0,
 }
+
+
+def analysis_position(symbol: str, name: str, weight: float, rate: float) -> dict:
+    return {
+        "symbol": symbol,
+        "name": name,
+        "weight": weight,
+        "evalAmount": 420000,
+        "profitLoss": 70000,
+        "profitLossRate": rate,
+    }
+
+
+SAMSUNG_POSITION = analysis_position("005930", "삼성전자", 42.0, 20.0)
+HYNIX_POSITION = analysis_position("000660", "SK하이닉스", 30.0, -16.67)
+POPULATED_ANALYSIS_DATA = {
+    **PORTFOLIO_ANALYSIS_DATA,
+    "positions": [SAMSUNG_POSITION, HYNIX_POSITION],
+    "topGainer": SAMSUNG_POSITION,
+    "topLoser": HYNIX_POSITION,
+    "positionCount": 2,
+}
+NARRATIVE_PAYLOAD = {
+    "overview": "상위 종목 비중이 높은 구성으로 확인됩니다.",
+    "concentration_comment": "삼성전자에 쏠림이 두드러집니다.",
+    "cash_comment": "현금 보유는 중간 수준입니다.",
+    "performance_comment": "종목 간 성과 편차가 있습니다.",
+    "caveats": ["업종이나 상관관계는 반영하지 않습니다."],
+}
+
+
+def populated_portfolio_tools(calls: list[str]):
+    @tool
+    def analyze_portfolio() -> dict:
+        """서버에서 계산한 포트폴리오 집계를 조회한다."""
+        calls.append("analyze_portfolio")
+        return {"ok": True, "data": POPULATED_ANALYSIS_DATA}
+
+    return [analyze_portfolio]
 
 
 def forbid_agent_llm(monkeypatch):
@@ -378,6 +492,98 @@ async def test_unknown_portfolio_intent_stops_before_account_tool(monkeypatch):
     )
 
 
+async def test_portfolio_analysis_appends_a_narrative_after_the_verified_figures(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+    captured: list = []
+
+    class FakeNarrativeModel:
+        async def ainvoke(self, messages):
+            captured.append(messages)
+            return NARRATIVE_PAYLOAD
+
+    intent = PortfolioIntent(kind="ANALYSIS", origin_utterance="포트폴리오 분석해줘")
+    graph = build_graph(
+        populated_portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+        portfolio_narrative=create_portfolio_narrative_node(FakeNarrativeModel()),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="포트폴리오 분석해줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    reply = result["messages"][-1].text
+    assert calls == ["analyze_portfolio"]
+    # 정성 설명을 붙여도 계좌 Tool은 한 번만 호출한다.
+    assert len(captured) == 1
+    assert reply.startswith("총 평가금액: 1,000,000원")
+    assert "삼성전자(005930): 비중 42.0%" in reply
+    assert "구성 요약" in reply
+    assert "삼성전자에 쏠림이 두드러집니다." in reply
+    assert "- 업종이나 상관관계는 반영하지 않습니다." in reply
+    assert result["portfolio_error"] is None
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_portfolio_narrative_failure_still_shows_the_verified_figures(monkeypatch):
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+
+    class BrokenNarrativeModel:
+        async def ainvoke(self, messages):
+            # 계약을 벗어난 구조화 출력이다.
+            return {"overview": "설명"}
+
+    intent = PortfolioIntent(kind="ANALYSIS", origin_utterance="포트폴리오 분석해줘")
+    graph = build_graph(
+        populated_portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=portfolio_guardrail_for(intent),
+        portfolio_narrative=create_portfolio_narrative_node(BrokenNarrativeModel()),
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="포트폴리오 분석해줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    reply = result["messages"][-1].text
+    assert reply.startswith("총 평가금액: 1,000,000원")
+    assert PORTFOLIO_ERROR_REPLIES["NARRATIVE_FAILED"] in reply
+    assert result["portfolio_error"] == "NARRATIVE_FAILED"
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_portfolio_intent_failure_answers_without_reaching_an_account_tool(monkeypatch):
+    """구조화 출력이 계약을 벗어나도 5xx가 아니라 안내 응답으로 끝나야 한다."""
+    forbid_agent_llm(monkeypatch)
+    calls: list[str] = []
+
+    async def failing_guardrail(state):
+        PortfolioIntent.model_validate({"kind": "PROFIT", "origin_utterance": "음"})
+
+    graph = build_graph(
+        portfolio_tools(calls),
+        router=portfolio_router,
+        portfolio_guardrail=failing_guardrail,
+    )
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="내 계좌 어때?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == PORTFOLIO_ERROR_REPLIES["INTENT_FAILED"]
+    assert result["portfolio_error"] == "INTENT_FAILED"
+    assert calls == []
+    assert not any(
+        isinstance(message, AIMessage) and message.tool_calls for message in result["messages"]
+    )
+
+
 async def test_portfolio_graph_fails_closed_when_intent_tool_is_not_loaded(monkeypatch):
     forbid_agent_llm(monkeypatch)
     intent = PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘")
@@ -391,7 +597,7 @@ async def test_portfolio_graph_fails_closed_when_intent_tool_is_not_loaded(monke
         context=request_context(),
     )
 
-    assert result["messages"][-1].text == PORTFOLIO_TOOL_REQUIRED_REPLY
+    assert result["messages"][-1].text == PORTFOLIO_ERROR_REPLIES["TOOL_REQUIRED"]
     assert_tool_calls_are_answered(result["messages"])
 
 
@@ -444,136 +650,28 @@ async def test_portfolio_graph_renders_mcp_adapter_tool_result(
     assert expected_text in result["messages"][-1].text
 
 
-async def test_order_tool_result_is_captured_as_approval(monkeypatch):
+def order_search_tool(calls: list[str] | None = None):
+    """주문 경로에서 코드가 부르는 search_stock을 흉내 낸다."""
+
     @tool
-    def create_order_draft(symbol: str, qty: int) -> dict:
-        """주문 승인안을 만든다."""
-        return {
-            "ok": True,
-            "data": {
-                "approvalId": "approval-1",
-                "env": "demo",
-                "symbol": symbol,
-                "name": "삼성전자",
-                "side": "BUY",
-                "qty": qty,
-                "orderType": "LIMIT",
-                "price": 1000,
-                "estimatedAmount": 1000,
-                "expiresAt": "2026-09-07T12:03:00+09:00",
-            },
+    def search_stock(query: str, limit: int = 5) -> dict:
+        """종목명으로 종목코드를 찾는다."""
+        if calls is not None:
+            calls.append(query)
+        table = {
+            "삼성전자": [{"symbol": "005930", "name": "삼성전자", "market": "KOSPI"}],
+            "삼성": [
+                {"symbol": "005930", "name": "삼성전자", "market": "KOSPI"},
+                {"symbol": "005935", "name": "삼성전자우", "market": "KOSPI"},
+            ],
         }
+        return {"ok": True, "data": {"results": table.get(query, [])}}
 
-    fake = FakeLLM(
-        [
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {"symbol": "005930", "qty": 1},
-                        "id": "call-1",
-                        "type": "tool_call",
-                    }
-                ],
-            ),
-        ]
-    )
-    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
-
-    graph = build_graph(
-        [create_order_draft],
-        router=order_router,
-        order_guardrail=guardrail_for(
-            OrderIntent(
-                kind="CREATE",
-                origin_utterance="삼성전자 1주를 1000원에 매수해줘",
-                stock="삼성전자",
-                side="BUY",
-                quantity=1,
-                order_type="LIMIT",
-                price=1000,
-            )
-        ),
-    )
-    result = await graph.ainvoke(
-        {
-            "messages": [HumanMessage(content="삼성전자 1주를 1000원에 매수해줘")],
-            "iteration": 0,
-            "approval": None,
-        },
-        context=request_context(),
-    )
-
-    assert result["approval"].approval_id == "approval-1"
-    assert result["approval"].order_type == "LIMIT"
-    assert result["messages"][-1].text == (
-        "삼성전자 1주를 1,000원 지정가로 매수하는 주문을 준비했습니다. "
-        "내용을 확인한 뒤 승인해 주세요."
-    )
-    assert len(fake.calls) == 1
+    return search_stock
 
 
-async def test_failed_order_draft_returns_to_agent_without_confirmation(monkeypatch):
-    @tool
-    def create_order_draft(symbol: str, qty: int) -> dict:
-        """주문 승인안을 만든다."""
-        return {
-            "ok": False,
-            "error": {
-                "code": "INSUFFICIENT_FUNDS",
-                "message": "주문 가능 금액이 부족합니다.",
-            },
-        }
-
-    fake = FakeLLM(
-        [
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {"symbol": "005930", "qty": 10},
-                        "id": "call-failed-order",
-                        "type": "tool_call",
-                    }
-                ],
-            ),
-            AIMessage(content="주문 가능 금액이 부족합니다."),
-        ]
-    )
-    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
-
-    graph = build_graph(
-        [create_order_draft],
-        router=order_router,
-        order_guardrail=guardrail_for(
-            OrderIntent(
-                kind="CREATE",
-                origin_utterance="삼성전자 10주 매수해줘",
-                stock="삼성전자",
-                side="BUY",
-                quantity=10,
-                order_type="MARKET",
-            )
-        ),
-    )
-    result = await graph.ainvoke(
-        {
-            "messages": [HumanMessage(content="삼성전자 10주 매수해줘")],
-            "iteration": 0,
-            "approval": None,
-        },
-        context=request_context(),
-    )
-
-    assert result.get("approval") is None
-    assert result["messages"][-1].text == "주문 가능 금액이 부족합니다."
-    assert len(fake.calls) == 2
-
-
-async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeypatch):
-    captured_args = None
+def draft_tool(captured: dict | None = None, *, approval_id: str = "approval-1"):
+    """인자를 기록하는 create_order_draft 대역."""
 
     @tool
     def create_order_draft(
@@ -586,85 +684,219 @@ async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeyp
         origin_utterance: str = "",
     ) -> dict:
         """주문 승인안을 만든다."""
-        nonlocal captured_args
-        captured_args = {
-            "symbol": symbol,
-            "side": side,
-            "qty": qty,
-            "full_sell": full_sell,
-            "order_type": order_type,
-            "price": price,
-            "origin_utterance": origin_utterance,
-        }
+        if captured is not None:
+            captured.update(
+                {
+                    "symbol": symbol,
+                    "side": side,
+                    "qty": qty,
+                    "full_sell": full_sell,
+                    "order_type": order_type,
+                    "price": price,
+                    "origin_utterance": origin_utterance,
+                }
+            )
         return {
             "ok": True,
             "data": {
-                "approvalId": "approval-full-sell",
+                "approvalId": approval_id,
                 "env": "demo",
                 "symbol": symbol,
                 "name": "삼성전자",
                 "side": side,
-                # 실제 수량은 MCP가 sellableQty로 확정한다.
-                "qty": 8,
+                "qty": qty if qty is not None else 3,
                 "orderType": order_type,
                 "price": price,
-                "estimatedAmount": 8000,
-                "isFullSell": full_sell,
+                "estimatedAmount": 1000,
                 "expiresAt": "2026-09-07T12:03:00+09:00",
-                "warnings": ["보유 종목 전량(8주)을 매도합니다."],
             },
         }
 
-    utterance = "삼성전자 보유분 다 1000원 지정가로 팔아줘"
-    fake = FakeLLM(
-        [
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "create_order_draft",
-                        "args": {
-                            "symbol": "005930",
-                            "side": "SELL",
-                            "full_sell": True,
-                            "order_type": "LIMIT",
-                            "price": 1000,
-                            "origin_utterance": utterance,
-                        },
-                        "id": "call-full-sell",
-                        "type": "tool_call",
-                    }
-                ],
-            ),
-        ]
-    )
-    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+    return create_order_draft
 
+
+async def run_order_graph(monkeypatch, intent, tools, utterance=None):
+    """agent LLM 없이 주문 그래프를 끝까지 실행한다."""
+    forbid_agent_llm(monkeypatch)
+    text = utterance or intent.origin_utterance
     graph = build_graph(
-        [create_order_draft],
+        tools,
         router=order_router,
-        order_guardrail=guardrail_for(
-            OrderIntent(
-                kind="CREATE",
-                origin_utterance=utterance,
-                stock="삼성전자",
-                side="SELL",
-                quantity="ALL",
-                order_type="LIMIT",
-                price=1000,
-            )
-        ),
+        order_guardrail=guardrail_for(intent),
     )
-    result = await graph.ainvoke(
-        {
-            "messages": [HumanMessage(content=utterance)],
-            "iteration": 0,
-            "approval": None,
-        },
+    return await graph.ainvoke(
+        {"messages": [HumanMessage(content=text)], "iteration": 0, "approval": None},
         context=request_context(),
     )
 
-    assert captured_args == {
+
+async def test_create_order_resolves_stock_and_drafts_without_any_agent_llm(monkeypatch):
+    searched: list[str] = []
+    captured: dict = {}
+    utterance = "삼성전자 1주를 1000원에 매수해줘"
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance=utterance,
+            stock="삼성전자",
+            side="BUY",
+            quantity=1,
+            order_type="LIMIT",
+            price=1000,
+        ),
+        [order_search_tool(searched), draft_tool(captured)],
+    )
+
+    # 종목 확정과 승인안 생성 모두 코드가 하므로 agent LLM은 한 번도 호출되지 않는다.
+    assert searched == ["삼성전자"]
+    assert captured == {
+        "symbol": "005930",
+        "side": "BUY",
+        "qty": 1,
+        "full_sell": False,
+        "order_type": "LIMIT",
+        "price": 1000,
+        "origin_utterance": utterance,
+    }
+    assert result["approval"].approval_id == "approval-1"
+    assert result["messages"][-1].text == (
+        "삼성전자 1주를 1,000원 지정가로 매수하는 주문을 준비했습니다. "
+        "내용을 확인한 뒤 승인해 주세요."
+    )
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_user_supplied_symbol_skips_the_search_call(monkeypatch):
+    searched: list[str] = []
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance="005930 1주 시장가로 사줘",
+            symbol="005930",
+            side="BUY",
+            quantity=1,
+            order_type="MARKET",
+        ),
+        [order_search_tool(searched), draft_tool(approval_id="approval-symbol")],
+    )
+
+    assert searched == []
+    assert result["approval"].approval_id == "approval-symbol"
+    assert result["order_resolved_stock"].source == "USER_SYMBOL"
+
+
+async def test_ambiguous_stock_asks_the_user_instead_of_drafting(monkeypatch):
+    captured: dict = {}
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance="삼성 1주 시장가로 사줘",
+            stock="삼성",
+            side="BUY",
+            quantity=1,
+            order_type="MARKET",
+        ),
+        [order_search_tool(), draft_tool(captured)],
+    )
+
+    reply = result["messages"][-1].text
+    # 임의로 하나를 고르면 요청하지 않은 종목을 주문하게 된다.
+    assert captured == {}
+    assert result.get("approval") is None
+    assert result["order_identification_status"] == "AMBIGUOUS"
+    assert "어느 종목으로 주문할지" in reply
+    assert "- 삼성전자(005930)" in reply
+    assert "- 삼성전자우(005935)" in reply
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_unknown_stock_name_is_reported_without_drafting(monkeypatch):
+    captured: dict = {}
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance="없는종목 1주 시장가로 사줘",
+            stock="없는종목",
+            side="BUY",
+            quantity=1,
+            order_type="MARKET",
+        ),
+        [order_search_tool(), draft_tool(captured)],
+    )
+
+    assert captured == {}
+    assert result["order_identification_status"] == "NOT_FOUND"
+    assert "일치하는 종목을 찾지 못했습니다" in result["messages"][-1].text
+    assert result.get("approval") is None
+
+
+async def test_failed_order_draft_reports_the_tool_error_without_an_agent_llm(monkeypatch):
+    @tool
+    def create_order_draft(
+        symbol: str,
+        side: Literal["BUY", "SELL"],
+        qty: int | None = None,
+        full_sell: bool = False,
+        order_type: Literal["LIMIT", "MARKET"] = "LIMIT",
+        price: int | None = None,
+        origin_utterance: str = "",
+    ) -> dict:
+        """주문 승인안을 만든다."""
+        return {
+            "ok": False,
+            "error": {
+                "code": "INSUFFICIENT_FUNDS",
+                "message": "주문 가능 금액이 부족합니다.",
+            },
+        }
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance="삼성전자 10주 매수해줘",
+            stock="삼성전자",
+            side="BUY",
+            quantity=10,
+            order_type="MARKET",
+        ),
+        [order_search_tool(), create_order_draft],
+    )
+
+    assert result.get("approval") is None
+    # MCP가 만든 안전한 문구를 LLM 재호출 없이 그대로 전달한다.
+    assert result["messages"][-1].text == "주문 가능 금액이 부족합니다."
+    assert_tool_calls_are_answered(result["messages"])
+
+
+async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeypatch):
+    captured: dict = {}
+    utterance = "삼성전자 전량 1000원에 매도해줘"
+
+    result = await run_order_graph(
+        monkeypatch,
+        OrderIntent(
+            kind="CREATE",
+            origin_utterance=utterance,
+            stock="삼성전자",
+            side="SELL",
+            quantity="ALL",
+            order_type="LIMIT",
+            price=1000,
+        ),
+        [order_search_tool(), draft_tool(captured, approval_id="approval-full-sell")],
+    )
+
+    # 매도 수량은 Tool이 sellableQty로 확정하므로 qty를 보내지 않는다.
+    assert captured == {
         "symbol": "005930",
         "side": "SELL",
         "qty": None,
@@ -673,18 +905,8 @@ async def test_full_sell_uses_flag_without_all_qty_and_captures_approval(monkeyp
         "price": 1000,
         "origin_utterance": utterance,
     }
-    assert result["approval"].qty == 8
-    assert result["approval"].is_full_sell is True
-    assert result["approval"].warnings == ["보유 종목 전량(8주)을 매도합니다."]
-    assert result["messages"][-1].text == (
-        "보유 중인 삼성전자 8주를 1,000원 지정가로 전량 매도하는 주문을 "
-        "준비했습니다. 내용을 확인한 뒤 승인해 주세요."
-    )
-    assert len(fake.calls) == 1
-    system_prompt = fake.calls[0][0].text
-    assert 'side="SELL", full_sell=true' in system_prompt
-    assert 'qty="ALL"은 유효한 Tool 인자가 아닙니다.' in system_prompt
-    assert "전량 매수는 지원하지 않으므로" in system_prompt
+    assert result["approval"].approval_id == "approval-full-sell"
+    assert_tool_calls_are_answered(result["messages"])
 
 
 async def test_order_agent_binds_tools_for_structured_intent(monkeypatch):

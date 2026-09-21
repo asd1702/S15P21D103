@@ -11,14 +11,22 @@ from mcp.types import CallToolResult, TextContent
 from app.clients.mcp import (
     FEATURE_TOOL_NAMES,
     ORDER_INTENT_TOOL_NAMES,
-    PORTFOLIO_INTENT_TOOL_NAMES,
+    PORTFOLIO_INTENT_TOOL_NAME,
     REQUIRED_TOOL_NAMES,
+    STOCK_ANALYSIS_DATA_TOOL_NAMES,
+    STOCK_IDENTIFICATION_TOOL_NAMES,
+    STOCK_QUOTE_TOOL_NAMES,
+    STOCK_TREND_OPINION_TOOL_NAMES,
     MCPContextError,
     MCPToolContractError,
     MCPUnavailableError,
     inject_context_headers,
     tools_by_feature,
     tools_for_order_intent,
+    tools_for_stock_analysis_data,
+    tools_for_stock_identification,
+    tools_for_stock_quote,
+    tools_for_stock_trend_opinion,
     validate_tool_contract,
 )
 from app.graph.state import PortfolioIntentKind, RequestContext
@@ -66,26 +74,74 @@ def test_order_tools_are_limited_by_intent(intent_kind, expected_names):
     selected = tools_for_order_intent(tools, intent_kind)
 
     assert {tool.name for tool in selected} == expected_names
-    if intent_kind != "CREATE" and intent_kind is not None:
+    if intent_kind is not None:
+        # 승인안 Tool은 결정적 주문 경로만 호출한다. Agent에는 어떤 Intent에서도
+        # 바인딩하지 않는다.
         assert "create_order_draft" not in {tool.name for tool in selected}
 
 
 @pytest.mark.parametrize(
-    ("intent_kind", "expected_names"),
+    ("intent_kind", "expected_name"),
     [
-        ("BALANCE", frozenset({"get_account_balance"})),
-        ("HOLDINGS", frozenset({"get_holdings"})),
-        ("ANALYSIS", frozenset({"analyze_portfolio"})),
-        ("UNKNOWN", frozenset()),
+        ("BALANCE", "get_account_balance"),
+        ("HOLDINGS", "get_holdings"),
+        ("ANALYSIS", "analyze_portfolio"),
+        # UNKNOWN은 계좌 전체를 불필요하게 조회하지 않도록 Tool을 두지 않는다.
+        ("UNKNOWN", None),
     ],
 )
-def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_names):
-    assert PORTFOLIO_INTENT_TOOL_NAMES[intent_kind] == expected_names
-    assert expected_names <= FEATURE_TOOL_NAMES["portfolio"]
+def test_portfolio_intent_maps_to_single_portfolio_tool(intent_kind, expected_name):
+    assert PORTFOLIO_INTENT_TOOL_NAME[intent_kind] == expected_name
+    if expected_name is not None:
+        assert expected_name in FEATURE_TOOL_NAMES["portfolio"]
 
 
 def test_every_portfolio_intent_kind_has_tool_mapping():
-    assert set(PORTFOLIO_INTENT_TOOL_NAMES) == set(get_args(PortfolioIntentKind))
+    assert set(PORTFOLIO_INTENT_TOOL_NAME) == set(get_args(PortfolioIntentKind))
+
+
+def test_stock_identification_binds_only_search_stock():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_identification(tools)
+
+    assert {tool.name for tool in selected} == STOCK_IDENTIFICATION_TOOL_NAMES
+    assert STOCK_IDENTIFICATION_TOOL_NAMES == frozenset({"search_stock"})
+
+
+def test_stock_quote_stage_binds_only_get_stock_quote():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_quote(tools)
+
+    assert {tool.name for tool in selected} == STOCK_QUOTE_TOOL_NAMES
+    assert STOCK_QUOTE_TOOL_NAMES == frozenset({"get_stock_quote"})
+
+
+def test_stock_trend_opinion_stage_binds_only_required_tools():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_trend_opinion(tools)
+
+    assert {tool.name for tool in selected} == STOCK_TREND_OPINION_TOOL_NAMES
+    assert STOCK_TREND_OPINION_TOOL_NAMES == frozenset(
+        {"get_price_history", "get_investment_opinion"}
+    )
+
+
+def test_stock_analysis_data_stage_excludes_search_and_other_feature_tools():
+    tools = [fake_tool(name) for name in sorted(REQUIRED_TOOL_NAMES)]
+
+    selected = tools_for_stock_analysis_data(tools)
+    selected_names = {tool.name for tool in selected}
+
+    assert selected_names == STOCK_ANALYSIS_DATA_TOOL_NAMES
+    assert selected_names == {
+        "get_stock_quote",
+        "get_price_history",
+        "get_investment_opinion",
+    }
+    assert "search_stock" not in selected_names
 
 
 async def test_runtime_context_is_injected_as_headers():

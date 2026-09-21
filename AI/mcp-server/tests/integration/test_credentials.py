@@ -74,7 +74,8 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
 
     async with await psycopg.AsyncConnection.connect(settings.database_url) as w:
         await w.execute("TRUNCATE accounts, users, ibs RESTART IDENTITY CASCADE")
-        await w.execute("INSERT INTO ibs (ib_name) VALUES ('한국투자')")
+        # V2 부터 ib_code NOT NULL. 기본값이 없어 빠뜨리면 여기서 죽는다.
+        await w.execute("INSERT INTO ibs (ib_name, ib_code) VALUES ('한국투자', 'KIS')")
         await w.execute(
             "INSERT INTO users (provider, provider_user_id, user_name, created_at, updated_at)"
             " VALUES ('kakao','it-1','테스터', now(), now())"
@@ -96,11 +97,12 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
             key_id=VECTORS["key_id"],
             crypto_version=1,
         )
-        await w.execute(
+        cur = await w.execute(
             "INSERT INTO accounts (user_id, ib_id, trading_environment, account_product_code,"
             " encrypted_app_key, encrypted_secret_key, encrypted_account_number,"
             " encryption_format_version, encryption_key_id, created_at, updated_at)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), now())",
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), now())"
+            " RETURNING account_id",
             (
                 user_id,
                 ib_id,
@@ -113,17 +115,22 @@ async def wired(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]
                 meta.key_id,
             ),
         )
+        row = await cur.fetchone()
+        assert row is not None
+        account_id = row[0]
         await w.commit()
 
     r = token_store._redis()
     # 💰 두 env 키를 **미리** 지운다. 로컬 개발용 시더(infra/seed_credentials.py)가
     # 같은 키 공간에 실전 토큰을 심어 두는데, 그게 남아 있으면 아래 테스트가
     # "real 에는 토큰이 없다"는 전제를 잃는다. 테스트가 환경에 따라 갈리면 안 된다.
-    token_keys = [token_store.token_key(env, user_id) for env in ("real", "demo")]
+    token_keys = [
+        token_store.token_key(env, user_id, account_id) for env in ("real", "demo")
+    ]
     await r.delete(*token_keys, token_store.KILLSWITCH_KEY)
-    await r.set(token_store.token_key("demo", user_id), "TEST-ACCESS-TOKEN", ex=60)
+    await r.set(token_store.token_key("demo", user_id, account_id), "TEST-ACCESS-TOKEN", ex=60)
 
-    yield {"user_id": user_id, "ib_id": ib_id, "meta": meta}
+    yield {"user_id": user_id, "ib_id": ib_id, "account_id": account_id, "meta": meta}
 
     await r.delete(*token_keys, token_store.KILLSWITCH_KEY)
     async with await psycopg.AsyncConnection.connect(settings.database_url) as w:
@@ -214,7 +221,9 @@ async def test_앱_커넥션으로는_쓰기가_안_된다(wired: dict) -> None:
 
 async def test_토큰이_없으면_AUTH_EXPIRED(wired: dict) -> None:
     """Java 가 갱신 후 1회 재시도한다. MCP 는 발급할 수 없다."""
-    await token_store._redis().delete(token_store.token_key("demo", wired["user_id"]))
+    await token_store._redis().delete(
+        token_store.token_key("demo", wired["user_id"], wired["account_id"])
+    )
     with pytest.raises(ToolError) as e:
         await load_credentials(ctx(wired["user_id"]))
     assert e.value.code is ErrorCode.AUTH_EXPIRED
@@ -227,10 +236,13 @@ async def test_토큰_키는_환경별로_갈린다(wired: dict) -> None:
     메시지에 찍는다. `assert token is None` 이 실패하면 **실제 토큰이 터미널·CI
     로그에 통째로 남는다.** 한 번 실제로 그렇게 샜다. bool 로 좁혀서 단정한다.
     """
-    assert token_store.token_key("real", 1) != token_store.token_key("demo", 1)
+    assert token_store.token_key("real", 1, 1) != token_store.token_key("demo", 1, 1)
+    # 💰 BE 확정 형식과 글자 단위로 같아야 한다. 다르면 모든 조회가 MISS 다.
+    assert token_store.token_key("real", 7, 3) == "kis:token:real:7:3"
 
-    has_real = await token_store.get_access_token("real", wired["user_id"]) is not None
-    has_demo = await token_store.get_access_token("demo", wired["user_id"]) is not None
+    uid, aid = wired["user_id"], wired["account_id"]
+    has_real = await token_store.get_access_token("real", uid, aid) is not None
+    has_demo = await token_store.get_access_token("demo", uid, aid) is not None
     assert has_real is False, "real 키에 토큰이 있다. 시더가 심은 게 남아 있는가?"
     assert has_demo is True
 

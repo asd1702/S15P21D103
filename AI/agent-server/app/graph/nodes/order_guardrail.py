@@ -14,7 +14,12 @@ ORDER_INTENT_PROMPT = """사용자의 최신 주문 관련 요청을 구조화�
 - MODIFY: 주문 정정 요청
 - UNKNOWN: 위 분류를 확정할 수 없는 주문 관련 요청
 이전 대화가 있어야 이해되는 후속 발화는 대화 맥락을 반영하세요.
+ORDERABLE로 시작한 대화라도 사용자가 이어서 주문을 진행하겠다고 밝히면 CREATE로 분류하세요.
+"응", "사줘", "그걸로 진행해줘", "시장가로 해줘" 같은 동의·진행 표현이 여기에 해당합니다.
+앞선 대화에서 이미 말한 종목, 방향, 수량은 후속 발화에서도 그대로 유지하세요.
 사용자가 직접 말하지 않은 종목, 방향, 수량, 주문유형, 가격은 추측하지 말고 null로 두세요.
+symbol에는 6자리 숫자 종목코드만 넣으세요. 종목명은 stock에 넣고, 종목코드를 모르면
+symbol은 null로 두세요.
 전량·모두·다·보유분 전체·ALL은 quantity="ALL"로 보존하세요.
 지정가는 LIMIT, 시장가는 MARKET으로 표기하세요."""
 
@@ -25,6 +30,18 @@ _SLOT_LABELS: dict[OrderSlot, str] = {
     "order_type": "주문 유형(지정가·시장가)",
     "price": "지정가 가격",
 }
+
+# 주문 유형은 사용자가 용어를 모를 수 있어 선택지의 뜻을 함께 알려준다. 지정가를 고르면
+# 가격이 곧바로 필요하므로 한 번에 물어 왕복을 줄인다.
+ORDER_TYPE_QUESTION = (
+    "지금 가격으로 바로 체결되는 시장가와, 원하는 가격을 직접 정하는 지정가 중 "
+    "어느 쪽으로 할까요? 지정가라면 가격도 함께 말씀해 주세요."
+)
+ORDER_TYPE_HINT = (
+    "시장가는 지금 가격으로 바로 체결되고, 지정가는 원하는 가격을 직접 정합니다."
+)
+LIMIT_PRICE_QUESTION = "지정가로 주문할 가격을 원 단위로 말씀해 주세요."
+ORDER_INTENT_REQUIRED_REPLY = "주문 요청을 확인하지 못했습니다. 주문 내용을 다시 말씀해 주세요."
 
 UNSUPPORTED_FULL_BUY_REPLY = (
     "전량 매수는 지원하지 않습니다. 매수할 수량을 주 단위로 지정해 주세요."
@@ -76,7 +93,7 @@ def render_order_guardrail_reply(state: GraphState) -> str:
     """차단 이유를 사용자가 다음 행동을 알 수 있는 문구로 바꾼다."""
     intent = state.get("order_intent")
     if intent is None:
-        return "주문 요청을 확인하지 못했습니다. 주문 내용을 다시 말씀해 주세요."
+        return ORDER_INTENT_REQUIRED_REPLY
     if intent.kind == "CANCEL":
         return UNSUPPORTED_CANCEL_REPLY
     if intent.kind == "MODIFY":
@@ -85,10 +102,16 @@ def render_order_guardrail_reply(state: GraphState) -> str:
         return UNSUPPORTED_FULL_BUY_REPLY
 
     missing = state.get("order_missing_slots", ())
-    if missing:
-        labels = ", ".join(_SLOT_LABELS[slot] for slot in missing)
-        return f"주문을 준비하려면 다음 정보를 말씀해 주세요: {labels}."
-    return "주문 요청을 확인하지 못했습니다. 주문 내용을 다시 말씀해 주세요."
+    if not missing:
+        return ORDER_INTENT_REQUIRED_REPLY
+    # 남은 값이 주문 유형뿐이면 용어를 설명하며 묻고, 가격뿐이면 가격만 묻는다.
+    if missing == ("order_type",):
+        return ORDER_TYPE_QUESTION
+    if missing == ("price",):
+        return LIMIT_PRICE_QUESTION
+    labels = ", ".join(_SLOT_LABELS[slot] for slot in missing)
+    reply = f"주문을 준비하려면 다음 정보를 말씀해 주세요: {labels}."
+    return f"{reply} {ORDER_TYPE_HINT}" if "order_type" in missing else reply
 
 
 def _conversation_messages(state: GraphState) -> list[HumanMessage | AIMessage]:
