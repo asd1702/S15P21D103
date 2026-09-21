@@ -6,7 +6,9 @@ from pydantic import ValidationError
 from app.graph.state import GraphState, StockAnalysisAspect, StockAnalysisIntent
 
 
-@pytest.mark.parametrize("aspect", ["QUOTE_BASIC", "TREND", "OPINION"])
+@pytest.mark.parametrize(
+    "aspect", ["QUOTE_PRICE", "QUOTE_BASIC", "TREND", "OPINION"]
+)
 def test_stock_analysis_intent_accepts_supported_aspects(
     aspect: StockAnalysisAspect,
 ) -> None:

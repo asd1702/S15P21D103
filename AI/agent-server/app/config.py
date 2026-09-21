@@ -6,6 +6,7 @@
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,6 +40,23 @@ class Settings(BaseSettings):
     # (AI_MCP_Tool명세_v1.0 §8 미결 3 - 09-03 확정)
     agent_timeout_seconds: float = 15.0
     mcp_timeout_seconds: float = 8.0
+
+    # --- Kafka 워커 (python_ai_worker_spec_v0.1) ---
+    # Java 가 ai.chat.request 에 요청을 넣고, 우리는 ai.chat.events 로 진행·결과를 보낸다.
+    # 토픽·그룹 이름은 BE `AiKafkaTopics`·`AiKafkaConsumerConfig` 와 글자 단위로 같아야 한다.
+    kafka_bootstrap_servers: str = "127.0.0.1:9092"
+    kafka_request_topic: str = "ai.chat.request"
+    kafka_events_topic: str = "ai.chat.events"
+    kafka_consumer_group: str = "ai-chat-workers"
+    # 한 워커가 동시에 처리할 요청 수. LLM 동시 호출 한도와 같아야 한다 — 기본값(무제한)이면
+    # 백로그를 한 번에 집어삼켜 GMS 크레딧이 폭발한다.
+    kafka_max_poll_records: int = 1
+    # 워커 프로세스의 k8s probe 용 HTTP 포트. 컨슈머와 같은 프로세스에서 뜬다.
+    worker_health_port: int = 8002
+
+    # 💰 워커가 MCP 에 보내는 X-Env. 2026-09-20 결정 — Java 요청에 env 가 없어 real 로 고정한다.
+    # 모의투자(demo) 사용자를 받으려면 Java 가 payload 에 env 를 실어야 하고 그때 이 값을 뺀다.
+    worker_env: Literal["real", "demo"] = "real"
 
 
 @lru_cache

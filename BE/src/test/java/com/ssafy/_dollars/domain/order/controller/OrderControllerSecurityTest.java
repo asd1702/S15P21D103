@@ -1,0 +1,154 @@
+package com.ssafy._dollars.domain.order.controller;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
+import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
+import com.ssafy._dollars.domain.order.service.OrderExecutionService;
+import com.ssafy._dollars.domain.user.entity.Role;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+class OrderControllerSecurityTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtProvider jwtProvider;
+
+    @Value("${jwt.secret}")
+    private String jwtSecret;
+
+    @MockitoBean
+    private OrderApprovalService orderApprovalService;
+
+    @MockitoBean
+    private OrderExecutionService orderExecutionService;
+
+    @Test
+    void missingJwtReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService);
+    }
+
+    @Test
+    void invalidJwtReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer invalid-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService);
+    }
+
+    @Test
+    void expiredAccessTokenReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer " + expiredAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService);
+    }
+
+    @Test
+    void refreshTokenCannotApproveOrder() throws Exception {
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer " + jwtProvider.createRefreshToken(42L))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService);
+    }
+
+    @Test
+    void validAccessTokenUsesJwtSubjectAndReturnsApprovedState() throws Exception {
+        given(orderApprovalService.approve(42L, "approval-1"))
+                .willReturn(null);
+        given(orderExecutionService.execute(42L, "approval-1"))
+                .willReturn(executionResponse());
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer "
+                                + jwtProvider.createAccessToken(42L, Role.USER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.approvalId").value("approval-1"))
+                .andExpect(jsonPath("$.data.status").value("SUBMITTED"));
+
+        verify(orderApprovalService).approve(eq(42L), eq("approval-1"));
+    }
+
+    @Test
+    void bodyUserIdCannotOverrideJwtSubject() throws Exception {
+        given(orderApprovalService.approve(42L, "approval-1"))
+                .willReturn(null);
+        given(orderExecutionService.execute(42L, "approval-1"))
+                .willReturn(executionResponse());
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer "
+                                + jwtProvider.createAccessToken(42L, Role.USER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalId\":\"approval-1\",\"userId\":999}"))
+                .andExpect(status().isOk());
+
+        verify(orderApprovalService).approve(eq(42L), eq("approval-1"));
+    }
+
+    private OrderExecutionResponse executionResponse() {
+        return new OrderExecutionResponse(
+                "approval-1",
+                "execution-1",
+                com.ssafy._dollars.domain.order.entity.OrderExecutionStatus.SUBMITTED,
+                "broker-order-1",
+                null
+        );
+    }
+
+    private String expiredAccessToken() {
+        byte[] secret = jwtSecret.getBytes(StandardCharsets.UTF_8);
+        Date issuedAt = new Date(System.currentTimeMillis() - 120_000);
+        Date expiration = new Date(System.currentTimeMillis() - 60_000);
+        return Jwts.builder()
+                .subject("42")
+                .id("expired-order-approval-test")
+                .claim("role", "USER")
+                .claim("type", "access")
+                .issuedAt(issuedAt)
+                .expiration(expiration)
+                .signWith(Keys.hmacShaKeyFor(secret))
+                .compact();
+    }
+}

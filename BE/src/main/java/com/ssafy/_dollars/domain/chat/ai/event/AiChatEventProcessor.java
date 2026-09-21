@@ -18,6 +18,10 @@ import com.ssafy._dollars.domain.chat.repository.AiJobEventRepository;
 import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
+import com.ssafy._dollars.global.exception.BusinessException;
+import com.ssafy._dollars.global.response.ErrorCode;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +40,8 @@ public class AiChatEventProcessor {
     private final ObjectMapper objectMapper;
     private final com.fasterxml.jackson.databind.ObjectMapper hibernateJsonMapper;
     private final Clock clock;
+    private final AiChatEventParser eventParser;
+    private final OrderApprovalService orderApprovalService;
 
     @Transactional
     public AiEventProcessingResult process(AiChatEventEnvelope event) {
@@ -65,7 +71,7 @@ public class AiChatEventProcessor {
         LocalDateTime now = LocalDateTime.now(clock);
         aiJobEventRepository.save(toAiJobEvent(event, now));
 
-        AiEventProcessingResult result = applyBusinessEffect(event, job, now);
+        AiEventProcessingResult result = applyBusinessEffect(event, chat, job, now);
         AiChatNotification notification = result == AiEventProcessingResult.APPLIED
                 ? buildNotification(event, chat, job)
                 : null;
@@ -111,6 +117,7 @@ public class AiChatEventProcessor {
 
     private AiEventProcessingResult applyBusinessEffect(
             AiChatEventEnvelope event,
+            Chat chat,
             AiJob job,
             LocalDateTime now
     ) {
@@ -118,11 +125,13 @@ public class AiChatEventProcessor {
             if (!job.isActive()) {
                 return AiEventProcessingResult.LATE_RECORDED;
             }
+            java.util.Optional<OrderApprovalCommand> approvalCommand = eventParser.parseApproval(event.payload());
             Message assistantMessage = messageRepository.save(Message.builder()
                     .chatId(event.chatId())
                     .role(MessageRole.ASSISTANT)
                     .content(requiredText(event.payload(), "finalAnswer"))
                     .build());
+            approvalCommand.ifPresent(command -> saveApproval(chat, event, assistantMessage, command));
             job.complete(assistantMessage.getId(), now);
             return AiEventProcessingResult.APPLIED;
         }
@@ -144,6 +153,31 @@ public class AiChatEventProcessor {
             job.touch(now);
         }
         return AiEventProcessingResult.APPLIED;
+    }
+
+    private void saveApproval(
+            Chat chat,
+            AiChatEventEnvelope event,
+            Message assistantMessage,
+            OrderApprovalCommand command
+    ) {
+        try {
+            orderApprovalService.save(
+                    chat.getUserId(),
+                    event.chatId(),
+                    assistantMessage.getId(),
+                    command
+            );
+        } catch (BusinessException exception) {
+            // Invalid approval business input is deterministic and must not
+            // become a retrying poison Kafka record. Database/service failures
+            // retain their original retry semantics.
+            if (exception.getErrorCode() == ErrorCode.INVALID_INPUT
+                    || exception.getErrorCode() == ErrorCode.ORDER_APPROVAL_CONFLICT) {
+                throw new AiEventContractException("approval payload is invalid", exception);
+            }
+            throw exception;
+        }
     }
 
     private AiJobEvent toAiJobEvent(AiChatEventEnvelope event, LocalDateTime recordedAt) {

@@ -47,6 +47,35 @@ class AiChatEventParserTest {
     }
 
     @Test
+    void parsesOptionalApprovalAndIgnoresAdditiveFields() {
+        AiChatEventEnvelope event = parser.parse("100", envelope("AI_JOB_COMPLETED", approvalPayload()));
+
+        assertThat(parser.parseApproval(event.payload())).isPresent()
+                .get()
+                .extracting(command -> command.approvalId())
+                .isEqualTo("approval-001");
+    }
+
+    @Test
+    void completionWithoutApprovalRemainsValid() {
+        AiChatEventEnvelope event = parser.parse("100", envelope("AI_JOB_COMPLETED", "{\"finalAnswer\":\"일반 답변\"}"));
+
+        assertThat(parser.parseApproval(event.payload())).isEmpty();
+    }
+
+    @Test
+    void rejectsNullNonObjectAndMalformedApproval() {
+        assertContractFailure("100", envelope("AI_JOB_COMPLETED", "{\"finalAnswer\":\"답변\",\"approval\":null}"));
+        assertContractFailure("100", envelope("AI_JOB_COMPLETED", "{\"finalAnswer\":\"답변\",\"approval\":\"invalid\"}"));
+        assertContractFailure("100", envelope("AI_JOB_COMPLETED", "{\"finalAnswer\":\"답변\",\"approval\":{" +
+                "\"env\":\"real\"}}"));
+        assertContractFailure("100", envelope("AI_JOB_COMPLETED", "{\"finalAnswer\":\"답변\",\"approval\":{" +
+                "\"approvalId\":\"a\",\"env\":\"real\",\"symbol\":\"012800\",\"side\":\"BUY\"," +
+                "\"qty\":\"one\",\"orderType\":\"LIMIT\",\"estimatedAmount\":1," +
+                "\"expiresAt\":\"2026-09-20T11:33:00+09:00\"}}"));
+    }
+
+    @Test
     void rejectsMalformedAndInvalidEnvelope() {
         assertContractFailure("100", "not-json");
         assertContractFailure("100", envelopeWithout("eventId"));
@@ -96,5 +125,14 @@ class AiChatEventParserTest {
             return value.replace("\"eventVersion\":1", "\"eventVersion\":" + replacement);
         }
         return value.replace("\"sequenceNo\":1", "\"sequenceNo\":" + replacement);
+    }
+
+    private static String approvalPayload() {
+        return "{\"finalAnswer\":\"승인 요청\",\"approval\":{" +
+                "\"approvalId\":\"approval-001\",\"env\":\"real\",\"symbol\":\"012800\"," +
+                "\"name\":\"대창\",\"side\":\"BUY\",\"qty\":1,\"orderType\":\"LIMIT\"," +
+                "\"price\":1187,\"estimatedAmount\":1187,\"isEstimate\":false," +
+                "\"expiresAt\":\"2026-09-20T11:33:00+09:00\",\"warnings\":[]," +
+                "\"futureField\":\"ignored\"}}";
     }
 }

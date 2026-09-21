@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # --- 동작 모드 ---
     # mock: KIS를 호출하지 않고 픽스처로 응답한다. 검증 로직은 그대로 동작.
     mcp_mode: Literal["mock", "live"] = "mock"
+    # 종목마스터를 KIS CDN 에서 다시 받는 주기(일). live 기동 직후 한 번 + 이 주기마다.
+    # 0 이면 안 받고 커밋된 스냅샷만 쓴다. 신규 상장은 주 단위로 반영되면 충분하다.
+    stock_master_refresh_days: int = 7
 
     # --- KIS ---
     kis_base_url: str = "https://openapi.koreainvestment.com:9443"

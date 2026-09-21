@@ -33,7 +33,10 @@ cleanup() {
     done
   done
   if [[ -n "${WORK_DIR}" ]]; then
-    rm -f -- "${WORK_DIR}/agent.secret.env" "${WORK_DIR}/mcp.secret.env" "${WORK_DIR}/mcp.comments-only.secret.env" "${WORK_DIR}/empty.secret.env" "${WORK_DIR}"/*.yaml "${WORK_DIR}"/*.log
+    rm -f -- "${WORK_DIR}/agent.secret.env" "${WORK_DIR}/mcp.secret.env" \
+      "${WORK_DIR}/mcp.comments-only.secret.env" \
+      "${WORK_DIR}/mcp.render-only.config.env" "${WORK_DIR}/empty.secret.env" \
+      "${WORK_DIR}"/*.yaml "${WORK_DIR}"/*.log
     rmdir "${WORK_DIR}" 2>/dev/null || true
   fi
 }
@@ -56,26 +59,33 @@ printf '%s\n' \
   'REDIS_URL=redis://:AI_PRE_DEPLOY_TEST_MCP_SECRET_5721@redis.invalid:6379/0' \
   'APPKEY_ENC_KEY_V1=AI_PRE_DEPLOY_TEST_MCP_SECRET_5721' \
   > "${WORK_DIR}/mcp.secret.env"
-printf '%s\n' '# mock mode intentionally has no runtime secrets' \
+printf '%s\n' '# render-only fixture intentionally has no runtime secrets' \
   > "${WORK_DIR}/mcp.comments-only.secret.env"
+sed 's/^MCP_MODE=live$/MCP_MODE=mock/' \
+  "${REPO_ROOT}/k3s/mcp-server/env/prod.config.env" \
+  > "${WORK_DIR}/mcp.render-only.config.env"
+grep -Fqx 'MCP_MODE=mock' "${WORK_DIR}/mcp.render-only.config.env" || \
+  fail "Unable to create the render-only MCP mock config fixture."
 touch "${WORK_DIR}/empty.secret.env"
 chmod 600 "${WORK_DIR}/agent.secret.env" "${WORK_DIR}/mcp.secret.env" \
-  "${WORK_DIR}/mcp.comments-only.secret.env"
+  "${WORK_DIR}/mcp.comments-only.secret.env" \
+  "${WORK_DIR}/mcp.render-only.config.env"
 
 assert_render() {
   local service="$1"
   local profile="$2"
   local output="$3"
   local expected_replicas="$4"
+  local expected_mcp_mode="${5:-live}"
 
   kubectl kustomize "${REPO_ROOT}/k3s/${service}/overlays/${profile}" > "${output}"
-  python3 - "${output}" "${service}" "${expected_replicas}" <<'PY'
+  python3 - "${output}" "${service}" "${expected_replicas}" "${expected_mcp_mode}" <<'PY'
 import sys
 from pathlib import Path
 
 import yaml
 
-path, service, expected_replicas = sys.argv[1:]
+path, service, expected_replicas, expected_mcp_mode = sys.argv[1:]
 documents = [item for item in yaml.safe_load_all(Path(path).read_text()) if item]
 expected = {
     "agent-server": ("saddallar-agent-config", "saddallar-agent-secret", "agent-server"),
@@ -114,8 +124,20 @@ if service == "agent-server":
     mcp_url = config.get("data", {}).get("MCP_SERVER_URL")
     if mcp_url != "http://mcp-server:8000/mcp" or "127.0.0.1" in mcp_url or "localhost" in mcp_url:
         raise AssertionError("Agent MCP endpoint is not the internal Service DNS endpoint.")
-if service == "mcp-server" and config.get("data", {}).get("MCP_MODE") != "mock":
-    raise AssertionError("MCP first-runtime mode drifted from mock.")
+if service == "mcp-server":
+    expected_mcp_policy = {
+        "MCP_MODE": expected_mcp_mode,
+        "TRADING_ENABLED": "false",
+        "DEV_MODE": "false",
+    }
+    actual_mcp_policy = {
+        key: config.get("data", {}).get(key)
+        for key in expected_mcp_policy
+    }
+    if actual_mcp_policy != expected_mcp_policy:
+        raise AssertionError(
+            f"MCP production policy drifted: {actual_mcp_policy!r}"
+        )
 PY
 }
 
@@ -159,11 +181,12 @@ materialize_comments_only_mcp() {
   local profile="low-cost"
   local key="mcp-server:${profile}"
   local source="${WORK_DIR}/mcp.comments-only.secret.env"
+  local config="${WORK_DIR}/mcp.render-only.config.env"
   local generated="$(generated_dir mcp-server "${profile}")"
   local log_file="${WORK_DIR}/mcp-comments-only.log"
   local rendered="${WORK_DIR}/mcp-comments-only.yaml"
 
-  if ! MCP_PROD_SECRET_ENV="${source}" \
+  if ! AI_RUNTIME_CONFIG_ENV_FILE="${config}" MCP_PROD_SECRET_ENV="${source}" \
     bash "${SCRIPT_DIR}/materialize-ai-runtime-inputs.sh" mcp-server "${profile}" >"${log_file}" 2>&1; then
     fail "Comments-only MCP secret materialization failed."
   fi
@@ -172,10 +195,10 @@ materialize_comments_only_mcp() {
     fail "Comments-only MCP generated secret input is missing."
   cmp -s "${source}" "${generated}/prod.secret.env" || \
     fail "Comments-only MCP secret input was not byte-preserved."
-  grep -Fq '# mock mode intentionally has no runtime secrets' "${log_file}" && \
+  grep -Fq '# render-only fixture intentionally has no runtime secrets' "${log_file}" && \
     fail "Comments-only MCP secret content leaked to materializer output."
 
-  assert_render mcp-server "${profile}" "${rendered}" 1
+  assert_render mcp-server "${profile}" "${rendered}" 1 mock
   python3 - "${rendered}" <<'PY'
 import sys
 from pathlib import Path

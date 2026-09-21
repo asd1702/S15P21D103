@@ -1,5 +1,6 @@
 package com.ssafy._dollars.domain.auth.service;
 
+import com.ssafy._dollars.domain.account.service.AccountService;
 import com.ssafy._dollars.domain.auth.client.GoogleOAuthClient;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleTokenResponse;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleUserInfo;
@@ -41,6 +42,8 @@ class AuthServiceTest {
     JwtProvider jwtProvider;
     @Mock
     RefreshTokenRepository refreshTokenRepository;   // 없으면 @InjectMocks 가 null 을 넣어 issueRefreshToken 에서 NPE
+    @Mock
+    AccountService accountService;
 
     @InjectMocks
     AuthService authService;
@@ -64,6 +67,7 @@ class AuthServiceTest {
         given(userRepository.findByProviderAndProviderUserId(Provider.GOOGLE, "sub-1"))
                 .willReturn(Optional.empty());
         given(userRepository.save(any(User.class))).willAnswer(inv -> withId(inv.getArgument(0), 1L));
+        given(accountService.isConnected(1L)).willReturn(false);
 
         LoginResult result = authService.loginWithGoogle(CODE);
 
@@ -73,6 +77,9 @@ class AuthServiceTest {
         assertThat(result.user().getName()).isEqualTo("아무개");
         assertThat(result.user().getProviderUserId()).isEqualTo("sub-1");
         assertThat(result.user().getRole()).isEqualTo(Role.USER);
+        assertThat(result.accountConnected()).isFalse();
+        assertThat(result.toResponse().user().isAccountConnected()).isFalse();
+        then(accountService).should().isConnected(1L);
     }
 
     @Test
@@ -84,12 +91,15 @@ class AuthServiceTest {
         given(googleOAuthClient.getUserInfo("google-access")).willReturn(info);
         given(userRepository.findByProviderAndProviderUserId(Provider.GOOGLE, "sub-1"))
                 .willReturn(Optional.of(existing));
+        given(accountService.isConnected(7L)).willReturn(true);
 
         LoginResult result = authService.loginWithGoogle(CODE);
 
         then(userRepository).should(never()).save(any());
         then(jwtProvider).should().createAccessToken(7L, Role.USER);
         assertThat(result.user().getName()).isEqualTo("기존이름");   // 구글 이름으로 덮어쓰지 않음
+        assertThat(result.accountConnected()).isTrue();
+        assertThat(result.toResponse().user().isAccountConnected()).isTrue();
     }
 
     @Test

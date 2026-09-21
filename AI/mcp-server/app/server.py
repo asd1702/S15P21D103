@@ -12,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app import __version__
-from app.clients import db, kis, token_store
+from app.clients import db, kis, master, token_store
 from app.config import settings
 
 INSTRUCTIONS = """\
@@ -43,9 +43,13 @@ async def lifespan(_: MCPServer) -> AsyncIterator[None]:
     """
     if settings.mcp_mode == "live":
         await db.open_pool()
+    # 종목마스터 갱신은 기동을 막지 않는다. 커밋된 스냅샷으로 먼저 뜨고, 받아지면 바꿔 끼운다.
+    refresh_task = master.start_refresh(settings)
     try:
         yield
     finally:
+        if refresh_task is not None:
+            refresh_task.cancel()
         # 셋 다 만들어지지 않았으면 아무 일도 하지 않는다. KIS HTTP 커넥션은
         # 재사용을 위해 모듈 수준에 살아 있으므로 여기서 닫아 준다.
         await kis.close_http()
@@ -73,5 +77,7 @@ async def health(request: Request) -> JSONResponse:
             "mode": settings.mcp_mode,
             "trading_enabled": settings.trading_enabled,
             "tools": len(await mcp.list_tools()),
+            # snapshot(커밋 파일) · kis(CDN 갱신됨) · mock(파일 없음). mock 이면 검색이 거의 안 된다
+            "stock_master": master.source(),
         }
     )

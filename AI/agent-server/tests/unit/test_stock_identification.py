@@ -85,10 +85,13 @@ def test_missing_slots_match_required_identification_values(
 
 
 def test_intent_prompt_describes_supported_aspects_and_forbids_symbol_guessing() -> None:
+    assert "QUOTE_PRICE" in STOCK_ANALYSIS_INTENT_PROMPT
     assert "QUOTE_BASIC" in STOCK_ANALYSIS_INTENT_PROMPT
     assert "TREND" in STOCK_ANALYSIS_INTENT_PROMPT
     assert "OPINION" in STOCK_ANALYSIS_INTENT_PROMPT
     assert "종목코드를 추측하지 마세요" in STOCK_ANALYSIS_INTENT_PROMPT
+    assert "가격만 물으면" in STOCK_ANALYSIS_INTENT_PROMPT
+    assert "매수를 고민" in STOCK_ANALYSIS_INTENT_PROMPT
 
 
 async def test_intent_node_pins_origin_and_requests_search_for_stock_name() -> None:
@@ -175,7 +178,7 @@ async def test_intent_node_accepts_dictionary_output_and_clears_old_identity() -
         {
             "origin_utterance": "무시될 문장",
             "stock": "SK하이닉스",
-            "aspects": ["QUOTE_BASIC"],
+            "aspects": ["QUOTE_PRICE"],
         }
     )
     state: GraphState = {
@@ -190,6 +193,7 @@ async def test_intent_node_accepts_dictionary_output_and_clears_old_identity() -
     extracted_intent = update["stock_analysis_intent"]
     assert extracted_intent is not None
     assert extracted_intent.stock == "SK하이닉스"
+    assert extracted_intent.aspects == ("QUOTE_PRICE",)
     assert extracted_intent.origin_utterance == "SK하이닉스 현재가"
     assert update["stock_search_candidates"] == ()
     assert update["stock_identification_error"] is None
