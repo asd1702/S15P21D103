@@ -15,7 +15,7 @@ export default function MyPageMobile() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
     account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
-    dialog, setDialog, logout, isLoggingOut,
+    dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
   const { showToast } = useToast();
 
@@ -171,6 +171,9 @@ export default function MyPageMobile() {
           onClose={() => setDialog(null)}
           onLogout={logout}
           isLoggingOut={isLoggingOut}
+          onWithdraw={withdraw}
+          isWithdrawing={isWithdrawing}
+          withdrawError={withdrawError}
         />
       )}
     </div>

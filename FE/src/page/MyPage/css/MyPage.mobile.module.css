@@ -246,3 +246,30 @@
 .sheetDangerButton { color: white; background: #d9434a; }
 .sheetPrimaryButton:disabled, .sheetGhostButton:disabled { opacity: 0.55; }
 .sheetPrimaryButton:active, .sheetGhostButton:active, .sheetDangerButton:active, .sheetPrimaryLink:active { transform: scale(0.98); }
+
+/* ---------- 회원 탈퇴 확인 ---------- */
+
+/* label 전체가 터치 영역이다 — 17px 짜리 체크박스만 겨냥하게 두면 손가락으로 못 누른다. */
+.confirmCheck {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-height: var(--tap-target);
+  margin: 4px 0 14px;
+  padding: 13px 14px;
+  border: 1px solid #ff6b6b33;
+  border-radius: 13px;
+  background: #ff4d4f0f;
+  color: #ffd2d3;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+
+.confirmCheck input {
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  margin: 1px 0 0;
+  accent-color: #d9434a;
+}

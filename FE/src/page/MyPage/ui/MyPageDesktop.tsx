@@ -10,7 +10,7 @@ export default function MyPageDesktop() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
     account, accountStatus, accountError, balance, isBalanceLoading, balanceError, retryAccount,
-    dialog, setDialog, logout, isLoggingOut,
+    dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
 
   const signedRate = (rate: number) => `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`;
@@ -127,7 +127,17 @@ export default function MyPageDesktop() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog && dialog !== "profile" && <MyPageDialog kind={dialog} onClose={() => setDialog(null)} onLogout={logout} isLoggingOut={isLoggingOut} />}
+      {dialog && dialog !== "profile" && (
+        <MyPageDialog
+          kind={dialog}
+          onClose={() => setDialog(null)}
+          onLogout={logout}
+          isLoggingOut={isLoggingOut}
+          onWithdraw={withdraw}
+          isWithdrawing={isWithdrawing}
+          withdrawError={withdrawError}
+        />
+      )}
     </div>
   );
 }
