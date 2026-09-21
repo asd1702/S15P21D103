@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ChevronRight,
@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   User,
+  X,
 } from "lucide-react";
 import logo from "../../../../assets/logo.svg";
 import type { ChatRoom } from "../../api/chatApi";
@@ -88,6 +89,36 @@ export default function ChatSidebar({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
   const recentSectionRef = useRef<HTMLElement>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const keyword = query.trim().toLowerCase();
+  const visibleRooms = useMemo(() => {
+    if (!keyword) {
+      return rooms;
+    }
+    return rooms.filter((room) => room.chatTitle.toLowerCase().includes(keyword));
+  }, [rooms, keyword]);
+
+  const toggleSearch = () => {
+    if (isSearchOpen) {
+      closeSearch();
+      return;
+    }
+    setIsSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
+  const closeSearch = () => {
+    setIsSearchOpen(false);
+    setQuery("");
+  };
+
+  const clearQuery = () => {
+    setQuery("");
+    searchInputRef.current?.focus();
+  };
 
   const sentinelRef = useInfiniteScroll({
     hasNext,
@@ -131,7 +162,13 @@ export default function ChatSidebar({
         </div>
 
         <div className={style.headerActions}>
-          <button type="button" className={style.iconButton} aria-label="대화 검색">
+          <button
+            type="button"
+            className={style.iconButton}
+            aria-label={isSearchOpen ? "검색 닫기" : "대화 검색"}
+            aria-expanded={isSearchOpen}
+            onClick={toggleSearch}
+          >
             <Search size={18} />
           </button>
           <button
@@ -149,6 +186,36 @@ export default function ChatSidebar({
         <Plus size={18} />
         새 대화
       </button>
+
+      {isSearchOpen && (
+        <div className={style.searchField}>
+          <Search size={16} aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className={style.searchInput}
+            value={query}
+            placeholder="대화 검색"
+            aria-label="대화 검색"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                closeSearch();
+              }
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              className={style.searchClear}
+              aria-label="검색어 지우기"
+              onClick={clearQuery}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      )}
 
       <nav className={style.section} aria-label="빠른 시작">
         <p className={style.sectionLabel}>빠른 시작</p>
@@ -186,12 +253,14 @@ export default function ChatSidebar({
               다시 시도
             </button>
           </div>
-        ) : rooms.length === 0 ? (
-          <p className={style.emptyState}>아직 대화가 없어요.</p>
+        ) : visibleRooms.length === 0 ? (
+          <p className={style.emptyState}>
+            {keyword ? "검색 결과가 없어요." : "아직 대화가 없어요."}
+          </p>
         ) : (
           <>
             <ul className={style.list}>
-              {rooms.map((room) => (
+              {visibleRooms.map((room) => (
                 <ChatRoomItem
                   key={room.chatId}
                   room={room}
