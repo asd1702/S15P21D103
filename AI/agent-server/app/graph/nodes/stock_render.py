@@ -97,12 +97,14 @@ def render_stock_quote(
     )
     status = "거래 정지" if quote.is_halted else "정상 거래"
     admin = "관리종목" if quote.is_admin_issue else "관리종목 아님"
-    lines = ["**현재 시세·기본정보**"]
+    # marketOpen 이 False 면 price 는 종가다. "현재가"라고 쓰면 사용자가 지금 값으로 오해한다.
+    closed = quote.market_open is False
+    lines = ["**현재 시세·기본정보**" + (" (장 마감 · 종가 기준)" if closed else "")]
     if market_sector:
         lines.append(f"- 시장·업종: {market_sector}")
     lines.extend(
         [
-            f"- 현재가: {_money(quote.price)} "
+            f"- {'종가' if closed else '현재가'}: {_money(quote.price)} "
             f"(전일 대비 {_signed_money(quote.change)}, {_rate(quote.change_rate, signed=True)})",
             f"- 시가·고가·저가·전일 종가: {_money(quote.open)} · {_money(quote.high)} · "
             f"{_money(quote.low)} · {_money(quote.prev_close)}",
@@ -126,9 +128,13 @@ def render_stock_quote(
 def render_stock_price(state: GraphState, quote: StockQuoteResult) -> str:
     """단순 현재가 요청에 필요한 값만 결정적으로 표시한다."""
     target = _target_label(state)
+    if quote.market_open is False:
+        head = f"{target}의 종가는 {_money(quote.price)}입니다. (장 마감)"
+    else:
+        head = f"{target}의 현재가는 {_money(quote.price)}입니다."
     return "\n".join(
         [
-            f"{target}의 현재가는 {_money(quote.price)}입니다.",
+            head,
             f"전일 대비 {_signed_money(quote.change)} "
             f"({_rate(quote.change_rate, signed=True)})입니다.",
             f"기준 시각: {_datetime(quote.as_of)}",
