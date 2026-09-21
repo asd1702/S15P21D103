@@ -1,5 +1,5 @@
 import type { FormEvent, KeyboardEvent } from "react";
-import { LoaderCircle, Mic, Plus, SendHorizontal } from "lucide-react";
+import { LoaderCircle, Plus, SendHorizontal } from "lucide-react";
 import style from "./ChatComposer.module.css";
 
 interface ChatComposerProps {
@@ -67,14 +67,6 @@ export default function ChatComposer({
         readOnly={isSubmitting}
         maxLength={maxLength}
       />
-      <button
-        type="button"
-        className={style.icon}
-        aria-label="음성 입력"
-        disabled={disabled}
-      >
-        <Mic size={22} />
-      </button>
       <button
         type="submit"
         className={style.send}
