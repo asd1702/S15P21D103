@@ -6,4 +6,3 @@ namespace: saddallar
 resources:
   - deployment.yaml
   - service.yaml
-  - configmap.yaml

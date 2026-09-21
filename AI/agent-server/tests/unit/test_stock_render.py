@@ -17,6 +17,7 @@ from app.graph.nodes.stock_render import (
 from app.graph.state import (
     GraphState,
     ResolvedStock,
+    StockAnalysisIntent,
     StockAnalysisNarrative,
     StockInvestmentOpinionResult,
     StockPriceHistoryResult,
@@ -161,6 +162,39 @@ def test_quote_renderer_does_not_replace_negative_change_with_absolute_value() -
     rendered = render_stock_quote(quote(change=-1200, changeRate=-1.6))
 
     assert "전일 대비 -1,200원, -1.6%" in rendered
+
+
+def test_price_only_request_renders_a_short_answer_without_analysis_sections() -> None:
+    state = resolved_state()
+    state.update(
+        {
+            "stock_analysis_intent": StockAnalysisIntent(
+                origin_utterance="삼성전자 주식을 살까 하는데 지금 가격 얼마야?",
+                stock="삼성전자",
+                aspects=("QUOTE_PRICE",),
+            ),
+            "stock_quote_result": quote(),
+            "stock_analysis_narrative": narrative(),
+        }
+    )
+
+    rendered = render_stock_analysis(state)
+
+    assert rendered == (
+        "삼성전자(005930)의 현재가는 75,000원입니다.\n"
+        "전일 대비 +1,000원 (+1.35%)입니다.\n"
+        "기준 시각: 2026-09-16 10:00 KST"
+    )
+    for omitted in (
+        "종목 분석",
+        "PER",
+        "거래량",
+        "정성 설명",
+        "유의사항",
+        "추세",
+        "증권사 의견",
+    ):
+        assert omitted not in rendered
 
 
 def test_history_renderer_uses_server_summary_without_recalculation() -> None:

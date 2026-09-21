@@ -33,7 +33,9 @@ spec:
 
           envFrom:
             - configMapRef:
-                name: agent-server-config
+                name: saddallar-agent-config
+            - secretRef:
+                name: saddallar-agent-secret
 
           resources:
             requests:

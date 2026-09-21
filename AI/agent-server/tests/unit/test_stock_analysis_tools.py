@@ -134,6 +134,7 @@ def test_opinion_call_rejects_incomplete_or_unrelated_state(state: GraphState) -
 @pytest.mark.parametrize(
     ("aspects", "expected_names"),
     [
+        (("QUOTE_PRICE",), ["get_stock_quote"]),
         (("QUOTE_BASIC",), ["get_stock_quote"]),
         (("TREND",), ["get_price_history"]),
         (("OPINION",), ["get_investment_opinion"]),

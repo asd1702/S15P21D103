@@ -55,13 +55,13 @@ mcp-build:
 
 mcp-deploy:
   extends:
-    - .k8s-deploy
+    - .runtime-bash-deploy
 
   needs:
     - mcp-build
     - database-migrate
 
-  resource_group: mcp-server
+  resource_group: runtime-deploy
 
   variables:
     ECR_REPOSITORY: "4dollar/mcp-server"
@@ -96,52 +96,5 @@ mcp-deploy:
           exit 1
           ;;
       esac
-
-    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
-    - export DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
-
-    - |
-      case "$DEPLOY_PROFILE" in
-        low-cost|ha)
-          ;;
-        *)
-          echo "Invalid deploy profile: $DEPLOY_PROFILE" >&2
-          exit 1
-          ;;
-      esac
-
-    - export KUSTOMIZE_WORK_DIR=".kustomize-ci/mcp-server"
-    - export KUSTOMIZE_DIR="${KUSTOMIZE_WORK_DIR}/overlays/${DEPLOY_PROFILE}"
-
-    - echo "=== Deploying mcp-server ==="
-    - 'echo "Profile: $DEPLOY_PROFILE"'
-    - echo "$IMAGE"
-
-    - mkdir -p .kustomize-ci
-    - cp -R k3s/mcp-server "$KUSTOMIZE_WORK_DIR"
-    - cd "$KUSTOMIZE_DIR"
-    - kustomize edit set image "mcp-server=${IMAGE}"
-    - cd "$CI_PROJECT_DIR"
-
-    - |
-      echo "=== Rendering mcp-server manifests ==="
-      kustomize build "$KUSTOMIZE_DIR" > /tmp/mcp-server-rendered.yaml
-
-    - kubectl apply -f /tmp/mcp-server-rendered.yaml
-
-    - |
-      kubectl -n "$KUBE_NAMESPACE" rollout status \
-        deployment/mcp-server \
-        --timeout=180s
-
-    - |
-      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment mcp-server \
-        -o jsonpath='{.spec.template.spec.containers[0].image}')"
-
-      echo "Expected image: $IMAGE"
-      echo "Actual image:   $ACTUAL_IMAGE"
-
-      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
-        echo "mcp-server image verification failed" >&2
-        exit 1
-      fi
+    - chmod +x k3s/runtime/scripts/deploy-ai-runtime.sh
+    - SERVICE_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}" ./k3s/runtime/scripts/deploy-ai-runtime.sh mcp-server

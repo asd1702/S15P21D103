@@ -75,6 +75,7 @@ account:
       maximum-size: ${KIS_COORDINATION_POOL_MAX_SIZE:3}
       minimum-idle: ${KIS_COORDINATION_POOL_MIN_IDLE:0}
       connection-timeout: ${KIS_COORDINATION_POOL_CONNECTION_TIMEOUT:1s}
+    operation-wait-duration: ${KIS_COORDINATION_OPERATION_WAIT_DURATION:2s}
   token-refresh:
     lock-wait-duration: ${TOKEN_REFRESH_LOCK_WAIT_DURATION:2s}
     poll-interval: ${TOKEN_REFRESH_POLL_INTERVAL:100ms}

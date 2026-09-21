@@ -61,12 +61,12 @@ def quote_state(
             StockAnalysisIntent(
                 origin_utterance="005930 현재가 알려줘",
                 symbol="005930",
-                aspects=("QUOTE_BASIC",),
+                aspects=("QUOTE_PRICE",),
             ),
             (),
         ),
     ],
-    ids=["search-result", "explicit-symbol"],
+    ids=["detailed-search-result", "price-only-explicit-symbol"],
 )
 def test_quote_call_accepts_both_verified_identity_sources(
     resolved_stock: ResolvedStock,

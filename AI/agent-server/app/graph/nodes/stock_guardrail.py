@@ -28,6 +28,7 @@ INVALID_TOOL_RESULT_MESSAGE = "종목 분석 결과 형식을 확인할 수 없�
 MISSING_TOOL_RESULT_MESSAGE = "요청한 종목 분석 결과를 받지 못했습니다."
 
 _ASPECT_TO_TOOL: dict[str, StockAnalysisToolName] = {
+    "QUOTE_PRICE": "get_stock_quote",
     "QUOTE_BASIC": "get_stock_quote",
     "TREND": "get_price_history",
     "OPINION": "get_investment_opinion",

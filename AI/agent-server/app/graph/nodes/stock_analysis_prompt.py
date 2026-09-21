@@ -90,22 +90,26 @@ def build_stock_analysis_input(state: GraphState) -> str:
         if opinion is not None
         else {}
     )
+    requested = set(intent.aspects)
     payload = {
         "target": {"name": name, "market": market},
         "evidence": {
             "quote": {
+                "requested": bool({"QUOTE_PRICE", "QUOTE_BASIC"}.intersection(requested)),
                 "available": quote is not None,
                 "sector": quote.sector if quote is not None else None,
                 "is_halted": quote.is_halted if quote is not None else None,
                 "is_admin_issue": quote.is_admin_issue if quote is not None else None,
             },
             "trend": {
+                "requested": "TREND" in requested,
                 "available": history is not None,
                 "has_data": history.data_points > 0 if history is not None else False,
                 "trend": history.trend if history is not None else None,
                 "volume_trend": history.volume_trend if history is not None else None,
             },
             "opinion": {
+                "requested": "OPINION" in requested,
                 "available": opinion is not None,
                 "has_opinions": opinion.returned > 0 if opinion is not None else False,
                 "opinions": [

@@ -9,6 +9,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -28,10 +30,60 @@ public class UserKisOperationCoordinator {
 
     private final UserKisLockConnectionPool connectionPool;
     private final MeterRegistry meterRegistry;
+    private final Duration waitDuration;
 
-    public UserKisOperationCoordinator(UserKisLockConnectionPool connectionPool, MeterRegistry meterRegistry) {
+    @Autowired
+    public UserKisOperationCoordinator(
+            UserKisLockConnectionPool connectionPool,
+            MeterRegistry meterRegistry,
+            @Value("${account.coordination.operation-wait-duration:2s}") Duration waitDuration
+    ) {
         this.connectionPool = Objects.requireNonNull(connectionPool, "connectionPool must not be null");
         this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry must not be null");
+        if (waitDuration == null || waitDuration.isNegative()) {
+            throw new IllegalArgumentException("waitDuration must not be negative");
+        }
+        this.waitDuration = waitDuration;
+    }
+
+    public UserKisOperationCoordinator(UserKisLockConnectionPool connectionPool, MeterRegistry meterRegistry) {
+        this(connectionPool, meterRegistry, Duration.ofSeconds(2));
+    }
+
+    /**
+     * Runs a user operation after waiting for the session-level advisory lock.
+     * The existing tryExecute contract remains non-blocking for callers that
+     * intentionally want fail-fast contention semantics.
+     */
+    public <T> Optional<T> execute(Long userId, Supplier<T> operation) {
+        long deadline = System.nanoTime() + waitDuration.toNanos();
+        while (true) {
+            Optional<T> result = tryExecute(userId, operation);
+            if (result.isPresent()) {
+                return result;
+            }
+            if (System.nanoTime() >= deadline) {
+                return Optional.empty();
+            }
+            sleepBeforeRetry(deadline);
+        }
+    }
+
+    private void sleepBeforeRetry(long deadline) {
+        long remainingNanos = Math.max(0L, deadline - System.nanoTime());
+        long sleepMillis = Math.min(25L, Duration.ofNanos(remainingNanos).toMillis());
+        if (sleepMillis <= 0L) {
+            return;
+        }
+        try {
+            Thread.sleep(sleepMillis);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new UserKisCoordinationException(
+                    UserKisCoordinationFailureReason.DATABASE_UNAVAILABLE,
+                    exception
+            );
+        }
     }
 
     public <T> Optional<T> tryExecute(Long userId, Supplier<T> operation) {
