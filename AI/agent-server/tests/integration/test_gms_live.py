@@ -181,6 +181,8 @@ async def test_full_news_turn_fits_timeout_budget() -> None:
         ("삼성전자 100주 매수해줘", "order"),
         ("내 보유 종목 보여줘", "portfolio"),
         ("삼성전자 현재가 얼마야?", "stock_analysis"),
+        ("PER이 뭐야?", "finance_education"),
+        ("알고리즘 공부할 건데 BFS를 파이썬으로 알려줘", "unsupported"),
     ],
 )
 async def test_router_separates_news_from_other_features(utterance: str, expected: str) -> None:
