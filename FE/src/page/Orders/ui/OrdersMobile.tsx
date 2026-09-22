@@ -13,6 +13,7 @@ import DateRangePicker from "../components/DateRangePicker/DateRangePicker";
 import { defaultRange, PERIOD_OPTIONS, rangeLabel } from "../orderPeriod";
 import { useOrderHistory } from "../hooks/useOrderHistory";
 import style from "../css/Orders.mobile.module.css";
+import { parseServerTime } from "../../../utils/serverTime";
 
 
 const FILTERS: { value: OrderHistoryFilter; label: string }[] = [
@@ -33,7 +34,7 @@ const STATUS_LABEL: Record<OrderHistoryStatus, string> = {
 const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
 
 const formatDateTime = (value: string) =>
-  new Date(value).toLocaleString("ko-KR", {
+  parseServerTime(value).toLocaleString("ko-KR", {
     month: "short",
     day: "numeric",
     hour: "2-digit",

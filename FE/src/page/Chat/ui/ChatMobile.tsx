@@ -21,6 +21,7 @@ import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import style from "../css/Chat.mobile.module.css";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
+import { parseServerTime } from "../../../utils/serverTime";
 
 /** 시장 요약을 여는 질문. 지수 API 가 없어 사달라에게 직접 물어보는 쪽으로 잇는다. */
 const MARKET_QUESTION = "오늘 국내 시장 분위기 알려줘";
@@ -33,7 +34,7 @@ const SUGGESTIONS = [
 ];
 
 const formatDateLabel = (isoString: string) => {
-  const date = new Date(isoString);
+  const date = parseServerTime(isoString);
   const today = new Date();
 
   if (date.toDateString() === today.toDateString()) return "오늘";
@@ -49,7 +50,7 @@ const formatDateLabel = (isoString: string) => {
 };
 
 const isSameDay = (left: string, right: string) =>
-  new Date(left).toDateString() === new Date(right).toDateString();
+  parseServerTime(left).toDateString() === parseServerTime(right).toDateString();
 
 interface ChatMobileProps {
   initialDraft?: string;

@@ -20,6 +20,7 @@ import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
+import { parseServerTime } from "../../../utils/serverTime";
 
 const SUGGESTIONS = [
   "오늘 국내 시장 분위기 알려줘",
@@ -29,7 +30,7 @@ const SUGGESTIONS = [
 ];
 
 const formatDateLabel = (isoString: string) => {
-  const date = new Date(isoString);
+  const date = parseServerTime(isoString);
   const today = new Date();
 
   if (date.toDateString() === today.toDateString()) {
@@ -55,7 +56,7 @@ const formatDateLabel = (isoString: string) => {
 };
 
 const isSameDay = (left: string, right: string) =>
-  new Date(left).toDateString() === new Date(right).toDateString();
+  parseServerTime(left).toDateString() === parseServerTime(right).toDateString();
 
 interface ChatDesktopProps {
   initialDraft?: string;
