@@ -71,7 +71,6 @@ backend-deploy:
     - backend-build
     - database-migrate
     - runtime-validate
-    - redis-deploy
 
   resource_group: runtime-deploy
 
@@ -139,7 +138,6 @@ backend-config-deploy:
 
   needs:
     - runtime-validate
-    - redis-deploy
 
   resource_group: runtime-deploy
 

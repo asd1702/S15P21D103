@@ -84,8 +84,34 @@ def main():
     assert_rule(config_only_rule, when="on_success")
     assert deploy_rules["rules"].index(config_only_rule) == 0
 
+    redis_deploy_rules = runtime[".redis-deploy-rules"]
+    redis_config_only_rule = rule_with(redis_deploy_rules, "RUNTIME_CONFIG_ONLY")
+    assert_rule(redis_config_only_rule, when="on_success")
+    assert 'REDIS_CONFIG_ONLY == "true"' in redis_config_only_rule["if"]
+    assert redis_deploy_rules["rules"].index(redis_config_only_rule) == 0
+    redis_paths = {
+        "k3s/redis/**/*",
+        "k3s/runtime/overlays/**/*",
+        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
+        "k3s/runtime/scripts/deploy-redis-runtime.sh",
+        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
+        "k3s/runtime/scripts/sync-runtime-config.sh",
+        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        ".gitlab/runtime.yml",
+        ".gitlab/common.yml",
+        ".gitlab-ci.yml",
+        "k3s/ACTIVE_PROFILE",
+    }
+    redis_auto = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
+    assert_rule(redis_auto, when="on_success")
+    assert set(redis_auto["changes"]) == redis_paths
+    redis_manual = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
+    assert_rule(redis_manual, when="manual", allow_failure=False)
+    assert set(redis_manual["changes"]) == redis_paths
+    assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*"} & redis_paths
+
     redis = runtime["redis-deploy"]
-    assert ".runtime-deploy-rules" in redis["extends"]
+    assert ".redis-deploy-rules" in redis["extends"]
     assert redis["resource_group"] == "runtime-deploy"
     assert redis["needs"] == ["runtime-validate"]
 
@@ -101,12 +127,12 @@ def main():
         "backend-build",
         "database-migrate",
         "runtime-validate",
-        "redis-deploy",
     }
+    assert "redis-deploy" not in backend_deploy["needs"]
 
     config_deploy = backend["backend-config-deploy"]
     assert config_deploy["resource_group"] == "runtime-deploy"
-    assert config_deploy["needs"] == ["runtime-validate", "redis-deploy"]
+    assert config_deploy["needs"] == ["runtime-validate"]
     assert_rule(rule_with(config_deploy, "RUNTIME_CONFIG_ONLY"), when="on_success")
 
     # Every non-DB workload mutator shares the runtime lock and is explicitly
