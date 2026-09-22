@@ -4,6 +4,7 @@ import { AlertTriangle } from "lucide-react";
 import type { OrderApproval } from "../../api/chatApi";
 import type { OrderFailure } from "../../hooks/useChatMessages";
 import style from "./OrderApprovalCard.module.css";
+import { assertFreshDeadline, parseServerTime } from "../../../../utils/serverTime";
 
 const ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED";
 const ACCOUNT_LINK_PATH = "/company";
@@ -26,7 +27,16 @@ const remainingLabel = (milliseconds: number) => {
 };
 
 const useRemaining = (expiresAt: string, active: boolean) => {
-  const deadline = useMemo(() => new Date(expiresAt).getTime(), [expiresAt]);
+  /*
+   * 서버는 존 표시 없이 UTC 를 준다(utils/serverTime.ts 참고). 그대로 읽으면
+   * 9시간 과거가 되어 승인이 만들어지자마자 만료로 떨어진다 — 임시 보정이다.
+   */
+  const deadline = useMemo(() => {
+    const parsed = parseServerTime(expiresAt).getTime();
+    // 보정이 어긋나면 주문 기능이 통째로 죽는 자리라 개발 중에 티가 나게 둔다.
+    assertFreshDeadline("주문 승인 expiresAt", parsed);
+    return parsed;
+  }, [expiresAt]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {

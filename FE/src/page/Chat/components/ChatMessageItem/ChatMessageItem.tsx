@@ -8,6 +8,7 @@ import type {
 import MarkdownContent from "../MarkdownContent/MarkdownContent";
 import OrderApprovalCard from "../OrderApprovalCard/OrderApprovalCard";
 import style from "./ChatMessageItem.module.css";
+import { parseServerTime } from "../../../../utils/serverTime";
 
 interface ChatMessageItemProps {
   message: ConversationMessage;
@@ -81,7 +82,7 @@ function CopyAnswerButton({ text }: { text: string }) {
 }
 
 const formatTime = (isoString: string) =>
-  new Date(isoString).toLocaleTimeString("ko-KR", {
+  parseServerTime(isoString).toLocaleTimeString("ko-KR", {
     hour: "numeric",
     minute: "2-digit",
   });
