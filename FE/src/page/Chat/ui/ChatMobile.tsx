@@ -79,7 +79,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
     messages, isLoading: isMessagesLoading, error: messagesError, retry: retryMessages,
     hasOlder, isLoadingOlder, olderError, loadOlder,
     isSending, send, resend, isAwaitingReply, replyError, canRetryReply, retryReply,
-    submitOrder, submittingApprovalIds, rejectOrder, decliningApprovalIds, orderErrors,
+    submitOrder, submittingApprovalIds, rejectOrder, decliningApprovalIds, checkOrderStatus, checkingApprovalIds, orderErrors,
   } = useChatMessages(activeChatId);
 
   const messagesRef = useConversationScroll(activeChatId, messages, isAwaitingReply);
@@ -303,6 +303,11 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
                       }
                       onConfirmOrder={submitOrder}
                       onDeclineOrder={rejectOrder}
+                      isCheckingOrder={
+                        message.approval !== null &&
+                        checkingApprovalIds.has(message.approval.approvalId)
+                      }
+                      onCheckOrder={checkOrderStatus}
                     />
                   </Fragment>
                 ))}

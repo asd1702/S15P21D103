@@ -6,6 +6,7 @@ import {
   confirmOrder,
   declineOrder,
   getChatMessages,
+  getOrderStatus,
   sendChatMessage,
   type ApprovalStatus,
   type ChatMessage,
@@ -17,12 +18,14 @@ import {
   parseOrderUpdate,
   toApprovalStatus,
 } from "../api/chatEvents";
+import { failureMessageFor } from "../api/orderFailure";
 
 const LOAD_FAILED_MESSAGE = "대화를 불러오지 못했어요.";
 const LOAD_OLDER_FAILED_MESSAGE = "이전 대화를 불러오지 못했어요.";
 const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 확인해주세요.";
 const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해주세요.";
 const REPLY_TIMEOUT_MS = 60000;
+const CHECK_FAILED_MESSAGE = "체결 여부를 확인하지 못했어요. 잠시 후 다시 시도해주세요.";
 const DECLINE_FAILED_MESSAGE = "주문을 거절하지 못했어요. 잠시 후 다시 시도해주세요.";
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
@@ -42,24 +45,6 @@ const EXECUTION_TO_APPROVAL: Record<OrderExecutionStatus, ApprovalStatus> = {
   SUBMITTED: "SUBMITTED",
   REJECTED: "REJECTED",
   UNKNOWN: "UNKNOWN",
-};
-
-/** 서버 failureCode → 사용자 문구. 목록에 없는 코드는 증권사 메시지 코드 원문이다. */
-const FAILURE_MESSAGE: Record<string, string> = {
-  TOKEN_ACQUISITION_FAILED: "증권사 인증에 실패했어요. 계좌 연결을 확인해 주세요.",
-  ACCOUNT_NOT_AVAILABLE: "계좌 정보가 변경돼 주문을 보내지 못했어요.",
-  ORDER_COORDINATION_UNAVAILABLE: "다른 주문이 처리 중이에요. 잠시 후 다시 시도해 주세요.",
-  INVALID_ENVIRONMENT: "거래 환경 설정이 올바르지 않아요.",
-  KIS_ORDER_REJECTED: "증권사가 주문을 거부했어요.",
-  KIS_ORDER_AMBIGUOUS: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
-  KIS_ORDER_EMPTY_RESPONSE: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
-  KIS_ORDER_MISSING_ORDER_ID: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
-};
-
-const failureMessageFor = (code: string | null): string | null => {
-  if (!code) return null;
-  // 모르는 코드는 증권사가 준 원문이라 그대로 보여 주면 문의할 때 쓸 수 있다.
-  return FAILURE_MESSAGE[code] ?? `증권사가 주문을 거부했어요. (${code})`;
 };
 
 export interface OrderFailure {
@@ -155,6 +140,9 @@ export const useChatMessages = (activeChatId: number | null) => {
     ReadonlySet<string>
   >(() => new Set());
   const [decliningApprovalIds, setDecliningApprovalIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [checkingApprovalIds, setCheckingApprovalIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
   const [orderErrors, setOrderErrors] = useState<Record<string, OrderFailure>>(
@@ -343,6 +331,54 @@ export const useChatMessages = (activeChatId: number | null) => {
         });
     },
     [applyApproval, conversations, decliningApprovalIds, submittingApprovalIds],
+  );
+
+  const checkOrderStatus = useCallback(
+    (approvalId: string) => {
+      if (checkingApprovalIds.has(approvalId)) {
+        return;
+      }
+
+      const target = Object.values(conversations)
+        .flatMap((conversation) => conversation.messages)
+        .find((message) => message.approval?.approvalId === approvalId);
+
+      if (target === undefined) {
+        return;
+      }
+
+      setCheckingApprovalIds((prev) => new Set(prev).add(approvalId));
+
+      getOrderStatus(approvalId)
+        .then((result) => {
+          applyApproval(target.chatId, target.messageId, (approval) => ({
+            ...approval,
+            status: toApprovalStatus(result.status),
+            orderId: result.orderId ?? approval.orderId,
+            filledQty: result.filledQty,
+            filledPrice: result.filledPrice,
+            failureCode: result.failureCode,
+            reason: failureMessageFor(result.failureCode),
+          }));
+        })
+        .catch((caught: unknown) => {
+          console.error(caught);
+          const message =
+            caught instanceof Error && caught.message
+              ? caught.message
+              : CHECK_FAILED_MESSAGE;
+          const code = caught instanceof ApiError ? (caught.code ?? "") : "";
+          setOrderErrors((prev) => ({ ...prev, [approvalId]: { message, code } }));
+        })
+        .finally(() => {
+          setCheckingApprovalIds((prev) => {
+            const next = new Set(prev);
+            next.delete(approvalId);
+            return next;
+          });
+        });
+    },
+    [applyApproval, checkingApprovalIds, conversations],
   );
 
   const rejectOrder = useCallback(
@@ -653,6 +689,8 @@ export const useChatMessages = (activeChatId: number | null) => {
     submittingApprovalIds,
     rejectOrder,
     decliningApprovalIds,
+    checkOrderStatus,
+    checkingApprovalIds,
     orderErrors,
     isAwaitingReply: isAwaitingReply && !isReplyTimedOut && !isReplyFailed,
     replyError: isReplyFailed
