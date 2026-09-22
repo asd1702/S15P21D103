@@ -136,6 +136,8 @@ def main():
         "ACTUAL_CONFIG_NAME",
         "ACTUAL_BACKEND_SECRET_NAME",
         "ACTUAL_REDIS_SECRET_NAME",
+        "selected_service_monitor_count",
+        "servicemonitor.monitoring.coreos.com/saddallar-backend",
         "saddallar-db-app",
         "metadata.name",
         "cleanup_backend_runtime",

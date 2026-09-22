@@ -115,6 +115,7 @@ selected_config_count=0
 selected_secret_count=0
 selected_deployment_count=0
 selected_service_count=0
+selected_service_monitor_count=0
 selected_ingress_count=0
 EXPECTED_BACKEND_CONFIG_NAME=""
 EXPECTED_BACKEND_SECRET_NAME=""
@@ -136,6 +137,9 @@ while IFS= read -r resource; do
     service/backend-service|service.v1/backend-service)
       selected_service_count=$((selected_service_count + 1))
       ;;
+    servicemonitor.monitoring.coreos.com/saddallar-backend|servicemonitor/saddallar-backend)
+      selected_service_monitor_count=$((selected_service_monitor_count + 1))
+      ;;
     ingress.networking.k8s.io/backend-ingress|ingress/backend-ingress)
       selected_ingress_count=$((selected_ingress_count + 1))
       ;;
@@ -146,11 +150,12 @@ while IFS= read -r resource; do
   esac
 done <<< "${BACKEND_SELECTED_RESOURCES}"
 
-if [[ "${selected_count}" -ne 5 \
+if [[ "${selected_count}" -ne 6 \
   || "${selected_config_count}" -ne 1 \
   || "${selected_secret_count}" -ne 1 \
   || "${selected_deployment_count}" -ne 1 \
   || "${selected_service_count}" -ne 1 \
+  || "${selected_service_monitor_count}" -ne 1 \
   || "${selected_ingress_count}" -ne 1 ]]; then
   echo "Backend selector must select exactly the Backend-owned resource set." >&2
   exit 1
