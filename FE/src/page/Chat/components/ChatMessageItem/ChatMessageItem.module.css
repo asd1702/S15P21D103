@@ -89,13 +89,8 @@
 }
 
 .assistantContent {
-  margin: 0;
+  min-width: 0;
   padding-top: 2px;
-  font-size: var(--text-md);
-  line-height: var(--leading-relaxed);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--color-text-primary);
 }
 
 @media (max-width: 768px) {

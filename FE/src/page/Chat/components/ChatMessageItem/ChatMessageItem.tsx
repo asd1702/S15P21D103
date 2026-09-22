@@ -4,6 +4,7 @@ import type {
   ConversationMessage,
   OrderFailure,
 } from "../../hooks/useChatMessages";
+import MarkdownContent from "../MarkdownContent/MarkdownContent";
 import OrderApprovalCard from "../OrderApprovalCard/OrderApprovalCard";
 import style from "./ChatMessageItem.module.css";
 
@@ -33,7 +34,9 @@ export default function ChatMessageItem({
       <li className={style.assistant}>
         <img className={style.logo} src={logo} alt="" />
         <div className={style.assistantBody}>
-          <p className={style.assistantContent}>{message.content}</p>
+          <div className={style.assistantContent}>
+            <MarkdownContent content={message.content} />
+          </div>
           {message.approval !== null && onConfirmOrder !== undefined && (
             <OrderApprovalCard
               approval={message.approval}
