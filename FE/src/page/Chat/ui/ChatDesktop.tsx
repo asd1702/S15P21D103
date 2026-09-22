@@ -278,6 +278,12 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     clearError();
   };
 
+  const goToNewChat = () => {
+    if (activeChatId !== null) {
+      startNewChat();
+    }
+  };
+
   const submitNewChat = async () => {
     const message = draft.trim();
     const room = await createRoom(message);
@@ -336,6 +342,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
           onRetryRoomRename={retryRename}
           onSelectRoom={selectRoom}
           onNewChat={startNewChat}
+          onBrandClick={goToNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
           onLogout={logout}
           isLoggingOut={isLoggingOut}

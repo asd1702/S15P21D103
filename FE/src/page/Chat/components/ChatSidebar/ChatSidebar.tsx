@@ -47,6 +47,7 @@ interface ChatSidebarProps {
   onRetryRoomRename: (room: ChatRoom) => void;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
+  onBrandClick: () => void;
   onCollapse: () => void;
   onLogout: () => void;
   isLoggingOut: boolean;
@@ -77,6 +78,7 @@ export default function ChatSidebar({
   onRetryRoomRename,
   onSelectRoom,
   onNewChat,
+  onBrandClick,
   onCollapse,
   onLogout,
   isLoggingOut,
@@ -158,10 +160,15 @@ export default function ChatSidebar({
   return (
     <aside className={style.sidebar} style={{ width }}>
       <div className={style.header}>
-        <div className={style.brand}>
+        <button
+          type="button"
+          className={style.brand}
+          aria-label="새 대화로 이동"
+          onClick={onBrandClick}
+        >
           <img className={style.logo} src={logo} alt="" />
           <span className={style.brandName}>사달라</span>
-        </div>
+        </button>
 
         <div className={style.headerActions}>
           <button

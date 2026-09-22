@@ -362,10 +362,15 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
         header={
           <>
             <div className={style.drawerTop}>
-              <span className={style.drawerBrand}>
+              <button
+                type="button"
+                className={style.drawerBrand}
+                aria-label="새 대화로 이동"
+                onClick={activeChatId === null ? closeDrawer : startNewChat}
+              >
                 <img src={logo} alt="" />
                 사달라
-              </span>
+              </button>
               <button
                 type="button"
                 className={style.headerButton}
