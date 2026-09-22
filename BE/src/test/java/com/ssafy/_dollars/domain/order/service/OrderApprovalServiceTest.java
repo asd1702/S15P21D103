@@ -8,6 +8,7 @@ import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
+import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,11 +58,14 @@ class OrderApprovalServiceTest {
     @Mock
     OrderApprovalRepository orderApprovalRepository;
 
+    @Mock
+    OrderExecutionRepository orderExecutionRepository;
+
     private OrderApprovalService orderApprovalService;
 
     @BeforeEach
     void setUp() {
-        orderApprovalService = new OrderApprovalService(orderApprovalRepository, Clock.systemUTC());
+        orderApprovalService = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, Clock.systemUTC());
     }
 
     @Test
@@ -216,7 +220,7 @@ class OrderApprovalServiceTest {
     void calculatesExpiryTimeAfterTheApprovalRowLockLookup() {
         Clock clock = org.mockito.Mockito.mock(Clock.class);
         given(clock.instant()).willReturn(FIXED_CLOCK.instant());
-        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, clock);
+        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, clock);
         OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
         given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
                 .willReturn(Optional.of(approval));
@@ -424,7 +428,7 @@ class OrderApprovalServiceTest {
     }
 
     private OrderApprovalService serviceWithFixedClock() {
-        return new OrderApprovalService(orderApprovalRepository, FIXED_CLOCK);
+        return new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, FIXED_CLOCK);
     }
 
     private OrderApprovalCommand command(String orderType, Long price, String expiresAt) {
