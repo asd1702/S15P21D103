@@ -2,37 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import CursorBinaryBackground from "../components/CursorBinaryBackground";
 import HeroVideo from "../components/HeroVideo";
 import style from "../css/Main.module.css";
-import { useNavigate } from "react-router-dom";
+import {
+  DEMO_ORDER_AMOUNT,
+  DEMO_ORDER_QTY,
+  EXAMPLE_QUESTIONS,
+  MARKET_EXAMPLE_INDEX,
+  SAMSUNG_UNIT_PRICE,
+  formatWon,
+} from "../../../data/exampleQuestions";
 
-const examples = [
-  {
-    question: "삼성전자 차트 분석해줘",
-    category: "차트",
-    title: "삼성전자의 흐름을 살펴봤어요",
-    description:
-      "최근 가격 흐름과 거래량을 함께 확인하고, 투자 판단에 필요한 정보를 살펴보세요.",
-  },
-  {
-    question: "내 포트폴리오 위험도 알려줘",
-    category: "포트폴리오",
-    title: "내 투자를 한눈에 확인해요",
-    description:
-      "계좌 연결 후 보유 종목의 비중과 분산 정도를 바탕으로 포트폴리오를 확인할 수 있어요.",
-  },
-  {
-    question: "오늘 국내 시장 분위기 어때?",
-    category: "시장",
-    title: "오늘 시장은 이렇게 움직이고 있어요",
-    description: "반도체와 자동차 업종 중심으로 매수세가 이어지고 있어요.",
-  },
-  {
-    question: "삼성전자 5주 매수 준비해줘",
-    category: "주문",
-    title: "주문 전에 내용을 먼저 확인해요",
-    description:
-      "삼성전자 · 5주 매수 · 예상 361,500원. 실제 주문은 최종 확인 후에만 진행돼요.",
-  },
-];
+/** 주문 예시의 위치. 배열 순서가 바뀌어도 index 를 손으로 고치지 않도록 category 로 찾는다. */
+const ORDER_EXAMPLE_INDEX = EXAMPLE_QUESTIONS.findIndex((example) => example.category === "주문");
+import { useNavigate } from "react-router-dom";
 
 const faqs = [
   {
@@ -75,7 +56,7 @@ function Arrow() {
 export default function MainDesktop() {
   const pageRef = useRef<HTMLElement>(null);
   const demoRef = useRef<HTMLElement>(null);
-  const [activeExample, setActiveExample] = useState(2);
+  const [activeExample, setActiveExample] = useState(MARKET_EXAMPLE_INDEX);
   const [orderExpanded, setOrderExpanded] = useState(false);
   const navigate = useNavigate();
 
@@ -170,18 +151,19 @@ export default function MainDesktop() {
             aria-expanded={orderExpanded}
             aria-controls="order-preview"
           >
-            <span>삼성전자 최근 흐름 분석하고 5주 매수 준비해줘</span>
+            <span>{EXAMPLE_QUESTIONS[ORDER_EXAMPLE_INDEX].question}</span>
             <span className={style.arrow}>
               <Arrow />
             </span>
           </button>
           <div className={style.stockSummary}>
             <strong>삼성전자</strong>
-            <strong>72,300원</strong>
+            <strong>{formatWon(SAMSUNG_UNIT_PRICE)}</strong>
             <strong className={style.accent}>+1.82%</strong>
           </div>
           <p className={style.stockDetail}>
-            상승 추세 <span>·</span> 5주 매수 <span>·</span> 예상 361,500원
+            상승 추세 <span>·</span> {DEMO_ORDER_QTY}주 매수 <span>·</span> 예상{" "}
+            {formatWon(DEMO_ORDER_AMOUNT)}
           </p>
           <button
             type="button"
@@ -197,9 +179,9 @@ export default function MainDesktop() {
             hidden={!orderExpanded}
             className={style.orderPreview}
           >
-            <strong>삼성전자 5주 매수 준비</strong>
+            <strong>삼성전자 {DEMO_ORDER_QTY}주 매수 준비</strong>
             <p>
-              예상 주문 금액 <b>361,500원</b>
+              예상 주문 금액 <b>{formatWon(DEMO_ORDER_AMOUNT)}</b>
             </p>
             <small>
               사용 예시예요. 실제 주문이 전송되거나 계좌가 연결되지 않아요.
@@ -289,23 +271,19 @@ export default function MainDesktop() {
             type="button"
             className={style.prompt}
             onClick={() =>
-              setActiveExample((value) => (value + 1) % examples.length)
+              setActiveExample((value) => (value + 1) % EXAMPLE_QUESTIONS.length)
             }
             aria-label="다음 질문 예시 보기"
           >
-            <span>
-              {activeExample === 2
-                ? "오늘 시장 흐름 알려줘"
-                : examples[activeExample].question}
-            </span>
+            <span>{EXAMPLE_QUESTIONS[activeExample].question}</span>
             <span className={style.arrow}>
               <Arrow />
             </span>
           </button>
           <div className={style.answer} aria-live="polite" aria-atomic="true">
             <div key={activeExample} className={style.answerContent}>
-              <h3>{examples[activeExample].title}</h3>
-              {activeExample === 2 && (
+              <h3>{EXAMPLE_QUESTIONS[activeExample].title}</h3>
+              {activeExample === MARKET_EXAMPLE_INDEX && (
                 <div className={style.indices}>
                   <span>
                     KOSPI <b>2,812.41</b> <em>+1.21%</em>
@@ -318,7 +296,7 @@ export default function MainDesktop() {
                   </span>
                 </div>
               )}
-              <p>{examples[activeExample].description}</p>
+              <p>{EXAMPLE_QUESTIONS[activeExample].description}</p>
             </div>
             <small className={style.demoLabel}>
               서비스 이해를 위한 예시이며, 실시간 투자 정보가 아니에요.
@@ -335,7 +313,7 @@ export default function MainDesktop() {
         <p className={style.eyebrow}>나에게 필요한 질문</p>
         <h2 id="questions-title">사달라에게 이렇게 물어보세요.</h2>
         <div className={style.exampleGrid}>
-          {examples.map((example, index) => (
+          {EXAMPLE_QUESTIONS.map((example, index) => (
             <button
               type="button"
               key={example.category}

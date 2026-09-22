@@ -14,43 +14,27 @@ import { Link, useNavigate } from "react-router-dom";
 import Carousel from "../../../mobile/components/Carousel/Carousel";
 import logo from "../../../assets/logo.svg";
 import style from "../css/Main.mobile.module.css";
+import {
+  DEMO_ORDER_AMOUNT,
+  DEMO_ORDER_QTY,
+  EXAMPLE_QUESTIONS,
+  MARKET_EXAMPLE_INDEX,
+  formatWon,
+} from "../../../data/exampleQuestions";
 
 /** 히어로의 말풍선이 차례로 타이핑되는 대화. 서비스가 무엇인지 3초 안에 보여주는 몫이다. */
+/** 주문 예시의 위치. 배열 순서가 바뀌어도 index 를 손으로 고치지 않도록 category 로 찾는다. */
+const ORDER_EXAMPLE_INDEX = EXAMPLE_QUESTIONS.findIndex((example) => example.category === "주문");
+
 const HERO_THREAD = [
-  { role: "user", text: "삼성전자 5주 매수 준비해줘" },
-  { role: "ai", text: "삼성전자 · 5주 매수\n예상 361,500원이에요." },
+  { role: "user", text: EXAMPLE_QUESTIONS[ORDER_EXAMPLE_INDEX].question },
+  {
+    role: "ai",
+    text: `삼성전자 · ${DEMO_ORDER_QTY}주 매수
+예상 ${formatWon(DEMO_ORDER_AMOUNT)}이에요.`,
+  },
   { role: "ai", text: "주문 전에 내용을 확인해 주세요." },
 ] as const;
-
-const EXAMPLES = [
-  {
-    category: "차트",
-    question: "삼성전자 차트 분석해줘",
-    title: "삼성전자의 흐름을 살펴봤어요",
-    description:
-      "최근 가격 흐름과 거래량을 함께 확인하고, 투자 판단에 필요한 정보를 살펴보세요.",
-  },
-  {
-    category: "포트폴리오",
-    question: "내 포트폴리오 위험도 알려줘",
-    title: "내 투자를 한눈에 확인해요",
-    description:
-      "계좌 연결 후 보유 종목의 비중과 분산 정도를 바탕으로 포트폴리오를 확인할 수 있어요.",
-  },
-  {
-    category: "시장",
-    question: "오늘 국내 시장 분위기 어때?",
-    title: "오늘 시장은 이렇게 움직이고 있어요",
-    description: "반도체와 자동차 업종 중심으로 매수세가 이어지고 있어요.",
-  },
-  {
-    category: "주문",
-    question: "삼성전자 5주 매수 준비해줘",
-    title: "주문 전에 내용을 먼저 확인해요",
-    description:
-      "삼성전자 · 5주 매수 · 예상 361,500원. 실제 주문은 최종 확인 후에만 진행돼요.",
-  },
-];
 
 const FEATURES = [
   {
@@ -102,7 +86,7 @@ export default function MainMobile() {
   const [visibleBubbles, setVisibleBubbles] = useState(() =>
     prefersReducedMotion ? HERO_THREAD.length : 0,
   );
-  const [activeExample, setActiveExample] = useState(2);
+  const [activeExample, setActiveExample] = useState(MARKET_EXAMPLE_INDEX);
   const [showStickyCta, setShowStickyCta] = useState(false);
   const navigate = useNavigate();
 
@@ -282,7 +266,7 @@ export default function MainMobile() {
         <h2 id="ask-title">이렇게 물어보세요</h2>
 
         <Carousel label="질문 예시" itemWidth="78%">
-          {EXAMPLES.map((example, index) => (
+          {EXAMPLE_QUESTIONS.map((example, index) => (
             <button
               type="button"
               key={example.category}
@@ -306,8 +290,8 @@ export default function MainMobile() {
             <img src={logo} alt="" />
             사달라 AI
           </span>
-          <h3>{EXAMPLES[activeExample].title}</h3>
-          {activeExample === 2 && (
+          <h3>{EXAMPLE_QUESTIONS[activeExample].title}</h3>
+          {activeExample === MARKET_EXAMPLE_INDEX && (
             <div className={style.indices}>
               <span>
                 KOSPI <b>2,812.41</b> <em>+1.21%</em>
@@ -317,7 +301,7 @@ export default function MainMobile() {
               </span>
             </div>
           )}
-          <p>{EXAMPLES[activeExample].description}</p>
+          <p>{EXAMPLE_QUESTIONS[activeExample].description}</p>
           <small className={style.demoNote}>
             서비스 이해를 위한 예시이며, 실시간 투자 정보가 아니에요.
           </small>

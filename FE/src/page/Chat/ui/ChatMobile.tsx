@@ -20,18 +20,10 @@ import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import style from "../css/Chat.mobile.module.css";
+// 랜딩과 같은 목록을 쓴다. 서랍의 "오늘의 시장" 카드도 여기 질문을 입력창에 채운다.
+import { MARKET_QUESTION, SUGGESTED_QUESTIONS } from "../../../data/exampleQuestions";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 import { parseServerTime } from "../../../utils/serverTime";
-
-/** 시장 요약을 여는 질문. 지수 API 가 없어 사달라에게 직접 물어보는 쪽으로 잇는다. */
-const MARKET_QUESTION = "오늘 국내 시장 분위기 알려줘";
-
-const SUGGESTIONS = [
-  "오늘 국내 시장 분위기 알려줘",
-  "삼성전자 차트 분석해줘",
-  "내 포트폴리오 위험도 분석해줘",
-  "삼성전자 5주 매수 준비해줘",
-];
 
 const formatDateLabel = (isoString: string) => {
   const date = parseServerTime(isoString);
@@ -254,7 +246,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
 
           {/* 제안은 세로로 쌓지 않고 옆으로 넘긴다. 세로로 두면 입력창이 화면 밖으로 밀린다. */}
           <Carousel label="추천 질문" itemWidth="72%" hideDots>
-            {SUGGESTIONS.map((suggestion) => (
+            {SUGGESTED_QUESTIONS.map((suggestion) => (
               <button
                 key={suggestion}
                 type="button"

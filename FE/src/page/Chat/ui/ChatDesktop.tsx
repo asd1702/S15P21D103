@@ -19,15 +19,9 @@ import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
+import { SUGGESTED_QUESTIONS } from "../../../data/exampleQuestions";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 import { parseServerTime } from "../../../utils/serverTime";
-
-const SUGGESTIONS = [
-  "오늘 국내 시장 분위기 알려줘",
-  "삼성전자 차트 분석해줘",
-  "내 포트폴리오 위험도 분석해줘",
-  "삼성전자 5주 매수 준비해줘",
-];
 
 const formatDateLabel = (isoString: string) => {
   const date = parseServerTime(isoString);
@@ -395,7 +389,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
             )}
 
             <ul className={style.suggestions}>
-              {SUGGESTIONS.map((suggestion) => (
+              {SUGGESTED_QUESTIONS.map((suggestion) => (
                 <li key={suggestion}>
                   <button
                     type="button"
