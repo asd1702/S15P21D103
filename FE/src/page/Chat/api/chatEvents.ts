@@ -21,6 +21,21 @@ const STATUSES: readonly ApprovalStatus[] = [
   "CANCELED",
 ];
 
+export type AiJobOutcome = "COMPLETED" | "FAILED";
+
+export interface AiJobEvent {
+  chatId: number;
+  outcome: AiJobOutcome;
+  message: string | null;
+}
+
+const AI_JOB_OUTCOMES: Record<string, AiJobOutcome> = {
+  AI_JOB_COMPLETED: "COMPLETED",
+  AI_JOB_FAILED: "FAILED",
+  AI_JOB_TIMED_OUT: "FAILED",
+  AI_JOB_CANCELLED: "FAILED",
+};
+
 export interface OrderUpdate {
   chatId: number;
   messageId: number;
@@ -161,5 +176,33 @@ export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
     filledQty: optionalNumber(source.filledQty),
     filledPrice: optionalNumber(source.filledPrice),
     reason: optionalString(source.reason),
+  };
+};
+
+export const parseAiJobEvent = (data: unknown): AiJobEvent | null => {
+  const source = asRecord(data);
+
+  if (source === null) {
+    return null;
+  }
+
+  const { chatId, eventType } = source;
+
+  if (typeof chatId !== "number" || typeof eventType !== "string") {
+    return null;
+  }
+
+  const outcome = AI_JOB_OUTCOMES[eventType];
+
+  if (outcome === undefined) {
+    return null;
+  }
+
+  const message = optionalString(source.publicMessage);
+
+  return {
+    chatId,
+    outcome,
+    message: message !== null && message.trim() !== "" ? message : null,
   };
 };

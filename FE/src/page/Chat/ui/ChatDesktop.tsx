@@ -123,6 +123,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     resend,
     isAwaitingReply,
     replyError,
+    canRetryReply,
     retryReply,
     submitOrder,
     submittingApprovalIds,
@@ -523,13 +524,15 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
                 {replyError && (
                   <div className={style.conversationError} role="alert">
                     <span>{replyError}</span>
-                    <button
-                      type="button"
-                      className={style.inlineRetry}
-                      onClick={retryReply}
-                    >
-                      다시 불러오기
-                    </button>
+                    {canRetryReply && (
+                      <button
+                        type="button"
+                        className={style.inlineRetry}
+                        onClick={retryReply}
+                      >
+                        다시 불러오기
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

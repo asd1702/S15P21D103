@@ -83,7 +83,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const {
     messages, isLoading: isMessagesLoading, error: messagesError, retry: retryMessages,
     hasOlder, isLoadingOlder, olderError, loadOlder,
-    isSending, send, resend, isAwaitingReply, replyError, retryReply,
+    isSending, send, resend, isAwaitingReply, replyError, canRetryReply, retryReply,
     submitOrder, submittingApprovalIds, orderErrors,
   } = useChatMessages(activeChatId);
 
@@ -323,7 +323,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
               </div>
             )}
 
-            {replyError && (
+            {canRetryReply && (
               <button type="button" className={style.inlineRetry} onClick={retryReply}>
                 다시 불러오기
               </button>
