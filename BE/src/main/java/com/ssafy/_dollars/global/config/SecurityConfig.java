@@ -5,6 +5,7 @@ import com.ssafy._dollars.global.security.JwtAccessDeniedHandler;
 import com.ssafy._dollars.global.security.JwtAuthenticationEntryPoint;
 import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -71,6 +72,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(
                         auth -> auth
                                 .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
+                                // The Prometheus endpoint is mapped only by the separate management web server.
+                                // Its Kubernetes Service is cluster-internal and is not referenced by Ingress.
+                                .requestMatchers(EndpointRequest.to("prometheus")).permitAll()
                                 .requestMatchers(PUBLIC_URLS).permitAll()
                                 .anyRequest().authenticated()
                 )

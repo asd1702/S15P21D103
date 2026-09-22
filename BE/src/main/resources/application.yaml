@@ -111,12 +111,18 @@ account:
           wait-duration-in-open-state: ${REDIS_CIRCUIT_OPEN_WAIT_DURATION:30s}
 
 management:
+  server:
+    port: 8081
+
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
 
   endpoint:
+    prometheus:
+      enabled: true
+
     health:
       show-details: never
       probes:
