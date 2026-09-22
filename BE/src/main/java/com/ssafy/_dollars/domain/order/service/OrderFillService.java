@@ -13,6 +13,8 @@ import org.springframework.stereotype.Service;
 import com.ssafy._dollars.domain.account.coordination.UserKisCoordinationException;
 import com.ssafy._dollars.domain.account.coordination.UserKisOperationCoordinator;
 import com.ssafy._dollars.domain.investment_bank.client.KisDailyOrder;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateEvent;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateNotifier;
 import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
 import com.ssafy._dollars.domain.order.dto.response.OrderHistoryStatus;
 import com.ssafy._dollars.domain.order.entity.OrderApproval;
@@ -40,6 +42,7 @@ public class OrderFillService {
     private final OrderHistoryService orderHistoryService;
     private final UserKisOperationCoordinator coordinator;
     private final OrderFillWriter writer;
+    private final OrderUpdateNotifier notifier;
     private final Clock clock;
 
     public OrderFillService(
@@ -48,6 +51,7 @@ public class OrderFillService {
             OrderHistoryService orderHistoryService,
             UserKisOperationCoordinator coordinator,
             OrderFillWriter writer,
+            OrderUpdateNotifier notifier,
             Clock clock
     ) {
         this.orderApprovalRepository = orderApprovalRepository;
@@ -55,6 +59,7 @@ public class OrderFillService {
         this.orderHistoryService = orderHistoryService;
         this.coordinator = coordinator;
         this.writer = writer;
+        this.notifier = notifier;
         this.clock = clock;
     }
 
@@ -68,39 +73,76 @@ public class OrderFillService {
         if (!needsCheck(execution, now)) {
             return OrderApprovalResponse.of(approval, now, execution);
         }
+        return OrderApprovalResponse.of(approval, now, check(approval, execution, now));
+    }
 
+    /** 자동 추적용. 이미 이번 차례로 골라 둔 주문이라 확인 간격은 따지지 않는다. */
+    public void track(String executionId) {
+        OrderExecution execution = orderExecutionRepository.findByExecutionId(executionId).orElse(null);
+        if (!isOpen(execution)) {
+            return;
+        }
+        orderApprovalRepository.findByApprovalId(execution.getApprovalId())
+                .ifPresent(approval -> check(approval, execution,
+                        LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)));
+    }
+
+    private OrderExecution check(OrderApproval approval, OrderExecution execution, LocalDateTime now) {
+        Fill before = Fill.of(execution);
         LocalDate orderDate = marketDate(
                 execution.getSubmittedAt() != null ? execution.getSubmittedAt() : execution.getRequestedAt());
         Optional<Optional<KisDailyOrder>> looked;
         try {
-            looked = coordinator.execute(userId, () -> orderHistoryService.findOrder(
-                    userId, execution.getAccountId(), orderDate, execution.getExternalOrderId()));
+            looked = coordinator.execute(approval.getUserId(), () -> orderHistoryService.findOrder(
+                    approval.getUserId(), execution.getAccountId(), orderDate, execution.getExternalOrderId()));
         } catch (UserKisCoordinationException exception) {
             looked = Optional.empty();
         }
         if (looked.isEmpty()) {
-            // 같은 사용자의 다른 증권사 작업이 진행 중이다. 이번에는 저장된 값을 보여 준다.
-            return OrderApprovalResponse.of(approval, now, execution);
+            // 같은 사용자의 다른 증권사 작업이 진행 중이다. 이번에는 저장된 값을 쓴다.
+            return execution;
         }
 
         Optional<OrderFillWriter.Fill> fill = looked.get().map(row -> fillOf(row, orderDate, marketDate(now)));
         OrderExecution updated = writer.record(execution.getExecutionId(), fill, now);
         log.atInfo()
                 .addKeyValue("event", "order_fill_checked")
-                .addKeyValue("approvalId", approvalId)
+                .addKeyValue("approvalId", approval.getApprovalId())
                 .addKeyValue("found", fill.isPresent())
                 .addKeyValue("fillStatus", updated.getFillStatus())
                 .log("Order fill checked");
-        return OrderApprovalResponse.of(approval, now, updated);
+
+        if (!before.equals(Fill.of(updated))) {
+            OrderApprovalResponse card = OrderApprovalResponse.of(approval, now, updated);
+            notifier.publish(approval.getUserId(), new OrderUpdateEvent(
+                    approval.getChatId(),
+                    approval.getMessageId(),
+                    approval.getApprovalId(),
+                    card.status().name(),
+                    card.orderId(),
+                    card.filledQty(),
+                    card.filledPrice(),
+                    null
+            ));
+        }
+        return updated;
+    }
+
+    static boolean isOpen(OrderExecution execution) {
+        return execution != null
+                && execution.getStatus() == OrderExecutionStatus.SUBMITTED
+                && execution.getExternalOrderId() != null
+                && (execution.getFillStatus() == null || !execution.getFillStatus().isFinal());
+    }
+
+    private record Fill(OrderFillStatus status, int filledQty, Long avgFillPrice) {
+        static Fill of(OrderExecution execution) {
+            return new Fill(execution.getFillStatus(), execution.getFilledQty(), execution.getAvgFillPrice());
+        }
     }
 
     static boolean needsCheck(OrderExecution execution, LocalDateTime now) {
-        if (execution == null
-                || execution.getStatus() != OrderExecutionStatus.SUBMITTED
-                || execution.getExternalOrderId() == null) {
-            return false;
-        }
-        if (execution.getFillStatus() != null && execution.getFillStatus().isFinal()) {
+        if (!isOpen(execution)) {
             return false;
         }
         return execution.getFillCheckedAt() == null
