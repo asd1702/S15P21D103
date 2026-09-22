@@ -8,9 +8,10 @@ import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 
 public enum OrderHistoryFilter {
-    ALL(Set.of(OrderHistoryStatus.values())),
+    PENDING(Set.of(OrderHistoryStatus.PENDING, OrderHistoryStatus.PARTIAL)),
     FILLED(Set.of(OrderHistoryStatus.FILLED)),
-    PENDING(Set.of(OrderHistoryStatus.PENDING, OrderHistoryStatus.PARTIAL));
+    FAILED(Set.of(OrderHistoryStatus.REJECTED, OrderHistoryStatus.CANCELLED)),
+    ALL(Set.of(OrderHistoryStatus.values()));
 
     private final Set<OrderHistoryStatus> statuses;
 
