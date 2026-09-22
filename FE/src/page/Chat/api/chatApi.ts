@@ -26,6 +26,8 @@ export type OrderType = "LIMIT" | "MARKET";
 
 export type ApprovalStatus =
   | "READY"
+  /** 사용자가 승인해 주문을 보낸 뒤 서버가 남기는 상태. 실행 결과는 주문 내역에 있다. */
+  | "APPROVED"
   | "EXPIRED"
   | "SUPERSEDED"
   | "SUBMITTED"
