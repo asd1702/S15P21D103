@@ -107,6 +107,30 @@ public class OrderApprovalService {
         return OrderApprovalResponse.of(approval, now);
     }
 
+    @Transactional
+    public OrderApprovalResponse decline(Long userId, String approvalId) {
+        OrderApproval approval = findOwnedByApprovalIdForUpdate(approvalId, userId);
+        LocalDateTime now = now();
+
+        if (approval.getStatus() == ApprovalStatus.DECLINED) {
+            return OrderApprovalResponse.of(approval, now);
+        }
+        if (approval.getStatus() != ApprovalStatus.READY) {
+            throw new BusinessException(ErrorCode.ORDER_APPROVAL_NOT_DECLINABLE);
+        }
+        if (approval.isExpired(now)) {
+            throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
+        }
+
+        approval.decline();
+        log.atInfo()
+                .addKeyValue("event", "order_approval_declined")
+                .addKeyValue("approvalId", approvalId)
+                .addKeyValue("userId", userId)
+                .log("Order approval declined by user");
+        return OrderApprovalResponse.of(approval, now);
+    }
+
     public Map<Long, OrderApprovalResponse> findByMessageIds(Collection<Long> messageIds) {
         if (messageIds.isEmpty()) {
             return Map.of();
