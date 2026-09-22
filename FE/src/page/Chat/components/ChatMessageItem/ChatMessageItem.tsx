@@ -14,8 +14,10 @@ interface ChatMessageItemProps {
   message: ConversationMessage;
   onResend: (message: ConversationMessage) => void;
   isSubmittingOrder?: boolean;
+  isDecliningOrder?: boolean;
   orderFailure?: OrderFailure | null;
   onConfirmOrder?: (approvalId: string) => void;
+  onDeclineOrder?: (approvalId: string) => void;
 }
 
 const COPY_RESET_MS = 1500;
@@ -91,8 +93,10 @@ export default function ChatMessageItem({
   message,
   onResend,
   isSubmittingOrder = false,
+  isDecliningOrder = false,
   orderFailure = null,
   onConfirmOrder,
+  onDeclineOrder,
 }: ChatMessageItemProps) {
   if (message.role === "ASSISTANT") {
     return (
@@ -102,14 +106,18 @@ export default function ChatMessageItem({
           <div className={style.assistantContent}>
             <MarkdownContent content={message.content} />
           </div>
-          {message.approval !== null && onConfirmOrder !== undefined && (
-            <OrderApprovalCard
-              approval={message.approval}
-              isSubmitting={isSubmittingOrder}
-              failure={orderFailure}
-              onConfirm={onConfirmOrder}
-            />
-          )}
+          {message.approval !== null &&
+            onConfirmOrder !== undefined &&
+            onDeclineOrder !== undefined && (
+              <OrderApprovalCard
+                approval={message.approval}
+                isSubmitting={isSubmittingOrder}
+                isDeclining={isDecliningOrder}
+                failure={orderFailure}
+                onConfirm={onConfirmOrder}
+                onDecline={onDeclineOrder}
+              />
+            )}
           <CopyAnswerButton text={message.content} />
         </div>
       </li>

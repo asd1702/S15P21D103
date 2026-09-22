@@ -13,8 +13,10 @@ const ACCOUNT_LINK_PATH = "/company";
 interface OrderApprovalCardProps {
   approval: OrderApproval;
   isSubmitting: boolean;
+  isDeclining: boolean;
   failure: OrderFailure | null;
   onConfirm: (approvalId: string) => void;
+  onDecline: (approvalId: string) => void;
 }
 
 const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
@@ -55,9 +57,12 @@ const useRemaining = (expiresAt: string, active: boolean) => {
 export default function OrderApprovalCard({
   approval,
   isSubmitting,
+  isDeclining,
   failure,
   onConfirm,
+  onDecline,
 }: OrderApprovalCardProps) {
+  const isBusy = isSubmitting || isDeclining;
   const [isConfirming, setIsConfirming] = useState(false);
   const status = toApprovalStatus(approval.status);
   const remaining = useRemaining(approval.expiresAt, status === "READY");
@@ -101,6 +106,8 @@ export default function OrderApprovalCard({
         return approval.reason ?? "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.";
       case "CANCELED":
         return "주문이 취소됐어요.";
+      case "DECLINED":
+        return "주문을 거절했어요.";
       case "SUPERSEDED":
         return "새 주문으로 대체됐어요.";
       default:
@@ -212,7 +219,7 @@ export default function OrderApprovalCard({
               type="button"
               className={style.cancelButton}
               onClick={() => setIsConfirming(false)}
-              disabled={isSubmitting}
+              disabled={isBusy}
             >
               취소
             </button>
@@ -220,7 +227,7 @@ export default function OrderApprovalCard({
               type="button"
               className={style.confirmButton}
               onClick={() => onConfirm(approval.approvalId)}
-              disabled={isSubmitting}
+              disabled={isBusy}
             >
               {isSubmitting ? "전송 중…" : "주문하기"}
             </button>
@@ -232,14 +239,24 @@ export default function OrderApprovalCard({
             {isReady ? remainingLabel(remaining) : isUnknown ? null : notice}
           </span>
           {isReady && (
-            <button
-              type="button"
-              className={style.confirmButton}
-              onClick={requestConfirm}
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? "전송 중…" : "주문 확인하기"}
-            </button>
+            <div className={style.footerActions}>
+              <button
+                type="button"
+                className={style.cancelButton}
+                onClick={() => onDecline(approval.approvalId)}
+                disabled={isBusy}
+              >
+                {isDeclining ? "거절 중…" : "거절하기"}
+              </button>
+              <button
+                type="button"
+                className={style.confirmButton}
+                onClick={requestConfirm}
+                disabled={isBusy}
+              >
+                {isSubmitting ? "전송 중…" : "수락하기"}
+              </button>
+            </div>
           )}
         </div>
       )}

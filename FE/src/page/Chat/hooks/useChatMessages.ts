@@ -4,6 +4,7 @@ import { SERVER_EVENT } from "../../../api/eventStream";
 import { useServerEvent } from "../../../hooks/useServerEvent";
 import {
   confirmOrder,
+  declineOrder,
   getChatMessages,
   sendChatMessage,
   type ApprovalStatus,
@@ -14,6 +15,7 @@ import {
   parseAiJobEvent,
   parseChatMessage,
   parseOrderUpdate,
+  toApprovalStatus,
 } from "../api/chatEvents";
 
 const LOAD_FAILED_MESSAGE = "대화를 불러오지 못했어요.";
@@ -21,6 +23,7 @@ const LOAD_OLDER_FAILED_MESSAGE = "이전 대화를 불러오지 못했어요.";
 const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 확인해주세요.";
 const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해주세요.";
 const REPLY_TIMEOUT_MS = 60000;
+const DECLINE_FAILED_MESSAGE = "주문을 거절하지 못했어요. 잠시 후 다시 시도해주세요.";
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
 /**
@@ -149,6 +152,9 @@ export const useChatMessages = (activeChatId: number | null) => {
     {},
   );
   const [submittingApprovalIds, setSubmittingApprovalIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [decliningApprovalIds, setDecliningApprovalIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
   const [orderErrors, setOrderErrors] = useState<Record<string, OrderFailure>>(
@@ -287,7 +293,7 @@ export const useChatMessages = (activeChatId: number | null) => {
 
   const submitOrder = useCallback(
     (approvalId: string) => {
-      if (submittingApprovalIds.has(approvalId)) {
+      if (submittingApprovalIds.has(approvalId) || decliningApprovalIds.has(approvalId)) {
         return;
       }
 
@@ -336,7 +342,58 @@ export const useChatMessages = (activeChatId: number | null) => {
           });
         });
     },
-    [applyApproval, conversations, submittingApprovalIds],
+    [applyApproval, conversations, decliningApprovalIds, submittingApprovalIds],
+  );
+
+  const rejectOrder = useCallback(
+    (approvalId: string) => {
+      if (submittingApprovalIds.has(approvalId) || decliningApprovalIds.has(approvalId)) {
+        return;
+      }
+
+      const target = Object.values(conversations)
+        .flatMap((conversation) => conversation.messages)
+        .find((message) => message.approval?.approvalId === approvalId);
+
+      if (target === undefined) {
+        return;
+      }
+
+      setDecliningApprovalIds((prev) => new Set(prev).add(approvalId));
+      setOrderErrors((prev) => {
+        if (prev[approvalId] === undefined) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[approvalId];
+        return next;
+      });
+
+      declineOrder(approvalId)
+        .then((result) => {
+          applyApproval(target.chatId, target.messageId, (approval) => ({
+            ...approval,
+            status: toApprovalStatus(result.status),
+          }));
+        })
+        .catch((caught: unknown) => {
+          console.error(caught);
+          const message =
+            caught instanceof Error && caught.message
+              ? caught.message
+              : DECLINE_FAILED_MESSAGE;
+          const code = caught instanceof ApiError ? (caught.code ?? "") : "";
+          setOrderErrors((prev) => ({ ...prev, [approvalId]: { message, code } }));
+        })
+        .finally(() => {
+          setDecliningApprovalIds((prev) => {
+            const next = new Set(prev);
+            next.delete(approvalId);
+            return next;
+          });
+        });
+    },
+    [applyApproval, conversations, decliningApprovalIds, submittingApprovalIds],
   );
 
   const setSending = useCallback((chatId: number, sending: boolean) => {
@@ -594,6 +651,8 @@ export const useChatMessages = (activeChatId: number | null) => {
     resend,
     submitOrder,
     submittingApprovalIds,
+    rejectOrder,
+    decliningApprovalIds,
     orderErrors,
     isAwaitingReply: isAwaitingReply && !isReplyTimedOut && !isReplyFailed,
     replyError: isReplyFailed

@@ -35,6 +35,8 @@ export type ApprovalStatus =
   | "FILLED"
   | "REJECTED"
   | "CANCELED"
+  /** 사용자가 주문을 보내기 전에 거절했다. CANCELED 는 이미 나간 주문이 취소된 경우다. */
+  | "DECLINED"
   /**
    * 증권사에 주문이 들어갔는지 확인하지 못한 상태.
    *
@@ -181,6 +183,18 @@ export const confirmOrder = (
     method: "POST",
     body: JSON.stringify({ approvalId }),
   });
+
+/** 거절 결과로 서버가 돌려주는 승인안. 카드는 상태만 쓴다. */
+export interface DeclineOrderResponse {
+  approvalId: string;
+  status: string;
+}
+
+export const declineOrder = (approvalId: string): Promise<DeclineOrderResponse> =>
+  authorizedRequest<DeclineOrderResponse>(
+    `/v1/orders/${encodeURIComponent(approvalId)}/reject`,
+    { method: "POST" },
+  );
 
 export const sendChatMessage = (
   chatId: number,

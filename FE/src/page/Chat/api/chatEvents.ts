@@ -20,6 +20,7 @@ const STATUSES: readonly ApprovalStatus[] = [
   "FILLED",
   "REJECTED",
   "CANCELED",
+  "DECLINED",
   // 승인 카드의 ApprovalStatus 와 같은 집합이어야 한다. 빠지면 그 상태의 SSE 가 조용히 버려진다.
   "UNKNOWN",
 ];
