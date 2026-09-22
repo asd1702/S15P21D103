@@ -42,7 +42,7 @@ public class KisOrderHistoryClient {
 
     private static final String CONTINUATION_HEADER = "tr_cont";
     private static final List<String> HAS_NEXT_PAGE = List.of("F", "M");
-    static final int MAX_PAGES = 5;
+    static final int MAX_PAGES = 10;
 
     private static final List<String> RATE_LIMIT_CODES = List.of("EGW00201", "EGW00215", "EGW00133");
     private static final List<String> TOKEN_EXPIRED_CODES = List.of("EGW00123");

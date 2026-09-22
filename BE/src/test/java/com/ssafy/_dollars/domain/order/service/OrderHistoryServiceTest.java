@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -232,6 +233,37 @@ class OrderHistoryServiceTest {
         service.getHistory(USER_ID, 1, OrderHistoryFilter.ALL);
 
         verify(tokenStore, never()).delete(any(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("날짜 구간은 한국 날짜 그대로 증권사에 넘긴다")
+    void passesDateRangeToKis() {
+        connectedAccount();
+        given(tokenRefreshService.refresh(USER_ID)).willReturn("TOKEN-1");
+        given(orderHistoryClient.fetch("real", "TOKEN-1", "APPKEY", "SECRET", "01234567", "01",
+                "20260624", "20260710")).willReturn(List.of());
+
+        service.getHistory(USER_ID, LocalDate.of(2026, 6, 24), LocalDate.of(2026, 7, 10), OrderHistoryFilter.ALL);
+
+        verify(orderHistoryClient).fetch("real", "TOKEN-1", "APPKEY", "SECRET", "01234567", "01",
+                "20260624", "20260710");
+    }
+
+    @Test
+    @DisplayName("날짜 구간이 뒤집혔거나 미래이거나 3개월보다 오래되면 거절한다")
+    void rejectsInvalidDateRange() {
+        LocalDate today = LocalDate.of(2026, 9, 21);
+        assertInvalid(today, today.minusDays(1));
+        assertInvalid(today.minusDays(3), today.plusDays(1));
+        assertInvalid(today.minusDays(90), today.minusDays(80));
+        verifyNoInteractions(accountRepository, orderHistoryClient);
+    }
+
+    private void assertInvalid(LocalDate startDate, LocalDate endDate) {
+        assertThatThrownBy(() -> service.getHistory(USER_ID, startDate, endDate, OrderHistoryFilter.ALL))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_INPUT);
     }
 
     private void givenRows(KisDailyOrder... rows) {

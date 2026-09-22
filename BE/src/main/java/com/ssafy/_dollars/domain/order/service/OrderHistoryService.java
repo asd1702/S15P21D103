@@ -39,6 +39,7 @@ import lombok.extern.slf4j.Slf4j;
 public class OrderHistoryService {
 
     public static final int MIN_DAYS = 1;
+    // 주문체결조회 TR 이 3개월 이내만 조회한다. 그보다 오래된 주문은 다른 TR 이 필요하다.
     public static final int MAX_DAYS = 90;
 
     private static final short SUPPORTED_ENCRYPTION_FORMAT_VERSION = 1;
@@ -58,6 +59,19 @@ public class OrderHistoryService {
         if (days < MIN_DAYS || days > MAX_DAYS) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
+        LocalDate today = today();
+        return getHistory(userId, today.minusDays(days - 1L), today, filter);
+    }
+
+    public OrderHistoryResponse getHistory(
+            Long userId, LocalDate startDate, LocalDate endDate, OrderHistoryFilter filter
+    ) {
+        LocalDate today = today();
+        if (startDate.isAfter(endDate)
+                || endDate.isAfter(today)
+                || startDate.isBefore(today.minusDays(MAX_DAYS - 1L))) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
 
         Account account = accountRepository.findByUserId(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
@@ -66,10 +80,6 @@ public class OrderHistoryService {
                 || account.getEncryptionFormatVersion() != SUPPORTED_ENCRYPTION_FORMAT_VERSION) {
             throw new IllegalStateException("unsupported credential encryption format");
         }
-
-        LocalDate today = LocalDate.now(clock.withZone(MARKET_ZONE));
-        String startDate = today.minusDays(days - 1L).format(KIS_DATE);
-        String endDate = today.format(KIS_DATE);
 
         byte[] key = keyRegistry.getKey(account.getEncryptionKeyId());
         String appKey = decrypt(key, account, account.getEncryptedAppKey(), CredentialField.APP_KEY);
@@ -170,9 +180,13 @@ public class OrderHistoryService {
         }
     }
 
+    private LocalDate today() {
+        return LocalDate.now(clock.withZone(MARKET_ZONE));
+    }
+
     private List<KisDailyOrder> fetch(
             Account account, String token, String appKey, String secretKey, String accountNumber,
-            String startDate, String endDate
+            LocalDate startDate, LocalDate endDate
     ) {
         return orderHistoryClient.fetch(
                 account.getTradingEnvironment(),
@@ -181,8 +195,8 @@ public class OrderHistoryService {
                 secretKey,
                 accountNumber,
                 account.getAccountProductCode(),
-                startDate,
-                endDate
+                startDate.format(KIS_DATE),
+                endDate.format(KIS_DATE)
         );
     }
 
