@@ -20,6 +20,7 @@ import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import style from "../css/Chat.mobile.module.css";
+import NewChatGlow from "../components/NewChatGlow/NewChatGlow";
 
 /** 시장 요약을 여는 질문. 지수 API 가 없어 사달라에게 직접 물어보는 쪽으로 잇는다. */
 const MARKET_QUESTION = "오늘 국내 시장 분위기 알려줘";
@@ -57,6 +58,7 @@ interface ChatMobileProps {
 export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const navigate = useNavigate();
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [glowRound, setGlowRound] = useState(0);
   const [draft, setDraft] = useState(() =>
     initialDraft.slice(0, MESSAGE_MAX_LENGTH),
   );
@@ -148,6 +150,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
 
   const startNewChat = useCallback(() => {
     setActiveChatId(null);
+    setGlowRound((round) => round + 1);
     setDraft("");
     setReplyDraft("");
     clearError();
@@ -241,6 +244,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
 
       {activeChatId === null ? (
         <div className={style.intro}>
+          <NewChatGlow key={glowRound} />
           <div className={style.introTop}>
             <img className={style.introLogo} src={logo} alt="" />
             <h2>무엇을 도와드릴까요?</h2>
