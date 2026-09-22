@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 
@@ -76,37 +77,8 @@ public class OrderHistoryService {
         Account account = accountRepository.findByUserId(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
 
-        if (account.getEncryptionFormatVersion() == null
-                || account.getEncryptionFormatVersion() != SUPPORTED_ENCRYPTION_FORMAT_VERSION) {
-            throw new IllegalStateException("unsupported credential encryption format");
-        }
-
-        byte[] key = keyRegistry.getKey(account.getEncryptionKeyId());
-        String appKey = decrypt(key, account, account.getEncryptedAppKey(), CredentialField.APP_KEY);
-        String secretKey = decrypt(key, account, account.getEncryptedSecretKey(), CredentialField.SECRET_KEY);
-        String accountNumber = decrypt(key, account, account.getEncryptedAccountNumber(), CredentialField.ACCOUNT_NUMBER);
-
-        List<KisDailyOrder> rows;
-        String token = tokenRefreshService.refresh(userId);
-        try {
-            rows = fetch(account, token, appKey, secretKey, accountNumber, startDate, endDate);
-        } catch (KisTokenRejectedException first) {
-            log.atInfo()
-                    .addKeyValue("event", "kis_token_rejected_retry")
-                    .addKeyValue("userId", userId)
-                    .log("KIS rejected cached token; refreshing once");
-            tokenStore.delete(userId, account.getTradingEnvironment(), account.getAccountId());
-            String fresh = tokenRefreshService.refresh(userId);
-            try {
-                rows = fetch(account, fresh, appKey, secretKey, accountNumber, startDate, endDate);
-            } catch (KisTokenRejectedException second) {
-                log.atWarn()
-                        .addKeyValue("event", "kis_token_rejected_twice")
-                        .addKeyValue("userId", userId)
-                        .log("KIS rejected a freshly issued token");
-                throw new BusinessException(ErrorCode.INVALID_IB_CREDENTIALS);
-            }
-        }
+        List<KisDailyOrder> rows = withKis(userId, account, (token, credentials) ->
+                fetch(account, token, credentials, startDate, endDate));
 
         List<OrderHistoryResponse.Item> orders = rows.stream()
                 .map(OrderHistoryService::toItem)
@@ -114,6 +86,31 @@ public class OrderHistoryService {
                 .filter(item -> filter.includes(item.status()))
                 .toList();
         return new OrderHistoryResponse(orders);
+    }
+
+    /**
+     * 주문 한 건의 현재 체결 상태를 증권사에서 읽는다.
+     * 주문을 낸 계좌가 지금 연결된 계좌와 다르면 조회하지 않는다.
+     */
+    public Optional<KisDailyOrder> findOrder(
+            Long userId, Integer accountId, LocalDate orderDate, String orderNumber
+    ) {
+        Optional<Account> connected = accountRepository.findByUserId(userId)
+                .filter(account -> account.getAccountId().equals(accountId));
+        if (connected.isEmpty()) {
+            return Optional.empty();
+        }
+        Account account = connected.get();
+        return withKis(userId, account, (token, credentials) -> orderHistoryClient.findOrder(
+                account.getTradingEnvironment(),
+                token,
+                credentials.appKey(),
+                credentials.secretKey(),
+                credentials.accountNumber(),
+                account.getAccountProductCode(),
+                orderDate.format(KIS_DATE),
+                orderNumber
+        ));
     }
 
     static OrderHistoryStatus statusOf(KisDailyOrder row) {
@@ -184,16 +181,59 @@ public class OrderHistoryService {
         return LocalDate.now(clock.withZone(MARKET_ZONE));
     }
 
+    // 토큰이 거부되면 한 번만 새로 받아 다시 부른다.
+    private <T> T withKis(Long userId, Account account, KisCall<T> call) {
+        if (account.getEncryptionFormatVersion() == null
+                || account.getEncryptionFormatVersion() != SUPPORTED_ENCRYPTION_FORMAT_VERSION) {
+            throw new IllegalStateException("unsupported credential encryption format");
+        }
+
+        byte[] key = keyRegistry.getKey(account.getEncryptionKeyId());
+        Credentials credentials = new Credentials(
+                decrypt(key, account, account.getEncryptedAppKey(), CredentialField.APP_KEY),
+                decrypt(key, account, account.getEncryptedSecretKey(), CredentialField.SECRET_KEY),
+                decrypt(key, account, account.getEncryptedAccountNumber(), CredentialField.ACCOUNT_NUMBER)
+        );
+
+        String token = tokenRefreshService.refresh(userId);
+        try {
+            return call.apply(token, credentials);
+        } catch (KisTokenRejectedException first) {
+            log.atInfo()
+                    .addKeyValue("event", "kis_token_rejected_retry")
+                    .addKeyValue("userId", userId)
+                    .log("KIS rejected cached token; refreshing once");
+            tokenStore.delete(userId, account.getTradingEnvironment(), account.getAccountId());
+            String fresh = tokenRefreshService.refresh(userId);
+            try {
+                return call.apply(fresh, credentials);
+            } catch (KisTokenRejectedException second) {
+                log.atWarn()
+                        .addKeyValue("event", "kis_token_rejected_twice")
+                        .addKeyValue("userId", userId)
+                        .log("KIS rejected a freshly issued token");
+                throw new BusinessException(ErrorCode.INVALID_IB_CREDENTIALS);
+            }
+        }
+    }
+
+    private interface KisCall<T> {
+        T apply(String token, Credentials credentials);
+    }
+
+    private record Credentials(String appKey, String secretKey, String accountNumber) {
+    }
+
     private List<KisDailyOrder> fetch(
-            Account account, String token, String appKey, String secretKey, String accountNumber,
+            Account account, String token, Credentials credentials,
             LocalDate startDate, LocalDate endDate
     ) {
         return orderHistoryClient.fetch(
                 account.getTradingEnvironment(),
                 token,
-                appKey,
-                secretKey,
-                accountNumber,
+                credentials.appKey(),
+                credentials.secretKey(),
+                credentials.accountNumber(),
                 account.getAccountProductCode(),
                 startDate.format(KIS_DATE),
                 endDate.format(KIS_DATE)

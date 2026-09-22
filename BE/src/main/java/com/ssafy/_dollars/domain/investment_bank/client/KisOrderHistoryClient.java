@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -88,6 +89,38 @@ public class KisOrderHistoryClient {
             String startDate,
             String endDate
     ) {
+        return fetch(tradingEnvironment, accessToken, appKey, secretKey, accountNumber, accountProductCode,
+                startDate, endDate, "");
+    }
+
+    /** 주문한 날 하루를 주문번호로 좁혀 조회한다. 없으면 빈 값이다. */
+    public Optional<KisDailyOrder> findOrder(
+            String tradingEnvironment,
+            String accessToken,
+            String appKey,
+            String secretKey,
+            String accountNumber,
+            String accountProductCode,
+            String orderDate,
+            String orderNumber
+    ) {
+        return fetch(tradingEnvironment, accessToken, appKey, secretKey, accountNumber, accountProductCode,
+                orderDate, orderDate, orderNumber).stream()
+                .filter(order -> orderNumber.equals(order.orderNumber()))
+                .findFirst();
+    }
+
+    private List<KisDailyOrder> fetch(
+            String tradingEnvironment,
+            String accessToken,
+            String appKey,
+            String secretKey,
+            String accountNumber,
+            String accountProductCode,
+            String startDate,
+            String endDate,
+            String orderNumber
+    ) {
         KisEnvironment environment = environments.get(tradingEnvironment);
         if (environment == null) {
             throw new BusinessException(ErrorCode.INVALID_IB_ACCOUNT);
@@ -102,7 +135,7 @@ public class KisOrderHistoryClient {
         for (int page = 0; page < MAX_PAGES; page++) {
             ResponseEntity<KisHistoryResponse> entity = request(
                     environment, accessToken, appKey, secretKey, accountNumber, accountProductCode,
-                    startDate, endDate, fk, nk, continuation, startedAt);
+                    startDate, endDate, orderNumber, fk, nk, continuation, startedAt);
             KisHistoryResponse response = entity.getBody();
             verify(response, startedAt);
 
@@ -134,6 +167,7 @@ public class KisOrderHistoryClient {
             String accountProductCode,
             String startDate,
             String endDate,
+            String orderNumber,
             String fk,
             String nk,
             String continuation,
@@ -153,7 +187,7 @@ public class KisOrderHistoryClient {
                             .queryParam("INQR_DVSN_3", "00")
                             .queryParam("PDNO", "")
                             .queryParam("ORD_GNO_BRNO", "")
-                            .queryParam("ODNO", "")
+                            .queryParam("ODNO", orderNumber)
                             .queryParam("INQR_DVSN_1", "")
                             .queryParam("EXCG_ID_DVSN_CD", "KRX")
                             .queryParam("CTX_AREA_FK100", fk)

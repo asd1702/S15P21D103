@@ -60,6 +60,19 @@ public class OrderExecution extends BaseTimeEntity {
     @Column(name = "submitted_at")
     private LocalDateTime submittedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "fill_status", length = 16)
+    private OrderFillStatus fillStatus;
+
+    @Column(name = "filled_qty", nullable = false)
+    private int filledQty;
+
+    @Column(name = "avg_fill_price")
+    private Long avgFillPrice;
+
+    @Column(name = "fill_checked_at")
+    private LocalDateTime fillCheckedAt;
+
     private OrderExecution(
             String executionId,
             String approvalId,
@@ -125,6 +138,18 @@ public class OrderExecution extends BaseTimeEntity {
         requireStatus(OrderExecutionStatus.EXECUTING);
         this.failureCode = normalizeFailureCode(failureCode);
         this.status = OrderExecutionStatus.UNKNOWN;
+    }
+
+    public void recordFill(OrderFillStatus fillStatus, int filledQty, Long avgFillPrice, LocalDateTime checkedAt) {
+        requireStatus(OrderExecutionStatus.SUBMITTED);
+        this.fillStatus = fillStatus;
+        this.filledQty = filledQty;
+        this.avgFillPrice = avgFillPrice;
+        this.fillCheckedAt = checkedAt;
+    }
+
+    public void markFillChecked(LocalDateTime checkedAt) {
+        this.fillCheckedAt = checkedAt;
     }
 
     private void requireStatus(OrderExecutionStatus expected) {

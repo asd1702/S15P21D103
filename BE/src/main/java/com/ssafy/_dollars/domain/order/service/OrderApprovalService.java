@@ -7,7 +7,9 @@ import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
+import com.ssafy._dollars.domain.order.entity.OrderExecution;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
+import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +32,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -39,15 +42,24 @@ public class OrderApprovalService {
     private static final String SAVE_FAILED_EVENT = "order_approval_save_failed";
 
     private final OrderApprovalRepository orderApprovalRepository;
+    private final OrderExecutionRepository orderExecutionRepository;
     private final Clock clock;
 
-    public OrderApprovalService(OrderApprovalRepository orderApprovalRepository) {
-        this(orderApprovalRepository, Clock.systemUTC());
+    public OrderApprovalService(
+            OrderApprovalRepository orderApprovalRepository,
+            OrderExecutionRepository orderExecutionRepository
+    ) {
+        this(orderApprovalRepository, orderExecutionRepository, Clock.systemUTC());
     }
 
     @Autowired
-    public OrderApprovalService(OrderApprovalRepository orderApprovalRepository, Clock clock) {
+    public OrderApprovalService(
+            OrderApprovalRepository orderApprovalRepository,
+            OrderExecutionRepository orderExecutionRepository,
+            Clock clock
+    ) {
         this.orderApprovalRepository = orderApprovalRepository;
+        this.orderExecutionRepository = orderExecutionRepository;
         this.clock = clock;
     }
 
@@ -138,11 +150,17 @@ public class OrderApprovalService {
 
         LocalDateTime now = now();
         List<OrderApproval> approvals = findAllByMessageIds(messageIds);
+        Map<String, OrderExecution> executions = approvals.isEmpty()
+                ? Map.of()
+                : orderExecutionRepository.findByApprovalIdIn(
+                        approvals.stream().map(OrderApproval::getApprovalId).toList()
+                ).stream().collect(Collectors.toMap(OrderExecution::getApprovalId, Function.identity()));
 
         return approvals.stream()
                 .collect(Collectors.toMap(
                         OrderApproval::getMessageId,
-                        approval -> OrderApprovalResponse.of(approval, now),
+                        approval -> OrderApprovalResponse.of(
+                                approval, now, executions.get(approval.getApprovalId())),
                         (first, second) -> second
                 ));
     }
