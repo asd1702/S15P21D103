@@ -107,7 +107,7 @@
 .link {
   display: inline-block;
   padding: 6px 2px;
-  color: #a79fff;
+  color: var(--color-text-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
