@@ -29,6 +29,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.ssafy._dollars.domain.account.coordination.UserKisOperationCoordinator;
 import com.ssafy._dollars.domain.investment_bank.client.KisDailyOrder;
 import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateEvent;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateNotifier;
 import com.ssafy._dollars.domain.order.entity.ApprovalStatus;
 import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.entity.OrderExecution;
@@ -56,13 +58,14 @@ class OrderFillServiceTest {
     @Mock OrderHistoryService orderHistoryService;
     @Mock UserKisOperationCoordinator coordinator;
     @Mock OrderFillWriter writer;
+    @Mock OrderUpdateNotifier notifier;
 
     private OrderFillService service;
 
     @BeforeEach
     void setUp() {
         service = new OrderFillService(orderApprovalRepository, orderExecutionRepository, orderHistoryService,
-                coordinator, writer, Clock.fixed(NOW, ZoneOffset.UTC));
+                coordinator, writer, notifier, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -142,6 +145,8 @@ class OrderFillServiceTest {
         assertThat(response.orderId()).isEqualTo(ORDER_NUMBER);
         assertThat(response.filledQty()).isEqualTo(3);
         assertThat(response.filledPrice()).isEqualTo(70000L);
+        verify(notifier).publish(USER_ID, new OrderUpdateEvent(
+                10L, 100L, APPROVAL_ID, "FILLED", ORDER_NUMBER, 3, 70000L, null));
     }
 
     @Test
@@ -205,6 +210,56 @@ class OrderFillServiceTest {
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
                 .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
         verify(orderExecutionRepository, never()).findByApprovalId(any());
+    }
+
+    @Test
+    @DisplayName("체결 결과가 그대로면 화면에 알리지 않는다")
+    void noNotificationWhenNothingChanged() {
+        OrderExecution execution = submittedExecution();
+        givenApprovalAndExecution(execution);
+        givenCoordinatorRuns();
+        given(orderHistoryService.findOrder(any(), any(), any(), any())).willReturn(Optional.empty());
+        given(writer.record(any(), any(), any())).willReturn(execution);
+
+        service.refresh(USER_ID, APPROVAL_ID);
+
+        verifyNoInteractions(notifier);
+    }
+
+    @Test
+    @DisplayName("자동 추적은 확인 간격과 상관없이 열린 주문을 확인한다")
+    void trackChecksOpenExecutionEvenIfJustClaimed() {
+        OrderExecution execution = submittedExecution();
+        execution.recordFill(OrderFillStatus.PENDING, 0, null, NOW_UTC);
+        OrderApproval approval = approval();
+        approval.approve();
+        given(orderExecutionRepository.findByExecutionId("exec-1")).willReturn(Optional.of(execution));
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.of(approval));
+        givenCoordinatorRuns();
+        given(orderHistoryService.findOrder(USER_ID, 7, LocalDate.of(2026, 9, 21), ORDER_NUMBER))
+                .willReturn(Optional.of(row(3, 1, 2, false, 70000)));
+        given(writer.record(eq("exec-1"), any(), eq(NOW_UTC))).willAnswer(invocation -> {
+            Optional<OrderFillWriter.Fill> fill = invocation.getArgument(1);
+            fill.ifPresent(f -> execution.recordFill(f.status(), f.filledQty(), f.avgFillPrice(), NOW_UTC));
+            return execution;
+        });
+
+        service.track("exec-1");
+
+        verify(notifier).publish(eq(USER_ID), any());
+        assertThat(execution.getFillStatus()).isEqualTo(OrderFillStatus.PARTIAL);
+    }
+
+    @Test
+    @DisplayName("자동 추적은 끝난 주문을 건너뛴다")
+    void trackSkipsFinishedExecution() {
+        OrderExecution execution = submittedExecution();
+        execution.recordFill(OrderFillStatus.FILLED, 3, 70000L, NOW_UTC.minusMinutes(1));
+        given(orderExecutionRepository.findByExecutionId("exec-1")).willReturn(Optional.of(execution));
+
+        service.track("exec-1");
+
+        verifyNoInteractions(coordinator, orderHistoryService, writer, notifier);
     }
 
     private void givenApprovalAndExecution(OrderExecution execution) {

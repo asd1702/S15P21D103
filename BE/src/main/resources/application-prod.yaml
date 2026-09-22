@@ -27,6 +27,10 @@ ai:
   job-watchdog:
     enabled: ${AI_JOB_WATCHDOG_ENABLED:true}
 
+order:
+  fill-tracking:
+    enabled: ${ORDER_FILL_TRACKING_ENABLED:true}
+
 oauth:
   google:
     client-id: ${GOOGLE_CLIENT_ID}

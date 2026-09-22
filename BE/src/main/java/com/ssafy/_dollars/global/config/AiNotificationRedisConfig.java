@@ -1,6 +1,8 @@
 package com.ssafy._dollars.global.config;
 
 import com.ssafy._dollars.domain.chat.notification.AiChatNotificationRedisSubscriber;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateNotifier;
+import com.ssafy._dollars.domain.order.notification.OrderUpdateRedisSubscriber;
 import com.ssafy._dollars.domain.chat.notification.AiNotificationProperties;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -39,6 +41,7 @@ public class AiNotificationRedisConfig {
     public RedisMessageListenerContainer aiNotificationRedisMessageListenerContainer(
             RedisConnectionFactory connectionFactory,
             AiChatNotificationRedisSubscriber subscriber,
+            OrderUpdateRedisSubscriber orderUpdateSubscriber,
             AiNotificationProperties properties,
             ThreadPoolTaskExecutor aiNotificationRedisTaskExecutor
     ) {
@@ -49,6 +52,10 @@ public class AiNotificationRedisConfig {
         container.addMessageListener(
                 subscriber,
                 new ChannelTopic(properties.redisChannel())
+        );
+        container.addMessageListener(
+                orderUpdateSubscriber,
+                new ChannelTopic(OrderUpdateNotifier.CHANNEL)
         );
         return container;
     }
