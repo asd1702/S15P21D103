@@ -43,6 +43,7 @@ export const dialogContent: Record<
 
 /** 카드에 얹을 최근 주문의 범위. 목록 화면(/orders)의 기본 기간과 같은 창을 본다. */
 const RECENT_ORDER_DAYS = 7;
+const RECENT_ORDER_PERIOD = { days: RECENT_ORDER_DAYS };
 
 export default function useMyPage() {
   const user = useAuthStore((state) => state.user);
@@ -74,7 +75,7 @@ export default function useMyPage() {
     orders: recentOrders,
     isLoading: isOrdersLoading,
     error: ordersError,
-  } = useOrderHistory(RECENT_ORDER_DAYS, "ALL");
+  } = useOrderHistory(RECENT_ORDER_PERIOD, "ALL");
   const [dialog, setDialog] = useState<MyPageDialog | null>(null);
 
   // 서버 응답을 우선하되, 도착 전까지는 로그인 때 저장해 둔 값을 그대로 보여준다.

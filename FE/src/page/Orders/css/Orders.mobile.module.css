@@ -57,6 +57,10 @@
   background: rgb(91 76 240 / 20%);
 }
 
+.rangePanel {
+  padding: 12px var(--mobile-gutter) 2px;
+}
+
 /* 기간 묶음과 상태 묶음 사이를 눈으로 갈라 준다. */
 .chipDivider {
   flex-shrink: 0;
