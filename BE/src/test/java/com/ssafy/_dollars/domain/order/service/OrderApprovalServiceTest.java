@@ -21,9 +21,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.Clock;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.math.BigDecimal;
@@ -61,7 +61,7 @@ class OrderApprovalServiceTest {
 
     @BeforeEach
     void setUp() {
-        orderApprovalService = new OrderApprovalService(orderApprovalRepository);
+        orderApprovalService = new OrderApprovalService(orderApprovalRepository, Clock.systemUTC());
     }
 
     @Test
@@ -399,7 +399,7 @@ class OrderApprovalServiceTest {
                 .estimate(false)
                 .referencePrice(72300L)
                 .warnings(List.of("모의투자 계좌입니다."))
-                .expiresAt(expiresAt.atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime())
+                .expiresAt(expiresAt.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime())
                 .build();
     }
 

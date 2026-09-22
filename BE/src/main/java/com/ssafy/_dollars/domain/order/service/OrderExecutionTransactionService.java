@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.UUID;
 
@@ -90,7 +90,7 @@ public class OrderExecutionTransactionService {
         }
 
         Instant nowInstant = clock.instant();
-        LocalDateTime now = LocalDateTime.ofInstant(nowInstant, ZoneId.systemDefault());
+        LocalDateTime now = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
         if (approval.isExpired(now)) {
             throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
         }
@@ -195,7 +195,7 @@ public class OrderExecutionTransactionService {
                 ? KisOrderClient.KisOrderResult.unknown("KIS_ORDER_EMPTY_RESULT")
                 : result;
         Instant now = clock.instant();
-        LocalDateTime legacySubmittedAt = LocalDateTime.ofInstant(now, ZoneId.systemDefault());
+        LocalDateTime legacySubmittedAt = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
         switch (safeResult.status()) {
             case SUBMITTED -> {
                 if (!canResolveHttpSubmission(execution)) {

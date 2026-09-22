@@ -15,7 +15,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
@@ -23,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.HttpClientErrorException;
 
+import java.time.Clock;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -45,8 +45,7 @@ class AuthServiceTest {
     @Mock
     AccountService accountService;
 
-    @InjectMocks
-    AuthService authService;
+    private AuthService authService;
 
     private static final String CODE = "auth-code";
     private static final GoogleTokenResponse TOKEN =
@@ -54,6 +53,14 @@ class AuthServiceTest {
 
     @BeforeEach
     void stubGoogle() {
+        authService = new AuthService(
+                googleOAuthClient,
+                userRepository,
+                refreshTokenRepository,
+                jwtProvider,
+                Clock.systemUTC(),
+                accountService
+        );
         given(googleOAuthClient.getAccessToken(CODE)).willReturn(TOKEN);
         lenient().when(jwtProvider.createAccessToken(any(), any())).thenReturn("our-access");
         lenient().when(jwtProvider.createRefreshToken(any())).thenReturn("our-refresh");
