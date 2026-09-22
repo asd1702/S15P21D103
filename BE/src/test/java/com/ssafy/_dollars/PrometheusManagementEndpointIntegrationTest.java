@@ -42,7 +42,11 @@ class PrometheusManagementEndpointIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("jvm_memory_used_bytes");
+        assertThat(response.body())
+                .contains("jvm_memory_used_bytes")
+                .contains("sse_connections_active")
+                .contains("sse_connections_total")
+                .contains("sse_disconnects_total");
     }
 
     @Test
