@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useDismissOnBackdropClick } from "../../../../hooks/useDismissOnBackdropClick";
 import type { ChatRoom } from "../../api/chatApi";
 import style from "./DeleteChatDialog.module.css";
 
@@ -58,17 +59,10 @@ export default function DeleteChatDialog({
     };
   }, [isDeleting, onCancel]);
 
+  useDismissOnBackdropClick(dialogRef, onCancel, { enabled: !isDeleting });
+
   return (
-    <dialog
-      ref={dialogRef}
-      className={style.dialog}
-      aria-labelledby={TITLE_ID}
-      onClick={(event) => {
-        if (event.target === dialogRef.current && !isDeleting) {
-          onCancel();
-        }
-      }}
-    >
+    <dialog ref={dialogRef} className={style.dialog} aria-labelledby={TITLE_ID}>
       <h2 id={TITLE_ID} className={style.title}>
         채팅방을 삭제할까요?
       </h2>

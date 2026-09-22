@@ -460,8 +460,8 @@
 }
 
 .summaryHint svg { flex-shrink: 0; color: #6a6a7a; }
-.up { color: #8d84ff; font-weight: 650; }
-.down { color: #ff7b7b; font-weight: 650; }
+.up { color: var(--color-rise); font-weight: 650; }
+.down { color: var(--color-fall); font-weight: 650; }
 
 .drawerSectionLabel {
   margin: 0 6px 6px;
