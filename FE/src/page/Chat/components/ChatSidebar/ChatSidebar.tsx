@@ -90,6 +90,8 @@ export default function ChatSidebar({
 }: ChatSidebarProps) {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
+  const profileImg = user?.profileImg ?? "";
+  const [brokenProfileImg, setBrokenProfileImg] = useState<string | null>(null);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
   const recentSectionRef = useRef<HTMLElement>(null);
@@ -361,7 +363,17 @@ export default function ChatSidebar({
           onClick={() => setIsUserMenuOpen((open) => !open)}
         >
           <span className={style.avatar}>
-            <User size={18} />
+            {profileImg && brokenProfileImg !== profileImg ? (
+              <img
+                className={style.avatarImage}
+                src={profileImg}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setBrokenProfileImg(profileImg)}
+              />
+            ) : (
+              <User size={18} />
+            )}
           </span>
           <span className={style.userText}>
             <span className={style.userName}>{user?.name ?? "게스트"}</span>

@@ -197,9 +197,16 @@
   justify-content: center;
   width: 36px;
   height: 36px;
+  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 50%;
   color: var(--color-text-secondary);
+}
+
+.avatarImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .userText {
