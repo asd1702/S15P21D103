@@ -35,6 +35,8 @@ REQUIRED_TOOL_NAMES = frozenset(
 
 FEATURE_TOOL_NAMES: dict[Feature, frozenset[str]] = {
     "general": frozenset(),
+    "finance_education": frozenset(),
+    "unsupported": frozenset(),
     "order": frozenset(
         {
             "create_order_draft",

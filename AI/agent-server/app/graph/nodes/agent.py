@@ -2,11 +2,12 @@
 
 from collections.abc import Sequence
 
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
 from app.clients.llm import get_llm
 from app.clients.mcp import tools_for_order_intent
+from app.config import get_settings
 from app.graph.state import Feature, GraphState
 from app.prompts.system import FEATURE_PROMPTS
 
@@ -58,6 +59,29 @@ def create_order_agent_node(tools: Sequence[BaseTool]):
         }
 
     return order_agent_node
+
+
+async def finance_education_agent_node(state: GraphState) -> dict:
+    """주식 기초 개념만 저비용 모델과 제한된 자연어 대화로 설명한다."""
+    settings = get_settings()
+    model = get_llm(settings.llm_model_utility)
+    conversational_messages = [
+        message
+        for message in state["messages"]
+        if isinstance(message, HumanMessage)
+        or (isinstance(message, AIMessage) and not message.tool_calls and bool(message.text))
+    ]
+    messages = [
+        SystemMessage(content=FEATURE_PROMPTS["finance_education"]),
+        *conversational_messages[-8:],
+    ]
+    response = await model.ainvoke(messages)
+
+    return {
+        "messages": [response],
+        "iteration": state.get("iteration", 0) + 1,
+        "route": "finance_education",
+    }
 
 
 async def iteration_limit_node(state: GraphState) -> dict:

@@ -17,7 +17,12 @@ from app.clients.mcp import (
     tools_for_stock_identification,
 )
 from app.config import get_settings
-from app.graph.nodes.agent import create_agent_node, create_order_agent_node, iteration_limit_node
+from app.graph.nodes.agent import (
+    create_agent_node,
+    create_order_agent_node,
+    finance_education_agent_node,
+    iteration_limit_node,
+)
 from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
@@ -58,6 +63,7 @@ from app.graph.nodes.portfolio_render import (
 )
 from app.graph.nodes.portfolio_tools import portfolio_tool_call_node
 from app.graph.nodes.router import route_node
+from app.graph.nodes.scope import general_reply_node, unsupported_reply_node
 from app.graph.nodes.stock_analysis_prompt import stock_analysis_prompt_node
 from app.graph.nodes.stock_analysis_tools import stock_analysis_tool_call_node
 from app.graph.nodes.stock_error import guard_stock_intent, guard_stock_prompt
@@ -79,6 +85,12 @@ _REACT_FEATURES: tuple[Feature, ...] = ("order", "insight")
 
 
 def _route_to_agent(state: GraphState) -> str:
+    if state["route"] == "general":
+        return "general_reply"
+    if state["route"] == "finance_education":
+        return "finance_education_agent"
+    if state["route"] == "unsupported":
+        return "unsupported_reply"
     if state["route"] == "order":
         return "order_guardrail"
     if state["route"] == "portfolio":
@@ -194,7 +206,9 @@ def build_graph(
     graph = StateGraph(GraphState, context_schema=RequestContext)
 
     graph.add_node("router", router)
-    graph.add_node("general_agent", create_agent_node("general", []))
+    graph.add_node("general_reply", general_reply_node)
+    graph.add_node("finance_education_agent", finance_education_agent_node)
+    graph.add_node("unsupported_reply", unsupported_reply_node)
     graph.add_node("iteration_limit", iteration_limit_node)
 
     graph.add_node("order_agent", create_order_agent_node(grouped_tools["order"]))
@@ -257,7 +271,9 @@ def build_graph(
         "router",
         _route_to_agent,
         {
-            "general_agent": "general_agent",
+            "general_reply": "general_reply",
+            "finance_education_agent": "finance_education_agent",
+            "unsupported_reply": "unsupported_reply",
             "order_guardrail": "order_guardrail",
             "stock_analysis_intent": "stock_analysis_intent",
             "insight_agent": "insight_agent",
@@ -265,7 +281,9 @@ def build_graph(
             "news_guardrail": "news_guardrail",
         },
     )
-    graph.add_edge("general_agent", END)
+    graph.add_edge("general_reply", END)
+    graph.add_edge("finance_education_agent", END)
+    graph.add_edge("unsupported_reply", END)
     graph.add_conditional_edges(
         "order_guardrail",
         lambda state: (
