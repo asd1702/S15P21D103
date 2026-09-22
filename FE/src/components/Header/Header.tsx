@@ -1,16 +1,13 @@
 import { Link } from "react-router-dom";
-import { useHomePath } from "../../hooks/useHomePath";
 import style from "./Header.module.css";
 import logo from "../../assets/logo.svg";
 
 export default function Header() {
-  const homePath = useHomePath();
-
   return (
     <header className={style.header}>
       <div className={style.container}>
-        {/* 로그인한 사용자는 랜딩이 아니라 대화 화면으로 간다. */}
-        <Link to={homePath} className={style.logoContainer} aria-label="사달라 홈으로">
+        {/* 로그인하지 않았으면 /chat 앞의 RequireAuth 가 로그인 화면으로 보낸다. */}
+        <Link to="/chat" className={style.logoContainer} aria-label="사달라 대화로 이동">
           <img src={logo} alt="" className={style.logo} />
           <span>사달라</span>
         </Link>

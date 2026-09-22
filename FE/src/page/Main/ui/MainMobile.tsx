@@ -10,7 +10,7 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Carousel from "../../../mobile/components/Carousel/Carousel";
 import logo from "../../../assets/logo.svg";
 import style from "../css/Main.mobile.module.css";
@@ -177,10 +177,10 @@ export default function MainMobile() {
     <main ref={pageRef} className={style.main}>
       {/* 상단 바 — 앱을 열었을 때 첫 줄이 로고여야 "앱을 켰다"는 감각이 생긴다. */}
       <header className={style.topBar}>
-        <span className={style.brand}>
+        <Link to="/chat" className={style.brand} aria-label="사달라 대화로 이동">
           <img src={logo} alt="" />
           사달라
-        </span>
+        </Link>
       </header>
 
       <section
