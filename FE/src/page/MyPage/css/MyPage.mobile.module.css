@@ -294,3 +294,32 @@
 }
 
 .cardCta:disabled { opacity: 0.45; }
+
+/* ---------- 매매 내역 카드 ---------- */
+
+.orderCount { display: flex; align-items: baseline; gap: 7px; margin: 2px 0; }
+.orderCount strong {
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  font-variant-numeric: tabular-nums;
+}
+.orderCount span { color: #8f8f9d; font-size: 0.75rem; }
+
+.orderLatest {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  min-width: 0;
+  color: #9a9aab;
+  font-size: 0.8125rem;
+}
+
+.orderName {
+  color: #dedee6;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

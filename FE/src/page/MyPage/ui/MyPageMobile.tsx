@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ChartPie, ChevronRight, CircleUserRound, Landmark, LogOut, Pencil, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { ChartPie, ChevronRight, CircleUserRound, Landmark, LogOut, Pencil, ReceiptText, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import AppBar from "../../../mobile/components/AppBar/AppBar";
 import Carousel from "../../../mobile/components/Carousel/Carousel";
@@ -18,6 +18,7 @@ export default function MyPageMobile() {
   const {
     profile, isProfileLoading, profileError, retryProfile, applyProfile,
     account, accountStatus, accountError, balance, positions, isBalanceLoading, balanceError, retryAccount,
+    recentOrders, isOrdersLoading, ordersError, recentOrderDays,
     dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
   const { showToast } = useToast();
@@ -163,6 +164,40 @@ export default function MyPageMobile() {
             >
               포트폴리오 보기<ChevronRight size={16} />
             </button>
+          </section>
+
+          <section className={style.card} aria-labelledby="m-orders-heading">
+            <div className={style.cardHeader}>
+              <h2 id="m-orders-heading">매매 내역</h2>
+              <span className={style.cardIcon}><ReceiptText size={18} strokeWidth={1.6} /></span>
+            </div>
+
+            {isOrdersLoading ? (
+              <p className={style.cardState}>불러오는 중…</p>
+            ) : ordersError ? (
+              <p className={style.cardState}>{ordersError}</p>
+            ) : recentOrders.length === 0 ? (
+              <p className={style.cardState}>최근 {recentOrderDays}일 동안 주문한 내역이 없어요.</p>
+            ) : (
+              <>
+                <div className={style.orderCount}>
+                  <strong>{recentOrders.length}건</strong>
+                  <span>최근 {recentOrderDays}일</span>
+                </div>
+                {/* 목록 전체는 /orders 가 보여 준다. 여기서는 가장 최근 한 건만. */}
+                <p className={style.orderLatest}>
+                  <span className={style.orderName}>{recentOrders[0].name}</span>
+                  <span>
+                    {recentOrders[0].side === "BUY" ? "매수" : "매도"} ·{" "}
+                    {recentOrders[0].orderQty.toLocaleString("ko-KR")}주
+                  </span>
+                </p>
+              </>
+            )}
+
+            <Link className={style.cardCta} to="/orders">
+              매매 내역 보기<ChevronRight size={16} />
+            </Link>
           </section>
         </Carousel>
 

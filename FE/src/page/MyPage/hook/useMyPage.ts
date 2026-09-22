@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useAuthStore } from "../../../store/authStore";
 import { useLogout } from "../../../hooks/useLogout";
 import { useConnectedAccount } from "../../../hooks/useConnectedAccount";
+import { useOrderHistory } from "../../Orders/hooks/useOrderHistory";
 import { useUserProfile } from "./useUserProfile";
 import { useWithdraw } from "./useWithdraw";
 
@@ -40,6 +41,9 @@ export const dialogContent: Record<
   },
 };
 
+/** 카드에 얹을 최근 주문의 범위. 목록 화면(/orders)의 기본 기간과 같은 창을 본다. */
+const RECENT_ORDER_DAYS = 7;
+
 export default function useMyPage() {
   const user = useAuthStore((state) => state.user);
   const {
@@ -65,6 +69,12 @@ export default function useMyPage() {
     error: withdrawError,
     clearError: clearWithdrawError,
   } = useWithdraw();
+  // 카드에는 건수와 가장 최근 한 건만 얹는다. 전체 목록은 /orders 가 따로 갖고 있다.
+  const {
+    orders: recentOrders,
+    isLoading: isOrdersLoading,
+    error: ordersError,
+  } = useOrderHistory(RECENT_ORDER_DAYS, "ALL");
   const [dialog, setDialog] = useState<MyPageDialog | null>(null);
 
   // 서버 응답을 우선하되, 도착 전까지는 로그인 때 저장해 둔 값을 그대로 보여준다.
@@ -90,6 +100,10 @@ export default function useMyPage() {
     isBalanceLoading,
     balanceError,
     retryAccount,
+    recentOrders,
+    isOrdersLoading,
+    ordersError,
+    recentOrderDays: RECENT_ORDER_DAYS,
     dialog,
     setDialog,
     logout,

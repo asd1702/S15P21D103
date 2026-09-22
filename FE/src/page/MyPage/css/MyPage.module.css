@@ -714,3 +714,31 @@
 .wideDialog h2 {
   margin-bottom: 20px;
 }
+
+/* ---------- 매매 내역 카드 ---------- */
+
+.orderCount { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 2px; }
+.orderCount strong { font-size: 26px; font-weight: 700; letter-spacing: -0.8px; font-variant-numeric: tabular-nums; }
+.orderCount span { color: #8f8f9d; font-size: 13px; }
+
+.orderLatest {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: #9a9aab;
+  font-size: 13px;
+  /* 종목명이 길어도 카드 밖으로 밀지 않는다. */
+  min-width: 0;
+}
+
+.orderName {
+  color: #dedee6;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 카드가 셋이 되면서 2열 고정으로는 마지막 하나가 혼자 한 줄을 차지한다. */
+.cards { grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); }

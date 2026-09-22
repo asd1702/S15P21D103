@@ -4,6 +4,7 @@ import {
   CircleUserRound,
   Landmark,
   LogOut,
+  ReceiptText,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -26,6 +27,10 @@ export default function MyPageDesktop() {
     profileError,
     retryProfile,
     applyProfile,
+    recentOrders,
+    isOrdersLoading,
+    ordersError,
+    recentOrderDays,
     account,
     accountStatus,
     accountError,
@@ -283,6 +288,46 @@ export default function MyPageDesktop() {
               포트폴리오 보기
               <ChevronRight />
             </button>
+          </section>
+
+          <section className={style.section} aria-labelledby="orders-heading">
+            <div className={style.sectionHeader}>
+              <h2 id="orders-heading">매매 내역</h2>
+              <span className={style.roundIcon}>
+                <ReceiptText size={28} strokeWidth={1.5} />
+              </span>
+            </div>
+
+            {isOrdersLoading ? (
+              <p className={style.accountState}>주문 내역을 불러오는 중이에요…</p>
+            ) : ordersError ? (
+              <p className={style.accountState}>{ordersError}</p>
+            ) : recentOrders.length === 0 ? (
+              <p className={style.accountState}>
+                최근 {recentOrderDays}일 동안 주문한 내역이 없어요.
+              </p>
+            ) : (
+              <>
+                <div className={style.orderCount}>
+                  <strong>{recentOrders.length}건</strong>
+                  <span>최근 {recentOrderDays}일</span>
+                </div>
+                {/* 목록 전체는 /orders 가 보여 준다. 여기서는 가장 최근 한 건만. */}
+                <p className={style.orderLatest}>
+                  <span className={style.orderName}>{recentOrders[0].name}</span>
+                  <span>
+                    {recentOrders[0].side === "BUY" ? "매수" : "매도"} ·{" "}
+                    {recentOrders[0].orderQty.toLocaleString("ko-KR")}주
+                  </span>
+                </p>
+              </>
+            )}
+
+            <p className={style.note}>주문 상태와 체결 내역을 기간별로 확인할 수 있어요.</p>
+            <Link className={style.actionLink} to="/orders">
+              매매 내역 보기
+              <ChevronRight />
+            </Link>
           </section>
         </div>
 
