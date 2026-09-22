@@ -4,6 +4,7 @@ import { toPortfolioSlices } from "../components/portfolioSlices";
 import PortfolioDialog from "./PortfolioDialog";
 import { Link } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
+import { useHomePath } from "../../../hooks/useHomePath";
 import useMyPage from "../hook/useMyPage";
 import MyPageDialog from "./MyPageDialog";
 import ProfileEditDialog from "./ProfileEditDialog";
@@ -15,13 +16,14 @@ export default function MyPageDesktop() {
     account, accountStatus, accountError, balance, positions, isBalanceLoading, balanceError, retryAccount,
     dialog, setDialog, logout, isLoggingOut, withdraw, isWithdrawing, withdrawError,
   } = useMyPage();
+  const homePath = useHomePath();
 
   const signedRate = (rate: number) => `${rate > 0 ? "+" : ""}${rate.toFixed(2)}%`;
 
   return (
     <div className={style.page}>
       <header className={style.header}>
-        <Link to="/" className={style.logo}><img src={logo} alt="" /><span>사달라</span></Link>
+        <Link to={homePath} className={style.logo}><img src={logo} alt="" /><span>사달라</span></Link>
       </header>
 
       <main className={style.content}>

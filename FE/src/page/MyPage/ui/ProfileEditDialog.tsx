@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { CircleUserRound, X } from "lucide-react";
+import { useDismissOnBackdropClick } from "../../../hooks/useDismissOnBackdropClick";
 import { useProfileEdit } from "../hook/useProfileEdit";
 import type { UserProfile } from "../api/userApi";
 import style from "../css/MyPage.module.css";
@@ -23,6 +24,8 @@ export default function ProfileEditDialog({ initial, onUpdated, onClose }: Props
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+
+  useDismissOnBackdropClick(ref, onClose, { enabled: !isSubmitting });
 
   const preview = profileImg.trim();
 

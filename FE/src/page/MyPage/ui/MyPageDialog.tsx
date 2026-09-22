@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { X } from "lucide-react";
+import { useDismissOnBackdropClick } from "../../../hooks/useDismissOnBackdropClick";
 import { dialogContent, type InfoDialog } from "../hook/useMyPage";
 import style from "../css/MyPage.module.css";
 
@@ -37,6 +38,8 @@ export default function MyPageDialog({
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+
+  useDismissOnBackdropClick(ref, onClose, { enabled: !isWithdrawing });
 
   return (
     <dialog ref={ref} className={style.dialog} onCancel={onClose} aria-labelledby="mypage-dialog-title">

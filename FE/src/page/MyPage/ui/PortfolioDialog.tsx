@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { useDismissOnBackdropClick } from "../../../hooks/useDismissOnBackdropClick";
 import PortfolioDetail from "../components/PortfolioDetail";
 import type { BalancePosition, BalanceSummary } from "../../../api/accountApi";
 import style from "../css/MyPage.module.css";
@@ -18,6 +19,8 @@ export default function PortfolioDialog({ summary, positions, onClose }: Props) 
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+
+  useDismissOnBackdropClick(ref, onClose);
 
   return (
     <dialog
