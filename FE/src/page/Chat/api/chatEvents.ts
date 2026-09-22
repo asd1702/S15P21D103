@@ -12,6 +12,7 @@ const SIDES: readonly OrderSide[] = ["BUY", "SELL"];
 const ORDER_TYPES: readonly OrderType[] = ["LIMIT", "MARKET"];
 const STATUSES: readonly ApprovalStatus[] = [
   "READY",
+  "APPROVED",
   "EXPIRED",
   "SUPERSEDED",
   "SUBMITTED",
@@ -54,6 +55,10 @@ const isOneOf = <T extends string>(
   allowed: readonly T[],
 ): value is T => typeof value === "string" && allowed.includes(value as T);
 
+// 모르는 상태라고 카드를 비우면 주문 기록이 조용히 사라진다. 결과 확인 안내로 남긴다.
+export const toApprovalStatus = (value: unknown): ApprovalStatus =>
+  isOneOf(value, STATUSES) ? value : "UNKNOWN";
+
 const optionalNumber = (value: unknown): number | null =>
   typeof value === "number" ? value : null;
 
@@ -87,7 +92,7 @@ export const parseOrderApproval = (data: unknown): OrderApproval | null => {
     return null;
   }
 
-  if (typeof expiresAt !== "string" || !isOneOf(status, STATUSES)) {
+  if (typeof expiresAt !== "string" || typeof status !== "string") {
     return null;
   }
 
@@ -113,7 +118,7 @@ export const parseOrderApproval = (data: unknown): OrderApproval | null => {
         )
       : [],
     expiresAt,
-    status,
+    status: toApprovalStatus(status),
     orderId: optionalString(source.orderId),
     filledQty: optionalNumber(source.filledQty),
     filledPrice: optionalNumber(source.filledPrice),

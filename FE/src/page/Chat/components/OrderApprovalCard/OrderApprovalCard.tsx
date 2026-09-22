@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
 import type { OrderApproval } from "../../api/chatApi";
+import { toApprovalStatus } from "../../api/chatEvents";
 import type { OrderFailure } from "../../hooks/useChatMessages";
 import style from "./OrderApprovalCard.module.css";
 import { assertFreshDeadline, parseServerTime } from "../../../../utils/serverTime";
@@ -58,9 +59,10 @@ export default function OrderApprovalCard({
   onConfirm,
 }: OrderApprovalCardProps) {
   const [isConfirming, setIsConfirming] = useState(false);
-  const remaining = useRemaining(approval.expiresAt, approval.status === "READY");
-  const isExpired = approval.status === "EXPIRED" || remaining <= 0;
-  const isReady = approval.status === "READY" && !isExpired;
+  const status = toApprovalStatus(approval.status);
+  const remaining = useRemaining(approval.expiresAt, status === "READY");
+  const isExpired = status === "EXPIRED" || remaining <= 0;
+  const isReady = status === "READY" && !isExpired;
   const isBuy = approval.side === "BUY";
   const isReal = approval.env === "real";
   const amountLabel = approval.isEstimate ? "예상 주문금액" : "주문금액";
@@ -82,7 +84,9 @@ export default function OrderApprovalCard({
       return "주문을 전송하고 있어요.";
     }
 
-    switch (approval.status) {
+    switch (status) {
+      case "APPROVED":
+        return "주문 요청을 보냈어요. 결과는 주문 내역에서 확인해 주세요.";
       case "SUBMITTED":
         return "주문을 전송했어요. 체결을 기다리는 중이에요.";
       case "PARTIALLY_FILLED":
@@ -109,11 +113,11 @@ export default function OrderApprovalCard({
    * 확인 불가 상태는 빨간 실패 톤으로 보이면 안 된다. 실제로 체결됐을 수 있어서
    * 재주문을 유도하면 이중 주문이 난다. 주의 톤으로 두고 주문 내역으로 보낸다.
    */
-  const isUnknown = approval.status === "UNKNOWN";
+  const isUnknown = status === "UNKNOWN";
 
   return (
     <div
-      className={`${style.card} ${approval.status === "SUPERSEDED" ? style.faded : ""}`}
+      className={`${style.card} ${status === "SUPERSEDED" ? style.faded : ""}`}
     >
       <div className={style.header}>
         <div className={style.stock}>
@@ -241,6 +245,12 @@ export default function OrderApprovalCard({
       )}
 
       {isReady && notice && <p className={style.detail}>{notice}</p>}
+
+      {status === "APPROVED" && (
+        <Link className={style.linkButton} to="/orders">
+          주문 내역 보기
+        </Link>
+      )}
 
       {isUnknown && (
         <div className={style.caution} role="status">
