@@ -1,6 +1,6 @@
 import { authorizedRequest } from "../../../api/apiClient";
 
-export type OrderHistoryFilter = "ALL" | "FILLED" | "PENDING";
+export type OrderHistoryFilter = "ALL" | "FILLED" | "PENDING" | "FAILED";
 export type OrderHistoryStatus =
   | "PENDING"
   | "PARTIAL"

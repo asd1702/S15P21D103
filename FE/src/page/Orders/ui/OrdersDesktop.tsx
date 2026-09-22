@@ -20,9 +20,10 @@ import style from "../Orders.module.css";
 
 const PERIODS = [1, 7, 30] as const;
 const FILTERS: { value: OrderHistoryFilter; label: string }[] = [
-  { value: "ALL", label: "전체" },
   { value: "PENDING", label: "미체결" },
   { value: "FILLED", label: "체결" },
+  { value: "FAILED", label: "실패" },
+  { value: "ALL", label: "전체" },
 ];
 
 const STATUS_LABEL: Record<OrderHistoryStatus, string> = {
