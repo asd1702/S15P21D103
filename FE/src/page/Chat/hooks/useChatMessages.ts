@@ -101,6 +101,7 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [timedOutChatIds, setTimedOutChatIds] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
+  const [replyWaitRound, setReplyWaitRound] = useState(0);
   const [submittingApprovalIds, setSubmittingApprovalIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
@@ -478,7 +479,17 @@ export const useChatMessages = (activeChatId: number | null) => {
     }, REPLY_TIMEOUT_MS);
 
     return () => clearTimeout(timer);
-  }, [activeChatId, awaitingMessageId]);
+  }, [activeChatId, awaitingMessageId, replyWaitRound]);
+
+  const retryReply = useCallback(() => {
+    if (activeChatId === null) {
+      return;
+    }
+
+    clearReplyTimeout(activeChatId);
+    setReplyWaitRound((round) => round + 1);
+    retry();
+  }, [activeChatId, clearReplyTimeout, retry]);
 
   return {
     messages: conversation.messages,
@@ -501,5 +512,6 @@ export const useChatMessages = (activeChatId: number | null) => {
     orderErrors,
     isAwaitingReply: isAwaitingReply && !isReplyTimedOut,
     replyError: isReplyTimedOut ? REPLY_TIMEOUT_MESSAGE : "",
+    retryReply,
   };
 };
