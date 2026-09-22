@@ -9,18 +9,20 @@ KIS 가 주는 실패를 **"버그인지 장 마감인지" 구분할 수 없다.
     ❌ "일시적인 오류가 발생했습니다"        ← 모델이 얼버무린다
     ✅ "오늘은 휴장일이라 조회할 수 없어요"   ← 정확
 
-판정(`is_market_open`)과 조회(`check_market_open`)를 나눠 둔다. 실연동에서만
+판정(`is_market_open`·`market_is_open`)과 차단(`check_market_open`)을 나눠 둔다. 실연동에서만
 도는 경로를 테스트로 덮으려면 판정이 순수 함수여야 한다.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from app.clients import get_kis_client
 from app.config import settings
 from app.envelope import ErrorCode, ToolError
+
+if TYPE_CHECKING:
+    from app.clients.kis import KisClient
 
 KST = timezone(timedelta(hours=9))
 
@@ -63,26 +65,34 @@ def is_market_open(rows: list[dict[str, Any]], now: datetime) -> bool:
     return open_day and MARKET_OPEN <= now.time() <= MARKET_CLOSE
 
 
-async def check_market_open() -> None:
-    """장이 닫혀 있으면 `MARKET_CLOSED`.
+async def market_is_open(client: KisClient) -> bool:
+    """지금 정규장 안인지. 휴장일은 KIS `chk-holiday` 로 확인하고 날짜별로 캐시한다.
 
-    실시간 시세·주문 경로에만 건다. 과거 시세·투자의견·계좌·주문내역은 장이
-    닫혀도 조회되므로 부르지 않는다.
+    조회 tool 이 이 값을 응답에 `marketOpen` 으로 싣는다. 장이 닫혀도 KIS 는 종가를 주므로
+    조회는 막지 않는다 — 사용자는 "얼마야"에 종가라도 들어야 한다 (2026-09-21 결정).
     """
     if settings.mcp_mode == "mock":
         # Mock 에서는 강제하지 않는다. 개발 시간 대부분이 장 마감 후라
-        # 켜 두면 시세·주문 tool 이 전부 막혀 Mock 의 존재 이유가 사라진다.
-        if settings.mock_market_closed:
-            raise ToolError(ErrorCode.MARKET_CLOSED)
-        return
+        # 켜 두면 주문 tool 이 막혀 Mock 의 존재 이유가 사라진다.
+        return not settings.mock_market_closed
 
     now = datetime.now(KST)
     key = now.strftime("%Y%m%d")
     if key not in _open_day_cache:
-        res = await get_kis_client().chk_holiday(key)
+        res = await client.chk_holiday(key)
         open_day = is_open_day(res.get("output") or [], now.date())
         _open_day_cache.clear()  # 날짜가 바뀌면 옛 항목은 필요 없다
         _open_day_cache[key] = now.weekday() < 5 if open_day is None else open_day
 
-    if not (_open_day_cache[key] and MARKET_OPEN <= now.time() <= MARKET_CLOSE):
+    return bool(_open_day_cache[key] and MARKET_OPEN <= now.time() <= MARKET_CLOSE)
+
+
+async def check_market_open(client: KisClient) -> None:
+    """장이 닫혀 있으면 `MARKET_CLOSED`. **주문 경로(`create_order_draft`)에만 건다.**
+
+    시세·지수·순위 조회는 2026-09-21 부터 막지 않는다 — KIS 가 마감 후에도 종가를 주고,
+    증권 앱들도 다 보여준다. 대신 응답의 `marketOpen: false` 로 "종가 기준"임을 알린다.
+    과거 시세·투자의견·계좌·주문내역은 원래부터 걸지 않았다.
+    """
+    if not await market_is_open(client):
         raise ToolError(ErrorCode.MARKET_CLOSED)

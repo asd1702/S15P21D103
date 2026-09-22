@@ -15,14 +15,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -34,7 +38,9 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.inOrder;
 
 @ExtendWith(MockitoExtension.class)
 class OrderApprovalServiceTest {
@@ -43,6 +49,10 @@ class OrderApprovalServiceTest {
     private static final Long CHAT_ID = 10L;
     private static final Long MESSAGE_ID = 100L;
     private static final String APPROVAL_ID = "ord_abc123";
+    private static final Clock FIXED_CLOCK = Clock.fixed(
+            OffsetDateTime.of(2026, 9, 20, 11, 0, 0, 0, ZoneOffset.ofHours(9)).toInstant(),
+            ZoneId.of("Asia/Seoul")
+    );
 
     @Mock
     OrderApprovalRepository orderApprovalRepository;
@@ -87,15 +97,191 @@ class OrderApprovalServiceTest {
     @Test
     @DisplayName("같은 승인안이 다시 들어오면 먼저 저장된 것을 유지한다")
     void keepsTheFirstApprovalWhenItArrivesTwice() {
-        OrderApproval existing = stored(entity(OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(3)));
+        OffsetDateTime expiresAt = OffsetDateTime.of(2026, 9, 20, 11, 33, 0, 0, ZoneOffset.ofHours(9));
+        OrderApproval existing = stored(entity(expiresAt));
         given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.of(existing));
 
-        OrderApprovalResponse response = orderApprovalService.save(USER_ID, CHAT_ID, MESSAGE_ID, command());
+        OrderApprovalResponse response = orderApprovalService.save(
+                USER_ID,
+                CHAT_ID,
+                MESSAGE_ID,
+                command("LIMIT", 72300L, expiresAt.toString())
+        );
 
         assertThat(response.approvalId()).isEqualTo(APPROVAL_ID);
         verify(orderApprovalRepository, never()).saveAndFlush(any(OrderApproval.class));
         verify(orderApprovalRepository, never())
                 .supersedeOthers(anyLong(), anyString(), any(ApprovalStatus.class), any(LocalDateTime.class));
+    }
+
+    @Test
+    void rejectsSameApprovalIdWhenUserProvenanceDiffers() {
+        OrderApproval existing = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> orderApprovalService.save(999L, CHAT_ID, MESSAGE_ID, command(
+                "LIMIT", 72300L, "2026-09-20T11:33:00+09:00"
+        )))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_CONFLICT);
+        verify(orderApprovalRepository, never()).saveAndFlush(any(OrderApproval.class));
+    }
+
+    @Test
+    void rejectsSameApprovalIdWhenImmutablePayloadDiffers() {
+        OrderApproval existing = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> orderApprovalService.save(USER_ID, CHAT_ID, MESSAGE_ID,
+                new OrderApprovalCommand(
+                        APPROVAL_ID, "demo", "005930", "삼성전자", "BUY", 6,
+                        "LIMIT", 72300L, 433800L, false, 72300L, null, false,
+                        null, null, List.of("모의투자 계좌입니다."),
+                        "2026-09-20T11:33:00+09:00"
+                )))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_CONFLICT);
+        verify(orderApprovalRepository, never()).saveAndFlush(any(OrderApproval.class));
+    }
+
+    @Test
+    void treatsBigDecimalScaleDifferenceAsTheSameApproval() {
+        OffsetDateTime expiresAt = OffsetDateTime.parse("2026-09-20T11:33:00+09:00");
+        OrderApproval existing = stored(entity(expiresAt));
+        ReflectionTestUtils.setField(existing, "profitLossRate", new BigDecimal("1.00"));
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.of(existing));
+
+        OrderApprovalCommand command = new OrderApprovalCommand(
+                APPROVAL_ID, "demo", "005930", "삼성전자", "BUY", 5,
+                "LIMIT", 72300L, 361500L, false, 72300L, null, false,
+                null, new BigDecimal("1.0"), List.of("모의투자 계좌입니다."),
+                expiresAt.toString()
+        );
+
+        assertThat(orderApprovalService.save(USER_ID, CHAT_ID, MESSAGE_ID, command).approvalId())
+                .isEqualTo(APPROVAL_ID);
+        verify(orderApprovalRepository, never()).saveAndFlush(any(OrderApproval.class));
+    }
+
+    @Test
+    void turnsUniqueInsertRaceIntoApprovalConflictWithoutReload() {
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID)).willReturn(Optional.empty());
+        given(orderApprovalRepository.saveAndFlush(any(OrderApproval.class)))
+                .willThrow(new DataIntegrityViolationException("duplicate"));
+
+        assertThatThrownBy(() -> orderApprovalService.save(USER_ID, CHAT_ID, MESSAGE_ID, command()))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_CONFLICT);
+        verify(orderApprovalRepository, times(1)).findByApprovalId(APPROVAL_ID);
+    }
+
+    @Test
+    void rejectsDifferentPayloadAfterUniqueInsertRace() {
+        OffsetDateTime expiresAt = OffsetDateTime.parse("2026-09-20T11:33:00+09:00");
+        given(orderApprovalRepository.findByApprovalId(APPROVAL_ID))
+                .willReturn(Optional.empty());
+        given(orderApprovalRepository.saveAndFlush(any(OrderApproval.class)))
+                .willThrow(new DataIntegrityViolationException("duplicate"));
+
+        assertThatThrownBy(() -> orderApprovalService.save(USER_ID, CHAT_ID, MESSAGE_ID,
+                new OrderApprovalCommand(
+                        APPROVAL_ID, "demo", "005930", "삼성전자", "BUY", 6,
+                        "LIMIT", 72300L, 433800L, false, 72300L, null, false,
+                        null, null, List.of("모의투자 계좌입니다."), expiresAt.toString()
+                )))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_CONFLICT);
+        verify(orderApprovalRepository, times(1)).findByApprovalId(APPROVAL_ID);
+    }
+
+    @Test
+    void approvesOwnedReadyApprovalUsingInjectedClock() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        OrderApprovalResponse response = service.approve(USER_ID, APPROVAL_ID);
+
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+        assertThat(response.status()).isEqualTo(ApprovalStatus.APPROVED);
+        verify(orderApprovalRepository).findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID);
+    }
+
+    @Test
+    void calculatesExpiryTimeAfterTheApprovalRowLockLookup() {
+        Clock clock = org.mockito.Mockito.mock(Clock.class);
+        given(clock.instant()).willReturn(FIXED_CLOCK.instant());
+        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, clock);
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        service.approve(USER_ID, APPROVAL_ID);
+
+        InOrder order = inOrder(orderApprovalRepository, clock);
+        order.verify(orderApprovalRepository).findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID);
+        order.verify(clock).instant();
+    }
+
+    @Test
+    void approvedApprovalIsIdempotent() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        approval.approve();
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThat(service.approve(USER_ID, APPROVAL_ID).status()).isEqualTo(ApprovalStatus.APPROVED);
+        verify(orderApprovalRepository).findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID);
+    }
+
+    @Test
+    void rejectsExpiredReadyApproval() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T10:59:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.approve(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_EXPIRED);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.READY);
+    }
+
+    @Test
+    void hidesMissingAndForeignApprovalAsNotFound() {
+        OrderApprovalService service = serviceWithFixedClock();
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(anyString(), anyLong()))
+                .willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.approve(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        assertThatThrownBy(() -> service.approve(999L, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    void rejectsNonReadyApproval() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        ReflectionTestUtils.setField(approval, "status", ApprovalStatus.SUPERSEDED);
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.approve(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_NOT_APPROVABLE);
     }
 
     @Test
@@ -168,6 +354,10 @@ class OrderApprovalServiceTest {
 
     private OrderApprovalCommand command() {
         return command("LIMIT", 72300L, OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(3).toString());
+    }
+
+    private OrderApprovalService serviceWithFixedClock() {
+        return new OrderApprovalService(orderApprovalRepository, FIXED_CLOCK);
     }
 
     private OrderApprovalCommand command(String orderType, Long price, String expiresAt) {

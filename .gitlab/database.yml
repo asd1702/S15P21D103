@@ -1,5 +1,8 @@
 .runtime-release-rules:
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - database/migrations/**/*
@@ -16,6 +19,7 @@
 
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
 
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
@@ -47,6 +51,10 @@ database-verify:
     TEST_POSTGRES_URL: "jdbc:postgresql://postgres:5432/flyway_verify"
     TEST_POSTGRES_USER: "flyway"
     TEST_POSTGRES_PASSWORD: "flyway"
+    # Deterministic test-only 32-byte AES key for the Spring schema smoke
+    # context. This is not a runtime credential.
+    APPKEY_ENC_CURRENT_KEY_ID: "v1"
+    APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
   extends:
     - .runtime-release-rules
@@ -128,12 +136,17 @@ database-migrate:
       optional: true
     - job: mcp-build
       optional: true
+    - job: runtime-validate
+      optional: true
 
   resource_group: saddallar-db-migration
 
   allow_failure: false
 
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - database/migrations/**/*
@@ -148,6 +161,7 @@ database-migrate:
         - .gitlab-ci.yml
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
         - AI/mcp-server/**/*
@@ -155,6 +169,7 @@ database-migrate:
         - AI/contracts/**/*
         - k3s/ACTIVE_PROFILE
       when: manual
+      allow_failure: false
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
@@ -170,6 +185,7 @@ database-migrate:
         - .gitlab-ci.yml
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - AI/agent-server/**/*
         - k3s/agent-server/**/*
         - AI/mcp-server/**/*

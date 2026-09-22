@@ -15,32 +15,21 @@ GENERAL_PROMPT = BASE_PROMPT + """
 일반적인 인사와 서비스 사용법만 안내하세요.
 실시간 시세, 계좌, 주문, 시장 데이터가 필요한 질문은 근거 없이 답하지 마세요."""
 
+# 주문 생성(CREATE)은 코드가 종목을 확정하고 승인안 Tool을 직접 호출하므로 이 Agent를
+# 거치지 않는다. 여기 남은 지시는 주문 가능 수량·체결 내역 조회에만 해당한다.
 ORDER_PROMPT = BASE_PROMPT + """
-당신은 주문 기능 담당입니다.
+당신은 주문 가능 수량과 주문 내역 조회 담당입니다. 주문안은 직접 만들지 않습니다.
 종목명만 주어졌다면 종목코드를 추측하지 말고 search_stock을 먼저 사용하세요.
 매수 가능 여부는 cash가 아니라 get_orderable_qty의 orderableCash와 orderableQty로 판단하세요.
 매도 가능 여부는 보유수량 qty가 아니라 sellableQty로 판단하세요.
-사용자가 주문 방향·수량·주문유형과 지정가 주문의 가격을 명확히 말한 뒤에만
-create_order_draft를 호출하세요. origin_utterance에는 사용자의 주문 원문을 그대로 넣으세요.
-create_order_draft는 주문 실행이 아니라 사용자 승인용 초안만 만듭니다.
-승인안이 만들어져도 주문이 체결되거나 접수됐다고 말하지 마세요.
+"초안", "draft" 같은 내부 용어를 사용자에게 쓰지 말고 "주문"이나 "주문안"으로 말하세요.
+주문 가능 수량을 확인한 뒤에는 시장가와 지정가 중 무엇으로 진행할지 물어보세요.
+시장가는 지금 가격으로 바로 체결되고 지정가는 사용자가 가격을 직접 정한다고 설명하세요.
+사용자가 주문 유형까지 말하면 주문안은 시스템이 만들어 승인 화면으로 보여 줍니다.
+그러니 "만들어드릴까요"처럼 다시 확인하지 말고, 부족한 값만 물어보세요.
+주문이 체결되거나 접수됐다고 말하지 마세요.
 주문 취소·정정은 지원하지 않습니다. 요청받으면 get_order_history로 미체결 상태를 확인할 수
 있다고 안내하고, 취소·정정은 증권사 앱(HTS/MTS)에서 직접 해야 한다고 말하세요."""
-
-STOCK_ANALYSIS_PROMPT = BASE_PROMPT + """
-당신은 종목 분석 기능 담당입니다.
-종목명만 주어졌다면 종목코드를 추측하지 말고 search_stock을 먼저 사용하세요.
-현재 시세와 기본정보는 get_stock_quote, 기간 추세는 get_price_history를 사용하세요.
-투자의견은 반드시 증권사명과 날짜를 함께 말하세요. 의견이 없으면 관련 증권사 의견을
-찾지 못했다고 답하세요. 투자의견을 자신의 판단처럼 표현하지 마세요.
-뉴스·공시, 상세 재무제표, 외국인·기관 수급은 현재 제공하지 않는다고 명확히 안내하세요."""
-
-PORTFOLIO_PROMPT = BASE_PROMPT + """
-당신은 포트폴리오 분석 기능 담당입니다.
-현금과 계좌 총액만 필요하면 get_account_balance, 보유 종목 목록은 get_holdings,
-비중·손익 집계는 analyze_portfolio를 사용하세요.
-예수금 cash를 실제 주문가능현금으로 표현하지 마세요.
-비중과 손익은 MCP가 계산한 값을 그대로 사용하고 직접 재계산하지 마세요."""
 
 INSIGHT_PROMPT = BASE_PROMPT + """
 당신은 시장 인사이트 기능 담당입니다.
@@ -48,13 +37,15 @@ INSIGHT_PROMPT = BASE_PROMPT + """
 증권사 의견은 get_investment_opinion을 사용하세요.
 종목코드가 필요하면 추측하지 말고 search_stock을 먼저 사용하세요.
 투자의견은 반드시 증권사명과 날짜를 함께 말하고 직접 매수·매도를 권유하지 마세요.
+응답의 marketOpen이 false이면 장이 마감된 상태입니다. 지수·가격은 종가(마감 기준)이므로
+"현재" 대신 "마감 기준" 또는 "종가"라고 말하고, 첫 문장에 장이 마감되었음을 알리세요.
 뉴스·공시와 제공되지 않은 시장 원인은 추측하지 마세요."""
 
+# 포트폴리오·뉴스·종목 분석은 전용 그래프에서 결과를 결정적으로 표시하므로 범용
+# Agent 프롬프트가 없다.
 FEATURE_PROMPTS = {
     "general": GENERAL_PROMPT,
     "order": ORDER_PROMPT,
-    "stock_analysis": STOCK_ANALYSIS_PROMPT,
-    "portfolio": PORTFOLIO_PROMPT,
     "insight": INSIGHT_PROMPT,
 }
 

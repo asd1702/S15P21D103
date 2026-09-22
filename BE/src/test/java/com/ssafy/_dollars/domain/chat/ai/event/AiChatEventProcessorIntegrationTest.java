@@ -14,6 +14,9 @@ import com.ssafy._dollars.domain.chat.repository.AiJobEventRepository;
 import com.ssafy._dollars.domain.chat.repository.AiJobRepository;
 import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.domain.chat.repository.MessageRepository;
+import com.ssafy._dollars.domain.chat.service.MessageService;
+import com.ssafy._dollars.domain.order.entity.ApprovalStatus;
+import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +50,12 @@ class AiChatEventProcessorIntegrationTest {
     @Autowired
     private AiJobEventRepository aiJobEventRepository;
 
+    @Autowired
+    private OrderApprovalRepository orderApprovalRepository;
+
+    @Autowired
+    private MessageService messageService;
+
     private Chat chat;
     private AiJob job;
 
@@ -69,6 +78,7 @@ class AiChatEventProcessorIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        orderApprovalRepository.deleteAll();
         aiJobEventRepository.deleteAll();
         aiJobRepository.deleteAll();
         messageRepository.deleteAll();
@@ -103,6 +113,30 @@ class AiChatEventProcessorIntegrationTest {
                 .hasSize(1);
     }
 
+    @Test
+    void completionApprovalIsStoredAndExposedOnTheAssistantMessage() {
+        processor.process(event("AI_JOB_COMPLETED", approvalPayload(), UUID.randomUUID()));
+
+        AiJob reloaded = aiJobRepository.findById(job.getAiJobId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(AiJobStatus.COMPLETED);
+        assertThat(reloaded.getAssistantMessageId()).isNotNull();
+
+        var approvals = orderApprovalRepository.findByMessageIdIn(
+                java.util.List.of(reloaded.getAssistantMessageId())
+        );
+        assertThat(approvals).hasSize(1);
+        assertThat(approvals.get(0).getApprovalId()).isEqualTo("approval-001");
+        assertThat(approvals.get(0).getMessageId()).isEqualTo(reloaded.getAssistantMessageId());
+        assertThat(approvals.get(0).getChatId()).isEqualTo(chat.getId());
+        assertThat(approvals.get(0).getUserId()).isEqualTo(USER_ID);
+        assertThat(approvals.get(0).getStatus()).isEqualTo(ApprovalStatus.READY);
+
+        assertThat(messageService.getMessages(USER_ID, chat.getId(), null, 20).messages())
+                .filteredOn(message -> message.messageId().equals(reloaded.getAssistantMessageId()))
+                .singleElement()
+                .satisfies(message -> assertThat(message.approval()).isNotNull());
+    }
+
     private AiChatEventEnvelope event(String type, String payload, UUID eventId) {
         return parser.parse(String.valueOf(chat.getId()), "{" +
                 "\"eventId\":\"" + eventId + "\"," +
@@ -116,5 +150,15 @@ class AiChatEventProcessorIntegrationTest {
                 "\"sequenceNo\":1," +
                 "\"payload\":" + payload +
                 "}");
+    }
+
+    private static String approvalPayload() {
+        return "{\"finalAnswer\":\"승인 요청\",\"approval\":{" +
+                "\"approvalId\":\"approval-001\",\"env\":\"real\",\"symbol\":\"012800\"," +
+                "\"name\":\"대창\",\"side\":\"BUY\",\"qty\":1,\"orderType\":\"LIMIT\"," +
+                "\"price\":1187,\"estimatedAmount\":1187,\"isEstimate\":false," +
+                "\"referencePrice\":1187,\"worstCaseAmount\":1187,\"isFullSell\":false," +
+                "\"profitLoss\":null,\"profitLossRate\":null," +
+                "\"expiresAt\":\"2026-09-20T11:33:00+09:00\",\"warnings\":[]}}";
     }
 }

@@ -6,11 +6,21 @@ backend-test:
 
   image: eclipse-temurin:17-jdk
 
+  # Deterministic test-only 32-byte AES key. Runtime keys are supplied only
+  # through the production Secret delivery path, never through this job.
+  variables:
+    APPKEY_ENC_CURRENT_KEY_ID: "v1"
+    APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
 
@@ -27,10 +37,14 @@ backend-build:
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
 
@@ -48,24 +62,30 @@ backend-build:
         --local dockerfile=BE \
         --output type=image,name="${IMAGE}",push=true
 
+
 backend-deploy:
   extends:
-    - .k8s-deploy
+    - .runtime-bash-deploy
 
   needs:
     - backend-build
     - database-migrate
+    - runtime-validate
 
-  resource_group: backend
+  resource_group: runtime-deploy
 
   variables:
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+      when: never
+
     - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
       when: on_success
@@ -74,67 +94,101 @@ backend-deploy:
       changes:
         - BE/**/*
         - k3s/backend/**/*
+        - k3s/runtime/**/*
         - .gitlab/backend.yml
         - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: false
+
+  script:
+    - |
+      set +xv
+      set -eu
+      umask 077
+      cd "$CI_PROJECT_DIR"
+
+      case "${RUNTIME_DEPLOY_MODE}" in
+        manual|auto)
+          ;;
+        *)
+          echo "Invalid RUNTIME_DEPLOY_MODE: ${RUNTIME_DEPLOY_MODE}" >&2
+          exit 1
+          ;;
+      esac
+
+      DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
+      case "${DEPLOY_PROFILE}" in
+        low-cost|ha)
+          ;;
+        *)
+          echo "Invalid deploy profile: ${DEPLOY_PROFILE}" >&2
+          exit 1
+          ;;
+      esac
+
+      chmod +x k3s/runtime/scripts/deploy-backend-runtime.sh
+      BACKEND_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}" \
+        DEPLOY_PROFILE="${DEPLOY_PROFILE}" \
+        ./k3s/runtime/scripts/deploy-backend-runtime.sh
+
+
+backend-config-deploy:
+  extends:
+    - .runtime-bash-deploy
+
+  needs:
+    - runtime-validate
+
+  resource_group: runtime-deploy
+
+  variables:
+    ECR_REPOSITORY: "4dollar/backend"
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
       when: on_success
 
   script:
     - |
-      case "$RUNTIME_DEPLOY_MODE" in
-        manual|auto)
-          ;;
-        *)
-          echo "Invalid RUNTIME_DEPLOY_MODE: $RUNTIME_DEPLOY_MODE" >&2
+      set +xv
+      set -eu
+      umask 077
+      cd "$CI_PROJECT_DIR"
+
+      CURRENT_BACKEND_IMAGE="$(kubectl -n "${KUBE_NAMESPACE}" get deployment backend \
+        -o jsonpath='{.spec.template.spec.containers[?(@.name=="backend")].image}')"
+      [ -n "${CURRENT_BACKEND_IMAGE}" ] || {
+        echo "Current Backend image is empty." >&2
+        exit 1
+      }
+      case "${CURRENT_BACKEND_IMAGE}" in
+        *[[:space:]]*)
+          echo "Current Backend image is not a single image reference." >&2
           exit 1
           ;;
       esac
 
-    - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
-    - export DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
+      EXPECTED_IMAGE_PREFIX="${ECR_REGISTRY}/${ECR_REPOSITORY}:"
+      case "${CURRENT_BACKEND_IMAGE}" in
+        "${EXPECTED_IMAGE_PREFIX}"*)
+          ;;
+        *)
+          echo "Current Backend image is outside the expected repository." >&2
+          exit 1
+          ;;
+      esac
 
-    - |
-      case "$DEPLOY_PROFILE" in
+      DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
+      case "${DEPLOY_PROFILE}" in
         low-cost|ha)
           ;;
         *)
-          echo "Invalid deploy profile: $DEPLOY_PROFILE" >&2
+          echo "Invalid deploy profile: ${DEPLOY_PROFILE}" >&2
           exit 1
           ;;
       esac
 
-    - export KUSTOMIZE_WORK_DIR=".kustomize-ci/backend"
-    - export KUSTOMIZE_DIR="${KUSTOMIZE_WORK_DIR}/overlays/${DEPLOY_PROFILE}"
-
-    - echo "=== Deploying backend ==="
-    - 'echo "Profile: $DEPLOY_PROFILE"'
-    - echo "$IMAGE"
-
-    - mkdir -p .kustomize-ci
-    - cp -R k3s/backend "$KUSTOMIZE_WORK_DIR"
-
-    - cd "$KUSTOMIZE_DIR"
-    - kustomize edit set image "backend=${IMAGE}"
-    - cd "$CI_PROJECT_DIR"
-
-    - |
-      echo "=== Rendering backend manifests ==="
-      kustomize build "$KUSTOMIZE_DIR" > /tmp/backend-rendered.yaml
-
-    - kubectl apply -f /tmp/backend-rendered.yaml
-
-    - |
-      kubectl -n "$KUBE_NAMESPACE" rollout status \
-        deployment/backend \
-        --timeout=180s
-
-    - |
-      ACTUAL_IMAGE="$(kubectl -n "$KUBE_NAMESPACE" get deployment backend \
-        -o jsonpath='{.spec.template.spec.containers[0].image}')"
-
-      echo "Expected image: $IMAGE"
-      echo "Actual image:   $ACTUAL_IMAGE"
-
-      if [ "$ACTUAL_IMAGE" != "$IMAGE" ]; then
-        echo "backend image verification failed" >&2
-        exit 1
-      fi
+      chmod +x k3s/runtime/scripts/deploy-backend-runtime.sh
+      BACKEND_IMAGE="${CURRENT_BACKEND_IMAGE}" \
+        DEPLOY_PROFILE="${DEPLOY_PROFILE}" \
+        ./k3s/runtime/scripts/deploy-backend-runtime.sh

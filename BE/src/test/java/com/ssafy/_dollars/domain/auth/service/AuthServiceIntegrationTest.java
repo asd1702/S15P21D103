@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -63,6 +64,7 @@ class AuthServiceIntegrationTest {
 
         assertThat(login.accessToken()).isNotBlank();
         assertThat(login.refreshToken()).isNotBlank();
+        assertThat(login.accountConnected()).isFalse();
         assertThat(userRepository.count()).isEqualTo(1);
         assertThat(refreshTokenRepository.count()).isEqualTo(1);
 
@@ -83,6 +85,7 @@ class AuthServiceIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"google-authorization-code\"}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.isAccountConnected").value(false))
                 .andReturn()
                 .getResponse()
                 .getCookie("refreshToken")

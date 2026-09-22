@@ -1,5 +1,6 @@
 package com.ssafy._dollars.domain.auth.service;
 
+import com.ssafy._dollars.domain.account.service.AccountService;
 import com.ssafy._dollars.domain.auth.client.GoogleOAuthClient;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleTokenResponse;
 import com.ssafy._dollars.domain.auth.dto.response.GoogleUserInfo;
@@ -36,6 +37,7 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtProvider jwtProvider;
     private final Clock clock;
+    private final AccountService accountService;
 
     @Transactional
     public LoginResult loginWithGoogle(String code) {
@@ -61,10 +63,11 @@ public class AuthService {
             );
         }
 
+        boolean accountConnected = accountService.isConnected(user.getId());
         String accessToken = jwtProvider.createAccessToken(user.getId(), user.getRole());
         String refreshToken = issueRefreshToken(user.getId());
 
-        return new LoginResult(accessToken, refreshToken, user);
+        return new LoginResult(accessToken, refreshToken, user, accountConnected);
     }
 
     @Transactional

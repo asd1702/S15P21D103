@@ -13,7 +13,7 @@ from app.auth import extract_context
 from app.calculators.history import period_range, summarize
 from app.clients import get_kis_client, master
 from app.envelope import tool_envelope
-from app.guards.market import KST, check_market_open
+from app.guards.market import KST, market_is_open
 from app.server import mcp
 
 # prdy_vrss_sign — 1 상한 / 2 상승 / 3 보합 / 4 하한 / 5 하락
@@ -43,11 +43,16 @@ def to_quote(out: dict[str, Any], symbol: str) -> dict[str, Any]:
     if str(out.get("prdy_vrss_sign", "")) in _FALLING:
         change = -change
 
-    halted = (
-        out.get("temp_stop_yn") == "Y"
-        or out.get("sltr_yn") == "Y"
-        or (out.get("mang_issu_cls_code") or "N") != "N"
-    )
+    # 💰 관리종목(mang_issu_cls_code)은 **거래정지가 아니다.** 여기 넣으면 안 된다.
+    #
+    # 2026-09-11 실측 — CMG제약(058820)이 mang_issu_cls_code='Y', temp_stop_yn='N',
+    # iscd_stat_cls_code='51'(관리종목) 이었고, 이 계좌가 09-07 에 그 종목을 사고
+    # 팔아 **둘 다 체결**됐다. 합쳐 판정하면 실제로 거래되는 종목을 "거래가 정지된
+    # 종목입니다"로 막고, LLM 이 사용자에게 그렇게 말한다.
+    #
+    # 관리종목은 isAdminIssue 로 따로 내려가고 create_order_draft 가 경고를 붙인다.
+    # 막는 건 임시정지(temp_stop_yn)와 정리매매(sltr_yn)뿐이다.
+    halted = out.get("temp_stop_yn") == "Y" or out.get("sltr_yn") == "Y"
 
     return {
         "symbol": symbol,
@@ -94,12 +99,20 @@ async def get_stock_quote(symbol: str, ctx: Context) -> dict[str, Any]:
     주문 전에 호출하면 tickSize(호가단위)·upperLimit(상한가)·lowerLimit(하한가)를
     받을 수 있어 유효한 가격을 제안할 수 있다.
 
+    장이 닫혀 있어도 조회된다. marketOpen 이 false 면 price 는 직전 거래일 종가이므로
+    "현재가"가 아니라 "종가"라고 말한다.
+
     symbol 은 6자리 종목코드다. 종목명만 안다면 search_stock 을 먼저 쓴다.
     """
-    extract_context(ctx)
-    await check_market_open()
-    res = await get_kis_client().inquire_price(symbol)
-    return to_quote(res.get("output") or {}, symbol)
+    rc = extract_context(ctx)
+    # 💰 클라이언트를 먼저 만든다. 실연동에서 여기서 인증정보를 한 번 로드하고
+    # 아래 호출들이 그걸 공유한다 — 호출마다 만들면 DB·Redis 를 매번 왕복한다.
+    client = await get_kis_client(rc)
+    # 장이 닫혀도 막지 않는다. KIS 가 종가를 주고, 사용자는 "얼마야"에 종가라도 들어야 한다.
+    # marketOpen 이 false 면 price 는 종가다 — LLM 이 "현재가" 대신 "종가"라고 말할 근거.
+    market_open = await market_is_open(client)
+    res = await client.inquire_price(symbol)
+    return {**to_quote(res.get("output") or {}, symbol), "marketOpen": market_open}
 
 
 @mcp.tool()
@@ -120,9 +133,10 @@ async def get_price_history(
 
     장이 닫혀 있어도 조회된다. 과거 데이터이기 때문이다.
     """
-    extract_context(ctx)
+    rc = extract_context(ctx)
     start, end, code = period_range(period, datetime.now(KST).date())
-    res = await get_kis_client().inquire_daily_chart(symbol, start, end, code)
+    client = await get_kis_client(rc)
+    res = await client.inquire_daily_chart(symbol, start, end, code)
 
     summary = summarize(res.get("output2") or [], period)
     head = res.get("output1") or {}

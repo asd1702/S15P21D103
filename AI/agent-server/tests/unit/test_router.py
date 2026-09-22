@@ -2,7 +2,11 @@
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.graph.nodes.router import route_node
+from app.graph.nodes.router import ROUTER_PROMPT, route_node
+
+
+def test_router_prompt_keeps_price_questions_out_of_order_flow() -> None:
+    assert "실제 주문 생성 요청 없이 현재 가격만 물으면 stock_analysis" in ROUTER_PROMPT
 
 
 async def test_router_uses_conversation_messages_only(monkeypatch):

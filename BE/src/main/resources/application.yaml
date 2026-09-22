@@ -1,8 +1,6 @@
 spring:
   application:
     name: 4dollars
-  profiles:
-    active: ${SPRING_PROFILES_ACTIVE:local}
 
   jpa:
     open-in-view: false
@@ -18,7 +16,6 @@ spring:
       timeout: ${REDIS_TIMEOUT:2s}
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
       group-id: ${AI_CHAT_EVENTS_GROUP_ID:backend-ai-events}
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -37,15 +34,10 @@ spring:
 
 ai:
   notifications:
-    enabled: ${AI_NOTIFICATIONS_ENABLED:false}
     redis-channel: ${AI_NOTIFICATIONS_REDIS_CHANNEL:ai.chat.notifications}
     sse-event-name: ${AI_NOTIFICATION_SSE_EVENT_NAME:ai-chat-event}
-  kafka:
-    chat-events-consumer:
-      enabled: ${AI_CHAT_EVENTS_CONSUMER_ENABLED:false}
   outbox:
     relay:
-      enabled: ${AI_OUTBOX_RELAY_ENABLED:false}
       instance-id: ${OUTBOX_RELAY_INSTANCE_ID:${HOSTNAME:local}}
       poll-delay-ms: ${AI_OUTBOX_RELAY_POLL_DELAY_MS:500}
       batch-size: ${AI_OUTBOX_RELAY_BATCH_SIZE:1}
@@ -55,15 +47,11 @@ ai:
       base-backoff: ${AI_OUTBOX_RELAY_BASE_BACKOFF:1s}
       max-backoff: ${AI_OUTBOX_RELAY_MAX_BACKOFF:60s}
   job-watchdog:
-    enabled: ${AI_JOB_WATCHDOG_ENABLED:false}
     fixed-delay-ms: ${AI_JOB_WATCHDOG_DELAY_MS:5000}
     batch-size: ${AI_JOB_WATCHDOG_BATCH_SIZE:50}
 
 oauth:
   google:
-    client-id: ${GOOGLE_CLIENT_ID}
-    client-secret: ${GOOGLE_CLIENT_SECRET}
-    redirect-uri: ${GOOGLE_REDIRECT_URI}
     token-uri: https://oauth2.googleapis.com/token
     user-info-uri: https://www.googleapis.com/oauth2/v3/userinfo
 
@@ -78,7 +66,6 @@ jwt:
 
 ib:
   kis:
-    base-url: ${KIS_URL}
     connect-timeout: ${KIS_CONNECT_TIMEOUT:3s}
     read-timeout: ${KIS_READ_TIMEOUT:10s}
 
@@ -88,6 +75,7 @@ account:
       maximum-size: ${KIS_COORDINATION_POOL_MAX_SIZE:3}
       minimum-idle: ${KIS_COORDINATION_POOL_MIN_IDLE:0}
       connection-timeout: ${KIS_COORDINATION_POOL_CONNECTION_TIMEOUT:1s}
+    operation-wait-duration: ${KIS_COORDINATION_OPERATION_WAIT_DURATION:2s}
   token-refresh:
     lock-wait-duration: ${TOKEN_REFRESH_LOCK_WAIT_DURATION:2s}
     poll-interval: ${TOKEN_REFRESH_POLL_INTERVAL:100ms}
@@ -123,13 +111,23 @@ account:
           wait-duration-in-open-state: ${REDIS_CIRCUIT_OPEN_WAIT_DURATION:30s}
 
 management:
+  server:
+    port: 8081
+
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
 
   endpoint:
+    prometheus:
+      enabled: true
+
     health:
       show-details: never
       probes:
         enabled: true
+
+app:
+  cors:
+    allowed-origins: []

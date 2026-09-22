@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Static safety checks for the first Dev runtime deployment pipeline."""
+
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+CI_DIR = ROOT / ".gitlab"
+POLICY = ROOT / "k3s" / "runtime" / "gitlab" / "resource-group-policy.env"
+
+
+def load_yaml(name):
+    return yaml.safe_load((CI_DIR / name).read_text(encoding="utf-8"))
+
+
+def rule_with(job, fragment):
+    for rule in job.get("rules", []):
+        if fragment in rule.get("if", ""):
+            return rule
+    raise AssertionError(f"missing rule containing: {fragment}")
+
+
+def assert_rule(rule, *, when, allow_failure=None):
+    assert rule.get("when") == when, rule
+    if allow_failure is not None:
+        assert rule.get("allow_failure") is allow_failure, rule
+
+
+def main():
+    root_ci = yaml.safe_load((ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+    runtime = load_yaml("runtime.yml")
+    backend = load_yaml("backend.yml")
+    database = load_yaml("database.yml")
+    agent = load_yaml("agent-server.yml")
+    mcp = load_yaml("mcp-server.yml")
+    kafka = load_yaml("kafka.yml")
+
+    assert root_ci["variables"]["RUNTIME_DEPLOY_MODE"] == "manual"
+
+    kafka_paths = {
+        "k3s/infra/kafka/**/*",
+        ".gitlab/kafka.yml",
+        ".gitlab-ci.yml",
+    }
+    kafka_rules = kafka[".kafka-change-rules"]
+    mr_rule = rule_with(
+        kafka_rules,
+        'CI_PIPELINE_SOURCE == "merge_request_event"',
+    )
+    assert 'CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"' in mr_rule["if"]
+    assert_rule(mr_rule, when="on_success")
+    assert set(mr_rule["changes"]) == kafka_paths
+
+    dev_validate_rule = rule_with(kafka_rules, 'CI_COMMIT_BRANCH == "Dev"')
+    assert 'CI_PIPELINE_SOURCE != "merge_request_event"' in dev_validate_rule["if"]
+    assert_rule(dev_validate_rule, when="on_success")
+    assert set(dev_validate_rule["changes"]) == kafka_paths
+    assert "Dev_infra" not in str(kafka_rules)
+
+    kafka_deploy = kafka["kafka-deploy"]
+    assert kafka_deploy["resource_group"] == "infra-kafka-deploy"
+    assert kafka_deploy["needs"] == ["kafka-validate"]
+    deploy_rule = rule_with(kafka_deploy, 'CI_COMMIT_BRANCH == "Dev"')
+    assert 'CI_PIPELINE_SOURCE != "merge_request_event"' in deploy_rule["if"]
+    assert_rule(deploy_rule, when="manual", allow_failure=False)
+    assert set(deploy_rule["changes"]) == kafka_paths
+    assert 'CI_PIPELINE_SOURCE == "merge_request_event"' not in str(
+        kafka_deploy["rules"]
+    )
+    assert "Dev_infra" not in str(kafka_deploy["rules"])
+
+    validate_rules = runtime[".runtime-config-rules"]
+    validate_manual = rule_with(validate_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
+    assert_rule(validate_manual, when="on_success")
+
+    deploy_rules = runtime[".runtime-deploy-rules"]
+    deploy_manual = rule_with(deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
+    assert_rule(deploy_manual, when="manual", allow_failure=False)
+    deploy_auto = rule_with(deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
+    assert_rule(deploy_auto, when="on_success")
+    config_only_rule = rule_with(deploy_rules, "RUNTIME_CONFIG_ONLY")
+    assert_rule(config_only_rule, when="on_success")
+    assert deploy_rules["rules"].index(config_only_rule) == 0
+
+    redis_deploy_rules = runtime[".redis-deploy-rules"]
+    redis_config_only_rule = rule_with(redis_deploy_rules, "RUNTIME_CONFIG_ONLY")
+    assert_rule(redis_config_only_rule, when="on_success")
+    assert 'REDIS_CONFIG_ONLY == "true"' in redis_config_only_rule["if"]
+    assert redis_deploy_rules["rules"].index(redis_config_only_rule) == 0
+    redis_paths = {
+        "k3s/redis/**/*",
+        "k3s/runtime/overlays/**/*",
+        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
+        "k3s/runtime/scripts/deploy-redis-runtime.sh",
+        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
+        "k3s/runtime/scripts/sync-runtime-config.sh",
+        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        ".gitlab/runtime.yml",
+        ".gitlab/common.yml",
+        ".gitlab-ci.yml",
+        "k3s/ACTIVE_PROFILE",
+    }
+    redis_auto = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
+    assert_rule(redis_auto, when="on_success")
+    assert set(redis_auto["changes"]) == redis_paths
+    redis_manual = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
+    assert_rule(redis_manual, when="manual", allow_failure=False)
+    assert set(redis_manual["changes"]) == redis_paths
+    assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*"} & redis_paths
+
+    redis = runtime["redis-deploy"]
+    assert ".redis-deploy-rules" in redis["extends"]
+    assert redis["resource_group"] == "runtime-deploy"
+    assert redis["needs"] == ["runtime-validate"]
+
+    backend_deploy = backend["backend-deploy"]
+    backend_manual = rule_with(backend_deploy, 'RUNTIME_DEPLOY_MODE == "manual"')
+    assert_rule(backend_manual, when="manual", allow_failure=False)
+    assert_rule(
+        rule_with(backend_deploy, 'RUNTIME_DEPLOY_MODE == "auto"'),
+        when="on_success",
+    )
+    assert backend_deploy["resource_group"] == "runtime-deploy"
+    assert set(backend_deploy["needs"]) >= {
+        "backend-build",
+        "database-migrate",
+        "runtime-validate",
+    }
+    assert "redis-deploy" not in backend_deploy["needs"]
+
+    config_deploy = backend["backend-config-deploy"]
+    assert config_deploy["resource_group"] == "runtime-deploy"
+    assert config_deploy["needs"] == ["runtime-validate"]
+    assert_rule(rule_with(config_deploy, "RUNTIME_CONFIG_ONLY"), when="on_success")
+
+    # Every non-DB workload mutator shares the runtime lock and is explicitly
+    # manual in manual mode.
+    for job in (agent["agent-deploy"], mcp["mcp-deploy"]):
+        assert job["resource_group"] == "runtime-deploy"
+        assert_rule(
+            rule_with(job, 'RUNTIME_DEPLOY_MODE == "manual"'),
+            when="manual",
+            allow_failure=False,
+        )
+        assert_rule(
+            rule_with(job, 'RUNTIME_DEPLOY_MODE == "auto"'),
+            when="on_success",
+        )
+
+    # Test/build remain automatic. The config-only web pipeline still skips
+    # those unnecessary jobs.
+    for job_name in ("backend-test", "backend-build"):
+        assert_rule(
+            rule_with(backend[job_name], "RUNTIME_CONFIG_ONLY"),
+            when="never",
+        )
+        branch_rule = next(
+            rule
+            for rule in backend[job_name]["rules"]
+            if rule.get("if") == '$CI_COMMIT_BRANCH == "Dev"'
+        )
+        assert branch_rule.get("when", "on_success") == "on_success"
+
+    db_migrate = database["database-migrate"]
+    assert db_migrate["resource_group"] == "saddallar-db-migration"
+    assert_rule(
+        rule_with(db_migrate, 'RUNTIME_DEPLOY_MODE == "manual"'),
+        when="manual",
+        allow_failure=False,
+    )
+    assert_rule(
+        rule_with(db_migrate, 'RUNTIME_DEPLOY_MODE == "auto"'),
+        when="on_success",
+    )
+
+    policy = dict(
+        line.split("=", 1)
+        for line in POLICY.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    )
+    assert policy == {
+        "RUNTIME_RESOURCE_GROUP_KEY": "runtime-deploy",
+        "RUNTIME_RESOURCE_GROUP_PROCESS_MODE": "oldest_first",
+    }
+
+    print("PRE-LIVE CI rule matrix: PASS")
+
+
+if __name__ == "__main__":
+    main()

@@ -66,6 +66,16 @@ class HttpRequestLoggingFilterTest {
     }
 
     @Test
+    void excludesSseSubscribeFromCompletedRequestAccessLogs() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/sse/subscribe");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, (req, res) -> response.setStatus(200));
+
+        assertThat(appender.list).isEmpty();
+    }
+
+    @Test
     void excludesQueryStringFromLoggedUri() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/some/path");
         request.setQueryString("foo=bar");
