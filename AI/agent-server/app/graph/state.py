@@ -30,7 +30,16 @@ from app.schemas import Env, OrderApproval
 # 검색에 ACE 삼성전자단일종목레버리지(0194M0)가 끼어서 발견). 한글·소문자·길이 밖은 여전히 거절.
 SYMBOL_PATTERN = r"^[0-9A-Z]{6,9}$"
 
-Feature = Literal["general", "order", "stock_analysis", "portfolio", "insight", "news"]
+Feature = Literal[
+    "general",
+    "finance_education",
+    "unsupported",
+    "order",
+    "stock_analysis",
+    "portfolio",
+    "insight",
+    "news",
+]
 
 NewsIntentKind = Literal[
     "STOCK_NEWS",

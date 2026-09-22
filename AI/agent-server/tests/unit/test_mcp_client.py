@@ -29,7 +29,7 @@ from app.clients.mcp import (
     tools_for_stock_trend_opinion,
     validate_tool_contract,
 )
-from app.graph.state import PortfolioIntentKind, RequestContext
+from app.graph.state import Feature, PortfolioIntentKind, RequestContext
 
 
 def fake_tool(name: str) -> StructuredTool:
@@ -49,6 +49,13 @@ def test_required_tool_contract_and_feature_allowlists():
     assert len(tools) == 12
     for feature, feature_tools in grouped.items():
         assert {tool.name for tool in feature_tools} == FEATURE_TOOL_NAMES[feature]
+
+
+def test_every_feature_has_an_explicit_tool_allowlist():
+    assert set(FEATURE_TOOL_NAMES) == set(get_args(Feature))
+    assert FEATURE_TOOL_NAMES["general"] == frozenset()
+    assert FEATURE_TOOL_NAMES["finance_education"] == frozenset()
+    assert FEATURE_TOOL_NAMES["unsupported"] == frozenset()
 
 
 def test_missing_required_tool_fails_fast():
