@@ -78,7 +78,7 @@ ib:
       settle-probe-max-count: ${KIS_ORDER_RECONCILIATION_SETTLE_PROBE_MAX_COUNT:2}
       final-probe-delay: ${KIS_ORDER_RECONCILIATION_FINAL_PROBE_DELAY:5s}
       scheduler:
-        enabled: ${ORDER_RECONCILIATION_SCHEDULER_ENABLED:false}
+        enabled: ${ORDER_RECONCILIATION_SCHEDULER_ENABLED:true}
         poll-delay: ${ORDER_RECONCILIATION_POLL_DELAY:1s}
         poll-initial-delay: ${ORDER_RECONCILIATION_POLL_INITIAL_DELAY:5s}
         lease-recovery-delay: ${ORDER_RECONCILIATION_LEASE_RECOVERY_DELAY:10s}
