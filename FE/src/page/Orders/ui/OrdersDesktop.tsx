@@ -81,7 +81,6 @@ export default function OrdersDesktop() {
           <img src={logo} alt="" />
           <span>사달라</span>
         </button>
-        <span className={style.headerTitle}>주문·체결 내역</span>
       </header>
 
       <main className={style.main}>

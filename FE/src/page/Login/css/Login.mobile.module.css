@@ -1,13 +1,12 @@
 .page {
   position: relative;
+  isolation: isolate;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   padding: calc(var(--safe-top) + 20px) var(--mobile-gutter)
            calc(var(--safe-bottom) + 20px);
-  background:
-    radial-gradient(120% 60% at 50% 0%, rgb(91 76 240 / 22%), transparent 62%),
-    var(--color-background);
+  background: var(--color-background);
 }
 
 /* 로고와 문구는 화면 위쪽 절반을 느슨하게 채우고, 버튼은 엄지 근처로 내린다. */
@@ -108,7 +107,7 @@
 .link {
   display: inline-block;
   padding: 6px 2px;
-  color: #a79fff;
+  color: var(--color-text-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

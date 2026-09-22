@@ -19,6 +19,7 @@ import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
+import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 
 const SUGGESTIONS = [
   "오늘 국내 시장 분위기 알려줘",
@@ -65,6 +66,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     () => !window.matchMedia("(max-width: 768px)").matches,
   );
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [glowRound, setGlowRound] = useState(0);
   const [draft, setDraft] = useState(() =>
     initialDraft.slice(0, MESSAGE_MAX_LENGTH),
   );
@@ -270,9 +272,16 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
 
   const startNewChat = () => {
     setActiveChatId(null);
+    setGlowRound((round) => round + 1);
     setDraft("");
     setReplyDraft("");
     clearError();
+  };
+
+  const goToNewChat = () => {
+    if (activeChatId !== null) {
+      startNewChat();
+    }
   };
 
   const submitNewChat = async () => {
@@ -333,6 +342,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
           onRetryRoomRename={retryRename}
           onSelectRoom={selectRoom}
           onNewChat={startNewChat}
+          onBrandClick={goToNewChat}
           onCollapse={() => setIsSidebarOpen(false)}
           onLogout={logout}
           isLoggingOut={isLoggingOut}
@@ -358,6 +368,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
           activeChatId === null ? "" : style.mainConversation
         }`}
       >
+        {activeChatId === null && <BackgroundGlow key={glowRound} />}
         {activeChatId === null ? (
           <div className={style.newChat}>
             <img className={style.logo} src={logo} alt="" />

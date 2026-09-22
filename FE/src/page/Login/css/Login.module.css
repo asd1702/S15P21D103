@@ -1,4 +1,6 @@
 .page {
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
@@ -129,7 +131,7 @@
 }
 
 .privacyLink {
-  color: var(--color-primary);
+  color: var(--color-text-primary);
   text-decoration: underline;
 }
 

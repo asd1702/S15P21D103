@@ -1,4 +1,5 @@
 import logoUrl from "../../../assets/logo.svg";
+import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 import style from "../css/Login.mobile.module.css";
 import { useSocialLogin } from "../hooks/useSocialLogin";
 
@@ -7,6 +8,7 @@ export default function LoginMobile() {
 
   return (
     <main className={style.page}>
+      <BackgroundGlow />
       <div className={style.intro}>
         <img className={style.logo} src={logoUrl} alt="사달라" />
         <h1 className={style.headline}>투자를 더 쉽게 시작하세요</h1>

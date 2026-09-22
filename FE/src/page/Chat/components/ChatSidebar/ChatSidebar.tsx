@@ -47,6 +47,7 @@ interface ChatSidebarProps {
   onRetryRoomRename: (room: ChatRoom) => void;
   onSelectRoom: (chatId: number) => void;
   onNewChat: () => void;
+  onBrandClick: () => void;
   onCollapse: () => void;
   onLogout: () => void;
   isLoggingOut: boolean;
@@ -77,6 +78,7 @@ export default function ChatSidebar({
   onRetryRoomRename,
   onSelectRoom,
   onNewChat,
+  onBrandClick,
   onCollapse,
   onLogout,
   isLoggingOut,
@@ -88,6 +90,8 @@ export default function ChatSidebar({
 }: ChatSidebarProps) {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
+  const profileImg = user?.profileImg ?? "";
+  const [brokenProfileImg, setBrokenProfileImg] = useState<string | null>(null);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userAreaRef = useRef<HTMLDivElement>(null);
   const recentSectionRef = useRef<HTMLElement>(null);
@@ -158,10 +162,15 @@ export default function ChatSidebar({
   return (
     <aside className={style.sidebar} style={{ width }}>
       <div className={style.header}>
-        <div className={style.brand}>
+        <button
+          type="button"
+          className={style.brand}
+          aria-label="새 대화로 이동"
+          onClick={onBrandClick}
+        >
           <img className={style.logo} src={logo} alt="" />
           <span className={style.brandName}>사달라</span>
-        </div>
+        </button>
 
         <div className={style.headerActions}>
           <button
@@ -354,7 +363,17 @@ export default function ChatSidebar({
           onClick={() => setIsUserMenuOpen((open) => !open)}
         >
           <span className={style.avatar}>
-            <User size={18} />
+            {profileImg && brokenProfileImg !== profileImg ? (
+              <img
+                className={style.avatarImage}
+                src={profileImg}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setBrokenProfileImg(profileImg)}
+              />
+            ) : (
+              <User size={18} />
+            )}
           </span>
           <span className={style.userText}>
             <span className={style.userName}>{user?.name ?? "게스트"}</span>
