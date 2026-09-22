@@ -93,6 +93,8 @@ export default function OrderApprovalCard({
           : `${approval.qty}주 체결 완료`;
       case "REJECTED":
         return approval.reason ?? "주문이 거부됐어요.";
+      case "UNKNOWN":
+        return approval.reason ?? "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.";
       case "CANCELED":
         return "주문이 취소됐어요.";
       case "SUPERSEDED":
@@ -103,6 +105,11 @@ export default function OrderApprovalCard({
   };
 
   const notice = statusNotice();
+  /*
+   * 확인 불가 상태는 빨간 실패 톤으로 보이면 안 된다. 실제로 체결됐을 수 있어서
+   * 재주문을 유도하면 이중 주문이 난다. 주의 톤으로 두고 주문 내역으로 보낸다.
+   */
+  const isUnknown = approval.status === "UNKNOWN";
 
   return (
     <div
@@ -218,7 +225,7 @@ export default function OrderApprovalCard({
       ) : (
         <div className={style.footer}>
           <span className={style.footerText} role={isReady ? "timer" : undefined}>
-            {isReady ? remainingLabel(remaining) : notice}
+            {isReady ? remainingLabel(remaining) : isUnknown ? null : notice}
           </span>
           {isReady && (
             <button
@@ -234,6 +241,18 @@ export default function OrderApprovalCard({
       )}
 
       {isReady && notice && <p className={style.detail}>{notice}</p>}
+
+      {isUnknown && (
+        <div className={style.caution} role="status">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <p className={style.cautionText}>{notice}</p>
+            <Link className={style.linkButton} to="/orders">
+              주문 내역 보기
+            </Link>
+          </div>
+        </div>
+      )}
 
       {failure !== null && (
         <div className={style.failure} role="alert">

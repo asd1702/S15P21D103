@@ -6,7 +6,9 @@ import {
   confirmOrder,
   getChatMessages,
   sendChatMessage,
+  type ApprovalStatus,
   type ChatMessage,
+  type OrderExecutionStatus,
 } from "../api/chatApi";
 import {
   parseAiJobEvent,
@@ -20,6 +22,42 @@ const REPLY_TIMEOUT_MESSAGE = "답변을 받지 못했어요. 잠시 후 다시 
 const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해주세요.";
 const REPLY_TIMEOUT_MS = 60000;
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
+
+/**
+ * 주문 전송 결과(실행 단계)를 승인 카드가 이해하는 상태로 옮긴다.
+ *
+ * <p>REQUESTED·EXECUTING 은 서버가 아직 처리 중이라는 뜻이다. 같은 approvalId 로
+ * 다시 누르면 서버는 기존 레코드를 그대로 돌려주고 증권사를 부르지 않으므로,
+ * 재시도해도 이 값이 바뀌지 않는다. 사용자에게는 "전송됨"으로 보여 주고 결과는
+ * 주문 내역에서 확인하게 한다.</p>
+ *
+ * <p>UNKNOWN 은 성공도 실패도 아니다. 어느 쪽으로도 뭉개지 않고 그대로 넘긴다.</p>
+ */
+const EXECUTION_TO_APPROVAL: Record<OrderExecutionStatus, ApprovalStatus> = {
+  REQUESTED: "SUBMITTED",
+  EXECUTING: "SUBMITTED",
+  SUBMITTED: "SUBMITTED",
+  REJECTED: "REJECTED",
+  UNKNOWN: "UNKNOWN",
+};
+
+/** 서버 failureCode → 사용자 문구. 목록에 없는 코드는 증권사 메시지 코드 원문이다. */
+const FAILURE_MESSAGE: Record<string, string> = {
+  TOKEN_ACQUISITION_FAILED: "증권사 인증에 실패했어요. 계좌 연결을 확인해 주세요.",
+  ACCOUNT_NOT_AVAILABLE: "계좌 정보가 변경돼 주문을 보내지 못했어요.",
+  ORDER_COORDINATION_UNAVAILABLE: "다른 주문이 처리 중이에요. 잠시 후 다시 시도해 주세요.",
+  INVALID_ENVIRONMENT: "거래 환경 설정이 올바르지 않아요.",
+  KIS_ORDER_REJECTED: "증권사가 주문을 거부했어요.",
+  KIS_ORDER_AMBIGUOUS: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
+  KIS_ORDER_EMPTY_RESPONSE: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
+  KIS_ORDER_MISSING_ORDER_ID: "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.",
+};
+
+const failureMessageFor = (code: string | null): string | null => {
+  if (!code) return null;
+  // 모르는 코드는 증권사가 준 원문이라 그대로 보여 주면 문의할 때 쓸 수 있다.
+  return FAILURE_MESSAGE[code] ?? `증권사가 주문을 거부했어요. (${code})`;
+};
 
 export interface OrderFailure {
   message: string;
@@ -275,8 +313,10 @@ export const useChatMessages = (activeChatId: number | null) => {
         .then((result) => {
           applyApproval(target.chatId, target.messageId, (approval) => ({
             ...approval,
-            status: result.status,
-            orderId: result.orderId,
+            status: EXECUTION_TO_APPROVAL[result.status],
+            orderId: result.externalOrderId,
+            failureCode: result.failureCode,
+            reason: failureMessageFor(result.failureCode),
           }));
         })
         .catch((caught: unknown) => {

@@ -32,7 +32,15 @@ export type ApprovalStatus =
   | "PARTIALLY_FILLED"
   | "FILLED"
   | "REJECTED"
-  | "CANCELED";
+  | "CANCELED"
+  /**
+   * 증권사에 주문이 들어갔는지 확인하지 못한 상태.
+   *
+   * <p>성공도 실패도 아니다. 어느 한쪽으로 뭉개면 안 된다 — 실패로 보면 사용자가
+   * 다시 주문해 이중 체결이 나고, 성공으로 보면 들어가지 않은 주문을 들어간 것으로
+   * 알게 된다. 확인은 주문 내역에서 해야 한다.</p>
+   */
+  | "UNKNOWN";
 
 export interface OrderApproval {
   approvalId: string;
@@ -57,6 +65,8 @@ export interface OrderApproval {
   filledQty?: number | null;
   filledPrice?: number | null;
   reason?: string | null;
+  /** 주문 전송 실패 사유 코드. 서버가 준 원문을 그대로 들고 있는다. */
+  failureCode?: string | null;
 }
 
 export interface ChatMessage {
@@ -68,9 +78,27 @@ export interface ChatMessage {
   approval: OrderApproval | null;
 }
 
+/**
+ * 주문 전송 결과의 진행 단계. 승인 카드의 {@link ApprovalStatus} 와는 다른 축이다.
+ *
+ * <p>REQUESTED·EXECUTING 은 아직 처리 중이라는 뜻으로 200 과 함께 올라온다.
+ * 같은 approvalId 로 다시 누르면 서버가 기존 레코드를 그대로 돌려주고 증권사를
+ * 부르지 않으므로, 재시도해도 응답이 달라지지 않는다.</p>
+ */
+export type OrderExecutionStatus =
+  | "REQUESTED"
+  | "EXECUTING"
+  | "SUBMITTED"
+  | "REJECTED"
+  | "UNKNOWN";
+
+/** BE OrderExecutionResponse 와 1:1. authorizedRequest 가 data 를 벗겨 이 형태로 들어온다. */
 export interface ConfirmOrderResponse {
-  orderId: string;
-  status: ApprovalStatus;
+  approvalId: string;
+  executionId: string;
+  status: OrderExecutionStatus;
+  externalOrderId: string | null;
+  failureCode: string | null;
 }
 
 export interface ChatMessagePage {
