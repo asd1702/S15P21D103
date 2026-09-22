@@ -420,6 +420,10 @@
   color: var(--color-text-primary);
   background: #16161c;
   box-shadow: 0 30px 100px #0008;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: #3b3b45 transparent;
 }
 .dialog::backdrop {
   background: #000a;
