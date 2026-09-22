@@ -39,11 +39,20 @@ public class Message extends BaseTimeEntity {
     @Column(name = "is_deleted", nullable = false)
     private boolean deleted;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", length = 20)
+    private MessageSource source;
+
+    @Column(name = "business_key", length = 128)
+    private String businessKey;
+
     @Builder
-    private Message(Long chatId, MessageRole role, String content) {
+    private Message(Long chatId, MessageRole role, String content, MessageSource source, String businessKey) {
         this.chatId = chatId;
         this.role = role;
         this.content = content;
         this.deleted = false;
+        this.source = source;
+        this.businessKey = businessKey;
     }
 }

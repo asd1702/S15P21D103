@@ -14,7 +14,10 @@ import org.springframework.test.context.TestPropertySource;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@TestPropertySource(properties = "ai.outbox.relay.enabled=false")
+@TestPropertySource(properties = {
+		"ai.outbox.relay.enabled=false",
+		"ib.kis.order-reconciliation.scheduler.enabled=false"
+})
 class ApplicationTests {
 
 	@Autowired
@@ -28,6 +31,8 @@ class ApplicationTests {
 		assertThat(clock.getZone()).isEqualTo(ZoneOffset.UTC);
 		assertThat(applicationContext.containsBean("outboxRelayScheduler")).isFalse();
 		assertThat(applicationContext.containsBean("aiJobWatchdogScheduler")).isFalse();
+		assertThat(applicationContext.containsBean("orderReconciliationScheduler")).isFalse();
+		assertThat(applicationContext.containsBean("orderReconciliationTaskScheduler")).isFalse();
 		assertThat(applicationContext.containsBean("aiNotificationRedisMessageListenerContainer")).isFalse();
 	}
 
