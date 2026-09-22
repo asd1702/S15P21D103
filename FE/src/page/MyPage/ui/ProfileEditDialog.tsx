@@ -13,11 +13,11 @@ interface Props {
 
 export default function ProfileEditDialog({ initial, onUpdated, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
-  const {
-    name, profileImg, error, isSubmitting,
-    changeName, changeProfileImg, submit,
-    nameMaxLength, imageMaxLength,
-  } = useProfileEdit({ initial, onUpdated, onClose });
+  const { name, error, isSubmitting, changeName, submit, nameMaxLength } = useProfileEdit({
+    initialName: initial.name,
+    onUpdated,
+    onClose,
+  });
 
   useEffect(() => {
     const dialog = ref.current;
@@ -26,8 +26,6 @@ export default function ProfileEditDialog({ initial, onUpdated, onClose }: Props
   }, []);
 
   useDismissOnBackdropClick(ref, onClose, { enabled: !isSubmitting });
-
-  const preview = profileImg.trim();
 
   return (
     <dialog ref={ref} className={style.dialog} onCancel={onClose} aria-labelledby="profile-edit-title">
@@ -41,11 +39,12 @@ export default function ProfileEditDialog({ initial, onUpdated, onClose }: Props
           void submit();
         }}
       >
+        {/* 이미지는 고칠 수 없지만, 누구의 프로필을 고치는 중인지 보여 준다. */}
         <div className={style.previewRow}>
-          {preview
-            ? <img className={style.profileImage} src={preview} alt="" referrerPolicy="no-referrer" />
+          {initial.profileImg
+            ? <img className={style.profileImage} src={initial.profileImg} alt="" referrerPolicy="no-referrer" />
             : <CircleUserRound className={style.profileIcon} size={80} strokeWidth={1} aria-hidden="true" />}
-          <p className={style.previewHint}>이미지 주소를 입력하면 여기에서 미리 볼 수 있어요.</p>
+          <p className={style.previewHint}>프로필 이미지는 로그인한 계정의 사진을 그대로 사용해요.</p>
         </div>
 
         <label className={style.field}>
@@ -57,17 +56,6 @@ export default function ProfileEditDialog({ initial, onUpdated, onClose }: Props
             autoComplete="name"
             placeholder="이름을 입력해주세요"
             onChange={(event) => changeName(event.target.value)}
-          />
-        </label>
-
-        <label className={style.field}>
-          <span>프로필 이미지 주소</span>
-          <input
-            type="url"
-            value={profileImg}
-            maxLength={imageMaxLength}
-            placeholder="https://example.com/photo.png"
-            onChange={(event) => changeProfileImg(event.target.value)}
           />
         </label>
 

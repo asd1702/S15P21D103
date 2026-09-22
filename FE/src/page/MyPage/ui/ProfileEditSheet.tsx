@@ -19,20 +19,14 @@ interface Props {
  */
 export default function ProfileEditSheet({ initial, onUpdated, onClose }: Props) {
   const { showToast } = useToast();
-  const {
-    name, profileImg, error, isSubmitting,
-    changeName, changeProfileImg, submit,
-    nameMaxLength, imageMaxLength,
-  } = useProfileEdit({
-    initial,
+  const { name, error, isSubmitting, changeName, submit, nameMaxLength } = useProfileEdit({
+    initialName: initial.name,
     onUpdated: (profile) => {
       onUpdated(profile);
       showToast("프로필을 저장했어요.", { tone: "success" });
     },
     onClose,
   });
-
-  const preview = profileImg.trim();
 
   return (
     <BottomSheet
@@ -50,11 +44,12 @@ export default function ProfileEditSheet({ initial, onUpdated, onClose }: Props)
         </>
       }
     >
+      {/* 이미지는 고칠 수 없지만, 누구의 프로필을 고치는 중인지 보여 준다. */}
       <div className={style.sheetPreview}>
-        {preview
-          ? <img className={style.sheetAvatar} src={preview} alt="" referrerPolicy="no-referrer" />
+        {initial.profileImg
+          ? <img className={style.sheetAvatar} src={initial.profileImg} alt="" referrerPolicy="no-referrer" />
           : <CircleUserRound className={style.sheetAvatarFallback} size={64} strokeWidth={1} aria-hidden="true" />}
-        <p>이미지 주소를 넣으면 여기에서 바로 확인할 수 있어요.</p>
+        <p>프로필 이미지는 로그인한 계정의 사진을 그대로 사용해요.</p>
       </div>
 
       <label className={style.sheetField}>
@@ -64,24 +59,9 @@ export default function ProfileEditSheet({ initial, onUpdated, onClose }: Props)
           value={name}
           maxLength={nameMaxLength}
           autoComplete="name"
-          enterKeyHint="next"
+          enterKeyHint="done"
           placeholder="이름을 입력해주세요"
           onChange={(event) => changeName(event.target.value)}
-        />
-      </label>
-
-      <label className={style.sheetField}>
-        <span>프로필 이미지 주소</span>
-        <input
-          type="url"
-          value={profileImg}
-          maxLength={imageMaxLength}
-          inputMode="url"
-          autoCapitalize="off"
-          autoCorrect="off"
-          enterKeyHint="done"
-          placeholder="https://example.com/photo.png"
-          onChange={(event) => changeProfileImg(event.target.value)}
         />
       </label>
 
