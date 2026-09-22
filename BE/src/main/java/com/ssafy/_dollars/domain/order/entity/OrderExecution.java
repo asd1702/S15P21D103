@@ -14,6 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Entity
 @Table(name = "order_executions")
@@ -45,7 +46,7 @@ public class OrderExecution extends BaseTimeEntity {
     private String brokerCode;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 16)
+    @Column(name = "status", nullable = false, length = 32)
     private OrderExecutionStatus status;
 
     @Column(name = "external_order_id", length = 40)
@@ -59,6 +60,19 @@ public class OrderExecution extends BaseTimeEntity {
 
     @Column(name = "submitted_at")
     private LocalDateTime submittedAt;
+
+    @Column(name = "dispatch_authorized_at")
+    private Instant dispatchAuthorizedAt;
+
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
+    @Column(name = "resolution_source", length = 32)
+    @Enumerated(EnumType.STRING)
+    private ResolutionSource resolutionSource;
+
+    @Column(name = "resolution_reason", length = 64)
+    private String resolutionReason;
 
     private OrderExecution(
             String executionId,
@@ -104,32 +118,103 @@ public class OrderExecution extends BaseTimeEntity {
         this.status = OrderExecutionStatus.EXECUTING;
     }
 
-    public void markSubmitted(String externalOrderId, LocalDateTime submittedAt) {
-        requireStatus(OrderExecutionStatus.EXECUTING);
+    public boolean resolveSubmitted(
+            String externalOrderId,
+            LocalDateTime submittedAt,
+            Instant resolvedAt,
+            ResolutionSource source
+    ) {
         if (externalOrderId == null || externalOrderId.isBlank()) {
             throw new IllegalArgumentException("externalOrderId must not be blank");
         }
+        requireDispatchAuthorized();
+        if (this.externalOrderId != null && !this.externalOrderId.equals(externalOrderId)) {
+            throw new IllegalStateException("external order id cannot be overwritten");
+        }
+        if (status == OrderExecutionStatus.SUBMITTED) {
+            return false;
+        }
+        if (status != OrderExecutionStatus.EXECUTING && status != OrderExecutionStatus.UNKNOWN) {
+            return false;
+        }
         this.externalOrderId = externalOrderId;
         this.failureCode = null;
-        this.submittedAt = submittedAt;
+        if (this.submittedAt == null) {
+            this.submittedAt = submittedAt;
+        }
         this.status = OrderExecutionStatus.SUBMITTED;
+        this.resolvedAt = resolvedAt;
+        this.resolutionSource = source;
+        this.resolutionReason = "HTTP_SUBMITTED";
+        return true;
     }
 
-    public void markRejected(String failureCode) {
-        requireStatus(OrderExecutionStatus.EXECUTING);
+    public boolean markPreconditionFailed(String failureCode, String reason, Instant resolvedAt) {
+        if (dispatchAuthorizedAt != null || status != OrderExecutionStatus.EXECUTING) {
+            return false;
+        }
         this.failureCode = normalizeFailureCode(failureCode);
-        this.status = OrderExecutionStatus.REJECTED;
+        this.status = OrderExecutionStatus.PRECONDITION_FAILED;
+        this.resolvedAt = resolvedAt;
+        this.resolutionSource = null;
+        this.resolutionReason = normalizeFailureCode(reason);
+        return true;
     }
 
-    public void markUnknown(String failureCode) {
-        requireStatus(OrderExecutionStatus.EXECUTING);
+    /** Records that dispatch authorization errored before the caller could invoke the external POST. */
+    public boolean markDispatchAbortedBeforeExternalCall(String failureCode, Instant resolvedAt) {
+        if (dispatchAuthorizedAt == null || status != OrderExecutionStatus.EXECUTING) {
+            return false;
+        }
+        this.failureCode = normalizeFailureCode(failureCode);
+        this.status = OrderExecutionStatus.PRECONDITION_FAILED;
+        this.resolvedAt = resolvedAt;
+        this.resolutionSource = ResolutionSource.RECOVERY;
+        this.resolutionReason = normalizeFailureCode(failureCode);
+        return true;
+    }
+
+    public boolean markBrokerRejected(String failureCode, Instant resolvedAt) {
+        requireDispatchAuthorized();
+        if (status == OrderExecutionStatus.BROKER_REJECTED) {
+            return false;
+        }
+        if (status != OrderExecutionStatus.EXECUTING && status != OrderExecutionStatus.UNKNOWN) {
+            return false;
+        }
+        this.failureCode = normalizeFailureCode(failureCode);
+        this.status = OrderExecutionStatus.BROKER_REJECTED;
+        this.resolvedAt = resolvedAt;
+        this.resolutionSource = ResolutionSource.HTTP;
+        this.resolutionReason = "BROKER_REJECTED";
+        return true;
+    }
+
+    public boolean markUnknown(String failureCode, Instant resolvedAt) {
+        requireDispatchAuthorized();
+        if (status == OrderExecutionStatus.UNKNOWN) {
+            return false;
+        }
+        if (status != OrderExecutionStatus.EXECUTING) {
+            return false;
+        }
         this.failureCode = normalizeFailureCode(failureCode);
         this.status = OrderExecutionStatus.UNKNOWN;
+        this.resolvedAt = resolvedAt;
+        this.resolutionSource = ResolutionSource.HTTP;
+        this.resolutionReason = normalizeFailureCode(failureCode);
+        return true;
     }
 
     private void requireStatus(OrderExecutionStatus expected) {
         if (status != expected) {
             throw new IllegalStateException("execution status must be " + expected);
+        }
+    }
+
+    private void requireDispatchAuthorized() {
+        if (dispatchAuthorizedAt == null) {
+            throw new IllegalStateException("dispatch must be authorized before recording a KIS result");
         }
     }
 
