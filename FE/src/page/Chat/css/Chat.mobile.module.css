@@ -99,7 +99,7 @@
 }
 
 .suggestion:active { transform: scale(0.98); background: #16161d; }
-.suggestion svg { flex-shrink: 0; color: #7b73e8; }
+.suggestion svg { flex-shrink: 0; color: var(--color-white); }
 
 /* ---------- 메시지 ---------- */
 
