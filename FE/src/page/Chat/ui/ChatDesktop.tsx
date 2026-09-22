@@ -19,7 +19,7 @@ import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import style from "../css/Chat.module.css";
-import NewChatGlow from "../components/NewChatGlow/NewChatGlow";
+import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 
 const SUGGESTIONS = [
   "오늘 국내 시장 분위기 알려줘",
@@ -361,7 +361,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
           activeChatId === null ? "" : style.mainConversation
         }`}
       >
-        {activeChatId === null && <NewChatGlow key={glowRound} />}
+        {activeChatId === null && <BackgroundGlow key={glowRound} />}
         {activeChatId === null ? (
           <div className={style.newChat}>
             <img className={style.logo} src={logo} alt="" />
