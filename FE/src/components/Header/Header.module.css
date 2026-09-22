@@ -15,7 +15,11 @@
 .logoContainer {
   display: flex;
   align-items: center;
+  text-decoration: none;
+  color: inherit;
 }
+
+.logoContainer:hover span { color: #ddd8ff; }
 
 .logoContainer img {
   width: 32px;
