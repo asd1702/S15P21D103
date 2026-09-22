@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.UUID;
 
@@ -202,8 +202,9 @@ public class OrderExecutionTransactionService {
         }
     }
 
+    // DB 시각은 UTC 로 저장한다. 시계에 어떤 시간대가 붙어 있어도 UTC 로 계산한다.
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     }
 
     private record CredentialSnapshot(String appKey, String secretKey, String accountNumber) {

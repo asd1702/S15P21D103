@@ -14,6 +14,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import java.time.Clock;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,7 +50,13 @@ class UserWithdrawalServiceTest {
     void setUp() {
         // 진짜 TransactionTemplate + 가짜 매니저. 콜백이 실제로 실행되는지가 중요하다.
         TransactionTemplate template = new TransactionTemplate(mock(PlatformTransactionManager.class));
-        service = new UserWithdrawalService(userRepository, refreshTokenRepository, accountDisconnectService, template);
+        service = new UserWithdrawalService(
+                userRepository,
+                refreshTokenRepository,
+                accountDisconnectService,
+                template,
+                Clock.systemUTC()
+        );
         user = User.builder()
                 .provider(Provider.GOOGLE)
                 .providerUserId("g-1")
