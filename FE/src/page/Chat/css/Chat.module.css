@@ -147,7 +147,7 @@
 
 .suggestionArrow {
   flex-shrink: 0;
-  color: var(--color-white);
+  color: currentColor;
 }
 
 .footerNote {

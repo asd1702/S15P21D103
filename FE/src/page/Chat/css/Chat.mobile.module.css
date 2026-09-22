@@ -98,8 +98,8 @@
   word-break: keep-all;
 }
 
-.suggestion:active { transform: scale(0.98); background: #16161d; }
-.suggestion svg { flex-shrink: 0; color: var(--color-white); }
+.suggestion:active { transform: scale(0.98); background: #16161d; color: var(--color-white); }
+.suggestion svg { flex-shrink: 0; color: currentColor; }
 
 /* ---------- 메시지 ---------- */
 
