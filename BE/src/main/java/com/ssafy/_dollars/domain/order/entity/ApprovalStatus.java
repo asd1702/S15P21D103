@@ -9,5 +9,7 @@ public enum ApprovalStatus {
     PARTIALLY_FILLED,
     FILLED,
     REJECTED,
-    CANCELED
+    CANCELED,
+    // 사용자가 주문을 보내기 전에 거절했다. CANCELED 는 이미 나간 주문이 취소된 경우다.
+    DECLINED
 }

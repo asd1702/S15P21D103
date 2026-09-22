@@ -127,6 +127,26 @@ class OrderControllerSecurityTest {
         verify(orderApprovalService).approve(eq(42L), eq("approval-1"));
     }
 
+    @Test
+    void rejectWithoutJwtReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/approval-1/reject"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService, orderExecutionService);
+    }
+
+    @Test
+    void rejectDeclinesAsJwtSubjectWithoutPlacingOrder() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/approval-1/reject")
+                        .header("Authorization", "Bearer "
+                                + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(orderApprovalService).decline(eq(42L), eq("approval-1"));
+        verifyNoInteractions(orderExecutionService);
+    }
+
     private OrderExecutionResponse executionResponse() {
         return new OrderExecutionResponse(
                 "approval-1",
