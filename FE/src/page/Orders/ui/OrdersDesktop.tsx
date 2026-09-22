@@ -14,11 +14,13 @@ import type {
   OrderHistoryFilter,
   OrderHistoryItem,
   OrderHistoryStatus,
+  OrderPeriod,
 } from "../api/ordersApi";
+import DateRangePicker from "../components/DateRangePicker/DateRangePicker";
+import { defaultRange, PERIOD_OPTIONS, rangeLabel } from "../orderPeriod";
 import { useOrderHistory } from "../hooks/useOrderHistory";
 import style from "../Orders.module.css";
 
-const PERIODS = [1, 7, 30] as const;
 const FILTERS: { value: OrderHistoryFilter; label: string }[] = [
   { value: "PENDING", label: "미체결" },
   { value: "FILLED", label: "체결" },
@@ -51,10 +53,11 @@ const orderQuestion = (order: OrderHistoryItem) => {
 
 export default function OrdersDesktop() {
   const navigate = useNavigate();
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(7);
+  const [period, setPeriod] = useState<OrderPeriod>({ days: 7 });
+  const [isPickingRange, setIsPickingRange] = useState(false);
   const [filter, setFilter] = useState<OrderHistoryFilter>("ALL");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const { orders, isLoading, error, retry } = useOrderHistory(days, filter);
+  const { orders, isLoading, error, retry } = useOrderHistory(period, filter);
 
   const selectedOrder =
     orders.find((order) => order.orderId === selectedOrderId) ??
@@ -98,17 +101,34 @@ export default function OrdersDesktop() {
           <div className={style.filterGroup}>
             <span>조회 기간</span>
             <div>
-              {PERIODS.map((period) => (
-                <button
-                  type="button"
-                  key={period}
-                  className={days === period ? style.activeFilter : ""}
-                  aria-pressed={days === period}
-                  onClick={() => setDays(period)}
-                >
-                  {period === 1 ? "오늘" : `${period}일`}
-                </button>
-              ))}
+              {PERIOD_OPTIONS.map(({ days, label }) => {
+                const isActive = "days" in period && period.days === days;
+                return (
+                  <button
+                    type="button"
+                    key={days}
+                    className={isActive ? style.activeFilter : ""}
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setPeriod({ days });
+                      setIsPickingRange(false);
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={"startDate" in period ? style.activeFilter : ""}
+                aria-pressed={"startDate" in period}
+                aria-expanded={isPickingRange}
+                onClick={() => setIsPickingRange((open) => !open)}
+              >
+                {"startDate" in period
+                  ? rangeLabel(period.startDate, period.endDate)
+                  : "직접 선택"}
+              </button>
             </div>
           </div>
           <div className={style.filterGroup}>
@@ -128,6 +148,18 @@ export default function OrdersDesktop() {
             </div>
           </div>
         </section>
+
+        {isPickingRange && (
+          <div className={style.rangePanel}>
+            <DateRangePicker
+              initial={defaultRange(period)}
+              onApply={(range) => {
+                setPeriod(range);
+                setIsPickingRange(false);
+              }}
+            />
+          </div>
+        )}
 
         <div className={style.content}>
           <section className={style.listPanel} aria-label="주문 목록">

@@ -31,14 +31,19 @@ interface OrderHistoryResponse {
   orders: OrderHistoryItem[];
 }
 
+export type OrderPeriod =
+  | { days: number }
+  | { startDate: string; endDate: string };
+
 export const getOrderHistory = (
-  days: number,
+  period: OrderPeriod,
   status: OrderHistoryFilter,
 ): Promise<OrderHistoryResponse> => {
-  const params = new URLSearchParams({
-    days: String(days),
-    status,
-  });
+  const params = new URLSearchParams(
+    "days" in period
+      ? { days: String(period.days), status }
+      : { startDate: period.startDate, endDate: period.endDate, status },
+  );
 
   return authorizedRequest<OrderHistoryResponse>(`/v1/orders?${params}`);
 };

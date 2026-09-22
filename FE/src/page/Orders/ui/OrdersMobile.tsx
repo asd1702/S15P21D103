@@ -7,11 +7,13 @@ import type {
   OrderHistoryFilter,
   OrderHistoryItem,
   OrderHistoryStatus,
+  OrderPeriod,
 } from "../api/ordersApi";
+import DateRangePicker from "../components/DateRangePicker/DateRangePicker";
+import { defaultRange, PERIOD_OPTIONS, rangeLabel } from "../orderPeriod";
 import { useOrderHistory } from "../hooks/useOrderHistory";
 import style from "../css/Orders.mobile.module.css";
 
-const PERIODS = [1, 7, 30] as const;
 
 const FILTERS: { value: OrderHistoryFilter; label: string }[] = [
   { value: "PENDING", label: "미체결" },
@@ -51,10 +53,11 @@ const orderQuestion = (order: OrderHistoryItem) => {
  */
 export default function OrdersMobile() {
   const navigate = useNavigate();
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(7);
+  const [period, setPeriod] = useState<OrderPeriod>({ days: 7 });
+  const [isPickingRange, setIsPickingRange] = useState(false);
   const [filter, setFilter] = useState<OrderHistoryFilter>("ALL");
   const [openedOrderId, setOpenedOrderId] = useState<string | null>(null);
-  const { orders, isLoading, error, retry } = useOrderHistory(days, filter);
+  const { orders, isLoading, error, retry } = useOrderHistory(period, filter);
 
   const openedOrder = orders.find((order) => order.orderId === openedOrderId) ?? null;
 
@@ -73,17 +76,32 @@ export default function OrdersMobile() {
       */}
       <div className={style.filters}>
         <div className={style.chipRow} role="group" aria-label="조회 기간">
-          {PERIODS.map((period) => (
-            <button
-              type="button"
-              key={period}
-              className={days === period ? `${style.chip} ${style.chipActive}` : style.chip}
-              aria-pressed={days === period}
-              onClick={() => setDays(period)}
-            >
-              {period === 1 ? "오늘" : `${period}일`}
-            </button>
-          ))}
+          {PERIOD_OPTIONS.map(({ days, label }) => {
+            const isActive = "days" in period && period.days === days;
+            return (
+              <button
+                type="button"
+                key={days}
+                className={isActive ? `${style.chip} ${style.chipActive}` : style.chip}
+                aria-pressed={isActive}
+                onClick={() => {
+                  setPeriod({ days });
+                  setIsPickingRange(false);
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={"startDate" in period ? `${style.chip} ${style.chipActive}` : style.chip}
+            aria-pressed={"startDate" in period}
+            aria-expanded={isPickingRange}
+            onClick={() => setIsPickingRange((open) => !open)}
+          >
+            {"startDate" in period ? rangeLabel(period.startDate, period.endDate) : "직접 선택"}
+          </button>
           <span className={style.chipDivider} aria-hidden="true" />
           {FILTERS.map(({ value, label }) => (
             <button
@@ -97,6 +115,17 @@ export default function OrdersMobile() {
             </button>
           ))}
         </div>
+        {isPickingRange && (
+          <div className={style.rangePanel}>
+            <DateRangePicker
+              initial={defaultRange(period)}
+              onApply={(range) => {
+                setPeriod(range);
+                setIsPickingRange(false);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <main className={style.list}>
