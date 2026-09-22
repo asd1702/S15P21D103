@@ -196,6 +196,21 @@ export const declineOrder = (approvalId: string): Promise<DeclineOrderResponse> 
     { method: "POST" },
   );
 
+/** 체결 확인 결과. 서버가 주문 실행·체결 기록으로 계산한 카드 상태다. */
+export interface OrderStatusResponse {
+  approvalId: string;
+  status: string;
+  orderId: string | null;
+  filledQty: number | null;
+  filledPrice: number | null;
+  failureCode: string | null;
+}
+
+export const getOrderStatus = (approvalId: string): Promise<OrderStatusResponse> =>
+  authorizedRequest<OrderStatusResponse>(
+    `/v1/orders/${encodeURIComponent(approvalId)}/status`,
+  );
+
 export const sendChatMessage = (
   chatId: number,
   content: string,

@@ -126,6 +126,8 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     submittingApprovalIds,
     rejectOrder,
     decliningApprovalIds,
+    checkOrderStatus,
+    checkingApprovalIds,
     orderErrors,
   } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
@@ -506,6 +508,11 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
                           }
                           onConfirmOrder={submitOrder}
                           onDeclineOrder={rejectOrder}
+                          isCheckingOrder={
+                            message.approval !== null &&
+                            checkingApprovalIds.has(message.approval.approvalId)
+                          }
+                          onCheckOrder={checkOrderStatus}
                         />
                       </Fragment>
                     ))}

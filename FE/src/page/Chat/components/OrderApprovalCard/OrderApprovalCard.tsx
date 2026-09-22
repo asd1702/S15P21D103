@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
 import type { OrderApproval } from "../../api/chatApi";
 import { toApprovalStatus } from "../../api/chatEvents";
+import { failureMessageFor } from "../../api/orderFailure";
 import type { OrderFailure } from "../../hooks/useChatMessages";
 import style from "./OrderApprovalCard.module.css";
 import { assertFreshDeadline, parseServerTime } from "../../../../utils/serverTime";
@@ -14,9 +15,11 @@ interface OrderApprovalCardProps {
   approval: OrderApproval;
   isSubmitting: boolean;
   isDeclining: boolean;
+  isChecking: boolean;
   failure: OrderFailure | null;
   onConfirm: (approvalId: string) => void;
   onDecline: (approvalId: string) => void;
+  onCheckStatus: (approvalId: string) => void;
 }
 
 const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
@@ -58,9 +61,11 @@ export default function OrderApprovalCard({
   approval,
   isSubmitting,
   isDeclining,
+  isChecking,
   failure,
   onConfirm,
   onDecline,
+  onCheckStatus,
 }: OrderApprovalCardProps) {
   const isBusy = isSubmitting || isDeclining;
   const [isConfirming, setIsConfirming] = useState(false);
@@ -74,6 +79,18 @@ export default function OrderApprovalCard({
   const sideLabel = isBuy ? "매수" : "매도";
 
   const showConfirm = isReady && isConfirming;
+  // 접수만 되고 체결이 끝나지 않은 주문. 증권사에 체결 여부를 물어볼 수 있다.
+  const isOpen = status === "SUBMITTED" || status === "PARTIALLY_FILLED";
+  const reason = approval.reason ?? failureMessageFor(approval.failureCode ?? null);
+  const autoChecked = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen || autoChecked.current) {
+      return;
+    }
+    autoChecked.current = true;
+    onCheckStatus(approval.approvalId);
+  }, [approval.approvalId, isOpen, onCheckStatus]);
 
   const requestConfirm = useCallback(() => {
     if (isReal) {
@@ -101,11 +118,13 @@ export default function OrderApprovalCard({
           ? `${approval.qty}주 체결 완료 · ${won(approval.filledPrice * approval.qty)}`
           : `${approval.qty}주 체결 완료`;
       case "REJECTED":
-        return approval.reason ?? "주문이 거부됐어요.";
+        return reason ?? "주문이 거부됐어요.";
       case "UNKNOWN":
-        return approval.reason ?? "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.";
+        return reason ?? "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.";
       case "CANCELED":
-        return "주문이 취소됐어요.";
+        return approval.filledQty
+          ? `${approval.filledQty}주 체결 후 나머지 주문은 취소됐어요.`
+          : "주문이 취소됐어요.";
       case "DECLINED":
         return "주문을 거절했어요.";
       case "SUPERSEDED":
@@ -238,6 +257,16 @@ export default function OrderApprovalCard({
           <span className={style.footerText} role={isReady ? "timer" : undefined}>
             {isReady ? remainingLabel(remaining) : isUnknown ? null : notice}
           </span>
+          {isOpen && (
+            <button
+              type="button"
+              className={style.cancelButton}
+              onClick={() => onCheckStatus(approval.approvalId)}
+              disabled={isChecking}
+            >
+              {isChecking ? "확인 중…" : "체결 확인"}
+            </button>
+          )}
           {isReady && (
             <div className={style.footerActions}>
               <button
