@@ -68,6 +68,46 @@
       when: manual
       allow_failure: false
 
+# Redis is deployed only when its rendered resource set, its secret delivery,
+# or its deployment definition changes. Backend changes intentionally do not
+# belong here: Backend deploy performs a readiness-only Redis preflight.
+.redis-deploy-rules:
+  rules:
+    # Redis secret/config delivery requires an explicit operator opt-in.
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true" && $REDIS_CONFIG_ONLY == "true"'
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+      changes:
+        - k3s/redis/**/*
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - .gitlab/runtime.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+        - k3s/ACTIVE_PROFILE
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+      changes:
+        - k3s/redis/**/*
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - .gitlab/runtime.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+        - k3s/ACTIVE_PROFILE
+      when: manual
+      allow_failure: false
+
 runtime-validate:
   stage: test
 
@@ -131,7 +171,7 @@ runtime-validate:
 redis-deploy:
   extends:
     - .runtime-bash-deploy
-    - .runtime-deploy-rules
+    - .redis-deploy-rules
 
   needs:
     - runtime-validate

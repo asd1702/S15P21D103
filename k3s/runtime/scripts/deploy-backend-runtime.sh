@@ -17,6 +17,12 @@ fail() {
   exit 1
 }
 
+ensure_redis_ready() {
+  kubectl -n "${KUBE_NAMESPACE}" rollout status \
+    deployment/redis \
+    --timeout=30s
+}
+
 [[ -n "${BACKEND_IMAGE}" ]] || fail "BACKEND_IMAGE is required."
 [[ -n "${KUBE_NAMESPACE}" ]] || fail "KUBE_NAMESPACE is required."
 
@@ -220,6 +226,9 @@ if [[ "${EXPECTED_REDIS_SECRET_NAME}" != "${CURRENT_REDIS_SECRET_NAME}" ]]; then
   exit 1
 fi
 kubectl -n "${KUBE_NAMESPACE}" get secret "${CURRENT_REDIS_SECRET_NAME}" -o name >/dev/null
+
+# Backend deploy depends on Redis availability, not on a Redis re-apply.
+ensure_redis_ready
 
 kubectl apply \
   --validate=false \
