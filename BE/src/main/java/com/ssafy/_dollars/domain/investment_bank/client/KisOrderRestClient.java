@@ -2,6 +2,7 @@ package com.ssafy._dollars.domain.investment_bank.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
@@ -22,8 +23,10 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Apache/KIS domestic-stock cash-order adapter. */
 @Component
@@ -37,36 +40,41 @@ public class KisOrderRestClient implements KisOrderClient {
     private static final String DEMO_BUY_TR_ID = "VTTC0012U";
     private static final String DEMO_SELL_TR_ID = "VTTC0011U";
     private static final String KRX_EXCHANGE_ID = "KRX";
-    private static final List<String> AMBIGUOUS_CODES = List.of("EGW00201", "EGW00133", "EGW00123");
+    // EGW00202 is a KIS gateway routing failure and cannot prove that no broker order was created.
+    private static final List<String> AMBIGUOUS_CODES = List.of("EGW00201", "EGW00133", "EGW00123", "EGW00202");
     // APBK0013 is the only order-business rejection code already established by this adapter's tests.
     // New codes must be added only after their KIS semantics are verified.
     private static final List<String> DEFINITIVE_ORDER_REJECTION_CODES = List.of("APBK0013");
     private static final ObjectMapper DIAGNOSTIC_OBJECT_MAPPER = new ObjectMapper();
 
     private final Map<String, KisEnvironment> environments;
+    private final ObjectMapper objectMapper;
 
     @Autowired
     public KisOrderRestClient(
             RestClient.Builder builder,
+            ObjectMapper objectMapper,
             @Value("${ib.kis.base-url}") String realBaseUrl,
             @Value("${ib.kis.connect-timeout:3s}") Duration connectTimeout,
             @Value("${ib.kis.read-timeout:10s}") Duration readTimeout
     ) {
-        this(builder, realBaseUrl, connectTimeout, readTimeout, true);
+        this(builder, objectMapper, realBaseUrl, connectTimeout, readTimeout, true);
     }
 
     /** Package-private constructor for adapter tests using MockRestServiceServer. */
     KisOrderRestClient(RestClient.Builder builder, String realBaseUrl) {
-        this(builder, realBaseUrl, null, null, false);
+        this(builder, new ObjectMapper(), realBaseUrl, null, null, false);
     }
 
     private KisOrderRestClient(
             RestClient.Builder builder,
+            ObjectMapper objectMapper,
             String realBaseUrl,
             Duration connectTimeout,
             Duration readTimeout,
             boolean configureTimeouts
     ) {
+        this.objectMapper = Objects.requireNonNull(objectMapper);
         this.environments = Map.of(
                 "real", new KisEnvironment(
                         buildClient(builder, realBaseUrl, connectTimeout, readTimeout, configureTimeouts),
@@ -89,28 +97,27 @@ public class KisOrderRestClient implements KisOrderClient {
                 ? environment.buyTransactionId()
                 : environment.sellTransactionId();
         long startedAt = System.nanoTime();
+        byte[] requestBody;
+        try {
+            requestBody = objectMapper.writeValueAsBytes(orderRequestBody(request));
+        } catch (JsonProcessingException exception) {
+            logDiagnostic(startedAt, null, KisDiagnosticMetadata.empty(), exception, "UNKNOWN");
+            logFailure(startedAt, "UNKNOWN");
+            return KisOrderResult.unknown("KIS_ORDER_REQUEST_SERIALIZATION_FAILED");
+        }
         KisOrderResponse response;
         int httpStatus;
         try {
             ResponseEntity<KisOrderResponse> responseEntity = environment.client().post()
                     .uri(ORDER_PATH)
                     .contentType(MediaType.APPLICATION_JSON)
+                    .contentLength(requestBody.length)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + request.accessToken())
                     .header("appkey", request.appKey())
                     .header("appsecret", request.secretKey())
                     .header("tr_id", transactionId)
                     .header("custtype", "P")
-                    .body(Map.of(
-                            "CANO", request.accountNumber(),
-                            "ACNT_PRDT_CD", request.accountProductCode(),
-                            "PDNO", request.symbol(),
-                            "ORD_DVSN", orderDivision(request.orderType()),
-                            "ORD_QTY", String.valueOf(request.quantity()),
-                            "ORD_UNPR", orderUnitPrice(request),
-                            "EXCG_ID_DVSN_CD", KRX_EXCHANGE_ID,
-                            "SLL_TYPE", "",
-                            "CNDT_PRIC", ""
-                    ))
+                    .body(requestBody)
                     .retrieve()
                     .toEntity(KisOrderResponse.class);
             response = responseEntity.getBody();
@@ -175,6 +182,20 @@ public class KisOrderRestClient implements KisOrderClient {
         logDiagnostic(startedAt, httpStatus, diagnosticMetadata(response), null, "SUBMITTED");
         logSuccess(startedAt);
         return KisOrderResult.submitted(externalOrderId);
+    }
+
+    private static Map<String, String> orderRequestBody(KisOrderRequest request) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("CANO", request.accountNumber());
+        body.put("ACNT_PRDT_CD", request.accountProductCode());
+        body.put("PDNO", request.symbol());
+        body.put("ORD_DVSN", orderDivision(request.orderType()));
+        body.put("ORD_QTY", String.valueOf(request.quantity()));
+        body.put("ORD_UNPR", orderUnitPrice(request));
+        body.put("EXCG_ID_DVSN_CD", KRX_EXCHANGE_ID);
+        body.put("SLL_TYPE", "");
+        body.put("CNDT_PRIC", "");
+        return body;
     }
 
     private static String orderDivision(OrderType orderType) {
