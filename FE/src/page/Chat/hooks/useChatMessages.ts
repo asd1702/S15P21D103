@@ -14,7 +14,13 @@ import {
   type OrderSnapshotResponse,
 } from "../api/chatApi";
 import {
+  type AiChatEvent,
+  type AiExecutionProgress,
+  type AiExecutionStatus,
+  type AiToolProgress,
+  type AiToolProgressStatus,
   parseAiJobEvent,
+  parseChatMessage,
   parseOrderStateEvent,
   toApprovalStatus,
 } from "../api/chatEvents";
@@ -27,30 +33,24 @@ const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해
 const REPLY_TIMEOUT_MS = 60000;
 const CHECK_FAILED_MESSAGE = "체결 여부를 확인하지 못했어요. 잠시 후 다시 시도해주세요.";
 const DECLINE_FAILED_MESSAGE = "주문을 거절하지 못했어요. 잠시 후 다시 시도해주세요.";
+const REPLY_CANCELLED_MESSAGE = "답변 생성을 취소했어요. 다시 질문해주세요.";
 
-/** 아직 끝나지 않은 주문. 연결이 다시 붙었을 때 이 상태만 다시 확인한다. */
-const RECOVERABLE_STATUSES = new Set<ApprovalStatus>([
-  "SUBMITTING",
-  "SUBMITTED",
-  "PARTIALLY_FILLED",
-  "UNKNOWN",
-]);
+const AI_EVENT_DEDUPE_LIMIT = 256;
 
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
 /**
  * 주문 전송 결과(실행 단계)를 승인 카드가 이해하는 상태로 옮긴다.
  *
- * <p>REQUESTED·EXECUTING 은 서버가 아직 처리 중이라는 뜻이다. 같은 approvalId 로
- * 다시 누르면 서버는 기존 레코드를 그대로 돌려주고 증권사를 부르지 않으므로,
- * 재시도해도 이 값이 바뀌지 않는다. 사용자에게는 "전송됨"으로 보여 주고 결과는
- * 주문 내역에서 확인하게 한다.</p>
+ * <p>REQUESTED·EXECUTING 은 서버가 아직 처리 중이라는 뜻이다. 이 상태에서는
+ * 승인 카드에도 SUBMITTING 을 표시하고, 실제 주문 상태는 order-state-event 또는
+ * OrderSnapshotResponse 로 갱신한다.</p>
  *
  * <p>UNKNOWN 은 성공도 실패도 아니다. 어느 쪽으로도 뭉개지 않고 그대로 넘긴다.</p>
  */
 const EXECUTION_TO_APPROVAL: Record<OrderExecutionStatus, ApprovalStatus> = {
-  REQUESTED: "SUBMITTED",
-  EXECUTING: "SUBMITTED",
+  REQUESTED: "SUBMITTING",
+  EXECUTING: "SUBMITTING",
   SUBMITTED: "SUBMITTED",
   REJECTED: "REJECTED",
   UNKNOWN: "UNKNOWN",
@@ -84,6 +84,11 @@ interface LoadResult {
 interface OlderLoadState {
   chatId: number;
   status: "loading" | "failed";
+}
+
+interface PendingCompletedJob {
+  aiJobId: number;
+  reloadKey: number;
 }
 
 const EMPTY_CONVERSATION: Conversation = {
@@ -130,8 +135,6 @@ export const useChatMessages = (activeChatId: number | null) => {
     Record<number, Conversation>
   >({});
   const [reloadKey, setReloadKey] = useState(0);
-  // 이벤트 핸들러가 최신 retry 를 부를 수 있게 담아 둔다. retry 는 아래에서 만든다.
-  const retryRef = useRef<() => void>(() => {});
   const [loadResult, setLoadResult] = useState<LoadResult | null>(null);
   const [olderLoad, setOlderLoad] = useState<OlderLoadState | null>(null);
   const [sendingChatIds, setSendingChatIds] = useState<ReadonlySet<number>>(
@@ -159,8 +162,16 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [orderErrors, setOrderErrors] = useState<Record<string, OrderFailure>>(
     {},
   );
+  const [aiProgressByChat, setAiProgressByChat] = useState<
+    Record<number, AiExecutionProgress>
+  >({});
   const sendingRef = useRef(new Set<number>());
   const isLoadingOlderRef = useRef(false);
+  const aiProgressRef = useRef<Record<number, AiExecutionProgress>>({});
+  const pendingCompletedJobsRef = useRef(new Map<number, PendingCompletedJob>());
+  const seenAiEventIdsRef = useRef(new Set<string>());
+  const latestOrderVersionsRef = useRef(new Map<number, number>());
+  const authoritativeOrderVersionsRef = useRef(new Map<string, number>());
 
   const updateConversation = useCallback(
     (chatId: number, update: (conversation: Conversation) => Conversation) => {
@@ -191,114 +202,351 @@ export const useChatMessages = (activeChatId: number | null) => {
     });
   }, []);
 
-  /**
-   * 주문 카드를 approvalId 로 찾아 고친다.
-   *
-   * <p>서버가 주는 messageId 는 이번 변경으로 새로 생긴 안내 메시지라서 카드를
-   * 찾는 데 쓸 수 없다. 카드의 신원은 approvalId 하나뿐이다.</p>
-   */
+  const retry = useCallback(() => {
+    setReloadKey((key) => key + 1);
+  }, []);
+
+  const commitAiProgress = useCallback(
+    (next: Record<number, AiExecutionProgress>) => {
+      aiProgressRef.current = next;
+      setAiProgressByChat(next);
+    },
+    [],
+  );
+
+  const clearAiProgress = useCallback(
+    (chatId: number, expectedAiJobId?: number) => {
+      const current = aiProgressRef.current[chatId];
+
+      if (
+        current === undefined ||
+        (expectedAiJobId !== undefined && current.aiJobId !== expectedAiJobId)
+      ) {
+        return;
+      }
+
+      const next = { ...aiProgressRef.current };
+      delete next[chatId];
+      commitAiProgress(next);
+    },
+    [commitAiProgress],
+  );
+
+  const rememberAiEvent = useCallback((eventId: string) => {
+    const seen = seenAiEventIdsRef.current;
+
+    if (seen.has(eventId)) {
+      return false;
+    }
+
+    seen.add(eventId);
+
+    if (seen.size > AI_EVENT_DEDUPE_LIMIT) {
+      const oldest = seen.values().next().value;
+      if (typeof oldest === "string") {
+        seen.delete(oldest);
+      }
+    }
+
+    return true;
+  }, []);
+
+  const applyAiEvent = useCallback(
+    (event: AiChatEvent) => {
+      const current = aiProgressRef.current[event.chatId];
+      const isJobStarted = event.eventType === "AI_JOB_STARTED";
+      const isTerminal =
+        event.eventType === "AI_JOB_COMPLETED" ||
+        event.eventType === "AI_JOB_FAILED" ||
+        event.eventType === "AI_JOB_TIMED_OUT" ||
+        event.eventType === "AI_JOB_CANCELLED";
+
+      if (current !== undefined) {
+        if (isJobStarted) {
+          if (
+            current.aiJobId === event.aiJobId &&
+            event.sequenceNo <= current.lastSequenceNo
+          ) {
+            return false;
+          }
+        } else if (
+          current.aiJobId !== event.aiJobId ||
+          event.sequenceNo <= current.lastSequenceNo
+        ) {
+          return false;
+        }
+      } else if (!isJobStarted && !isTerminal) {
+        // Tool events without their job start cannot be associated safely.
+        return false;
+      }
+
+      if (isJobStarted) {
+        commitAiProgress({
+          ...aiProgressRef.current,
+          [event.chatId]: {
+            aiJobId: event.aiJobId,
+            chatId: event.chatId,
+            lastSequenceNo: event.sequenceNo,
+            status: "STARTED",
+            tools: [],
+          },
+        });
+        return true;
+      }
+
+      const base: AiExecutionProgress =
+        current ?? {
+          aiJobId: event.aiJobId,
+          chatId: event.chatId,
+          lastSequenceNo: event.sequenceNo,
+          status: "STARTED",
+          tools: [],
+        };
+      let status: AiExecutionStatus;
+      let tools = base.tools;
+
+      if (
+        event.eventType === "AI_TOOL_STARTED" ||
+        event.eventType === "AI_TOOL_COMPLETED" ||
+        event.eventType === "AI_TOOL_FAILED"
+      ) {
+        if (event.toolCallId === null || event.toolCode === null) {
+          return false;
+        }
+
+        const toolStatus: AiToolProgressStatus =
+          event.eventType === "AI_TOOL_STARTED"
+            ? "RUNNING"
+            : event.eventType === "AI_TOOL_COMPLETED"
+              ? "COMPLETED"
+              : "FAILED";
+        const tool: AiToolProgress = {
+          toolCallId: event.toolCallId,
+          toolCode: event.toolCode,
+          status: toolStatus,
+        };
+        const existingIndex = tools.findIndex(
+          (item) => item.toolCallId === event.toolCallId,
+        );
+
+        tools =
+          existingIndex === -1
+            ? [...tools, tool]
+            : tools.map((item, index) =>
+                index === existingIndex ? tool : item,
+              );
+        status = "RUNNING";
+      } else if (event.eventType === "AI_JOB_COMPLETED") {
+        status = "COMPLETED";
+      } else {
+        status = "FAILED";
+      }
+
+      commitAiProgress({
+        ...aiProgressRef.current,
+        [event.chatId]: {
+          ...base,
+          lastSequenceNo: event.sequenceNo,
+          status,
+          tools,
+        },
+      });
+      return true;
+    },
+    [commitAiProgress],
+  );
+
+  const clearCompletedProgressAfterLoad = useCallback(
+    (chatId: number, currentReloadKey: number) => {
+      const pending = pendingCompletedJobsRef.current.get(chatId);
+
+      if (pending === undefined || currentReloadKey < pending.reloadKey) {
+        return;
+      }
+
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId, pending.aiJobId);
+    },
+    [clearAiProgress],
+  );
+
+  const receiveMessage = useCallback(
+    (data: unknown) => {
+      const message = parseChatMessage(data);
+
+      if (message === null) {
+        return;
+      }
+
+      clearReplyState(message.chatId);
+      const progress = aiProgressRef.current[message.chatId];
+      if (progress?.status === "COMPLETED") {
+        pendingCompletedJobsRef.current.delete(message.chatId);
+        clearAiProgress(message.chatId, progress.aiJobId);
+      }
+      setConversations((prev) => {
+        const conversation = prev[message.chatId];
+
+        if (
+          conversation === undefined ||
+          conversation.messages.some(
+            (item) => item.messageId === message.messageId,
+          )
+        ) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          [message.chatId]: {
+            ...conversation,
+            messages: [...conversation.messages, fromServer(message)],
+          },
+        };
+      });
+    },
+    [clearAiProgress, clearReplyState],
+  );
+
+  useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
+
   const applyApprovalByApprovalId = useCallback(
     (
       approvalId: string,
       update: (approval: NonNullable<ChatMessage["approval"]>) => NonNullable<ChatMessage["approval"]>,
     ) => {
       setConversations((prev) => {
+        let changed = false;
         const next = { ...prev };
 
-        for (const [chatId, conversation] of Object.entries(prev)) {
-          next[Number(chatId)] = {
-            ...conversation,
-            messages: conversation.messages.map((message) =>
-              message.approval !== null && message.approval.approvalId === approvalId
-                ? { ...message, approval: update(message.approval) }
-                : message,
-            ),
-          };
-        }
+        Object.entries(prev).forEach(([chatId, conversation]) => {
+          const messages = conversation.messages.map((message) => {
+            if (message.approval?.approvalId !== approvalId) {
+              return message;
+            }
 
-        return next;
+            changed = true;
+            return { ...message, approval: update(message.approval) };
+          });
+
+          if (messages !== conversation.messages) {
+            next[Number(chatId)] = { ...conversation, messages };
+          }
+        });
+
+        return changed ? next : prev;
       });
     },
     [],
   );
 
-  /**
-   * 주문별로 마지막에 반영한 stateVersion.
-   *
-   * <p>알림은 같은 이벤트를 두 번 보낼 수 있고, 늦게 도착하기도 한다. 이 값보다
-   * 크지 않은 이벤트는 버려서 카드가 과거 상태로 되돌아가지 않게 한다.</p>
-   */
-  const latestOrderVersions = useRef(new Map<number, number>());
+  const markAuthoritativeOrderState = useCallback(
+    (approvalId: string, stateVersion: number) => {
+      const current = authoritativeOrderVersionsRef.current.get(approvalId);
 
-  /** 이 주문 상태를 반영해도 되는지 본다. 반영할 값이면 기록까지 남긴다. */
-  const acceptOrderVersion = useCallback((orderId: number, stateVersion: number) => {
-    const current = latestOrderVersions.current.get(orderId) ?? -1;
+      if (current === undefined || stateVersion > current) {
+        authoritativeOrderVersionsRef.current.set(approvalId, stateVersion);
+      }
+    },
+    [],
+  );
 
-    if (stateVersion <= current) {
-      return false;
-    }
-
-    latestOrderVersions.current.set(orderId, stateVersion);
-    return true;
-  }, []);
-
-  const applySnapshot = useCallback(
+  const applyOrderSnapshot = useCallback(
     (snapshot: OrderSnapshotResponse) => {
-      if (!acceptOrderVersion(snapshot.orderId, snapshot.stateVersion)) {
-        return;
+      const current = latestOrderVersionsRef.current.get(snapshot.orderId) ?? -1;
+
+      if (snapshot.stateVersion <= current) {
+        return false;
       }
 
+      latestOrderVersionsRef.current.set(snapshot.orderId, snapshot.stateVersion);
+      markAuthoritativeOrderState(snapshot.approvalId, snapshot.stateVersion);
       applyApprovalByApprovalId(snapshot.approvalId, (approval) => ({
         ...approval,
         status: toApprovalStatus(snapshot.status),
         filledQty: snapshot.filledQuantity,
         filledPrice: snapshot.averageFillPrice,
       }));
+
+      if (snapshot.chatId !== null && snapshot.chatId === activeChatId) {
+        retry();
+      }
+
+      return true;
     },
-    [acceptOrderVersion, applyApprovalByApprovalId],
+    [
+      activeChatId,
+      applyApprovalByApprovalId,
+      markAuthoritativeOrderState,
+      retry,
+    ],
   );
 
-  const receiveOrderState = useCallback(
+  const receiveOrderStateEvent = useCallback(
     (data: unknown) => {
-      const event = parseOrderStateEvent(data);
+      const update = parseOrderStateEvent(data);
 
-      if (event === null) {
-        return;
-      }
-      if (!acceptOrderVersion(event.orderId, event.stateVersion)) {
+      if (update === null) {
         return;
       }
 
-      setSubmittingApprovalIds((prev) => {
-        if (!prev.has(event.approvalId)) {
-          return prev;
-        }
-        const next = new Set(prev);
-        next.delete(event.approvalId);
-        return next;
-      });
+      const current = latestOrderVersionsRef.current.get(update.orderId) ?? -1;
 
-      applyApprovalByApprovalId(event.approvalId, (approval) => ({
+      if (update.stateVersion <= current) {
+        return;
+      }
+
+      latestOrderVersionsRef.current.set(update.orderId, update.stateVersion);
+      markAuthoritativeOrderState(update.approvalId, update.stateVersion);
+
+      applyApprovalByApprovalId(update.approvalId, (approval) => ({
         ...approval,
-        status: event.status,
-        filledQty: event.filledQuantity,
-        filledPrice: event.averageFillPrice,
+        status: update.status,
+        filledQty: update.filledQuantity,
+        filledPrice: update.averageFillPrice,
       }));
 
-      // 안내 메시지가 생겼고 그 대화를 보고 있으면 본문을 받아 온다.
-      // 메시지 내용은 이벤트에 없으므로 여기서 만들어 내지 않는다.
       if (
-        event.chatId !== null &&
-        event.messageId !== null &&
-        event.chatId === activeChatId
+        update.chatId !== null &&
+        update.messageId !== null &&
+        update.chatId === activeChatId
       ) {
-        retryRef.current();
+        retry();
       }
     },
-    [acceptOrderVersion, activeChatId, applyApprovalByApprovalId],
+    [activeChatId, applyApprovalByApprovalId, markAuthoritativeOrderState, retry],
   );
 
-  useServerEvent(SERVER_EVENT.ORDER_STATE, receiveOrderState);
+  useServerEvent(SERVER_EVENT.ORDER_STATE, receiveOrderStateEvent);
+
+  const recoverOrderSnapshots = useCallback(() => {
+    const recoverableStatuses = new Set([
+      "SUBMITTING",
+      "SUBMITTED",
+      "PARTIALLY_FILLED",
+      "UNKNOWN",
+    ]);
+    const approvalIds = new Set<string>();
+
+    Object.values(conversations).forEach((conversation) => {
+      conversation.messages.forEach((message) => {
+        if (
+          message.approval !== null &&
+          recoverableStatuses.has(message.approval.status)
+        ) {
+          approvalIds.add(message.approval.approvalId);
+        }
+      });
+    });
+
+    approvalIds.forEach((approvalId) => {
+      void getOrderStatus(approvalId)
+        .then(applyOrderSnapshot)
+        .catch((caught: unknown) => console.error(caught));
+    });
+  }, [applyOrderSnapshot, conversations]);
+
+  useServerEvent(SERVER_EVENT.RECONNECTED, recoverOrderSnapshots);
 
   const submitOrder = useCallback(
     (approvalId: string) => {
@@ -324,15 +572,20 @@ export const useChatMessages = (activeChatId: number | null) => {
         return next;
       });
 
-      // 주문 응답은 첫 상태일 뿐이다. 체결 여부는 이후 order-state-event 로 온다.
       confirmOrder(approvalId)
         .then((result) => {
           applyApprovalByApprovalId(approvalId, (approval) => ({
             ...approval,
-            status: EXECUTION_TO_APPROVAL[result.status],
-            orderId: result.externalOrderId,
-            failureCode: result.failureCode,
-            reason: failureMessageFor(result.failureCode),
+            orderId: authoritativeOrderVersionsRef.current.has(approvalId)
+              ? approval.orderId ?? result.externalOrderId
+              : result.externalOrderId ?? approval.orderId,
+            ...(authoritativeOrderVersionsRef.current.has(approvalId)
+              ? {}
+              : {
+                  status: EXECUTION_TO_APPROVAL[result.status],
+                  failureCode: result.failureCode,
+                  reason: failureMessageFor(result.failureCode),
+                }),
           }));
         })
         .catch((caught: unknown) => {
@@ -377,7 +630,9 @@ export const useChatMessages = (activeChatId: number | null) => {
       setCheckingApprovalIds((prev) => new Set(prev).add(approvalId));
 
       getOrderStatus(approvalId)
-        .then(applySnapshot)
+        .then((result) => {
+          applyOrderSnapshot(result);
+        })
         .catch((caught: unknown) => {
           console.error(caught);
           const message =
@@ -395,7 +650,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           });
         });
     },
-    [applySnapshot, checkingApprovalIds, conversations],
+    [applyOrderSnapshot, checkingApprovalIds, conversations],
   );
 
   const rejectOrder = useCallback(
@@ -482,6 +737,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           nextCursor: page.nextCursor,
           hasOlder: page.hasNext,
         }));
+        clearCompletedProgressAfterLoad(chatId, reloadKey);
         setLoadResult({ chatId, reloadKey, failed: false });
       })
       .catch((caught) => {
@@ -494,81 +750,83 @@ export const useChatMessages = (activeChatId: number | null) => {
     return () => {
       isStale = true;
     };
-  }, [activeChatId, reloadKey, updateConversation]);
-
-  const retry = useCallback(() => {
-    setReloadKey((key) => key + 1);
-  }, []);
-
-  useEffect(() => {
-    retryRef.current = retry;
-  }, [retry]);
+  }, [
+    activeChatId,
+    clearCompletedProgressAfterLoad,
+    reloadKey,
+    updateConversation,
+  ]);
 
   const receiveAiJobEvent = useCallback(
     (data: unknown) => {
       const event = parseAiJobEvent(data);
 
-      if (event === null) {
+      if (event === null || !rememberAiEvent(event.eventId)) {
         return;
       }
 
-      if (event.outcome === "COMPLETED") {
-        clearReplyState(event.chatId);
-        if (event.chatId === activeChatId) {
-          retry();
-        }
+      if (!applyAiEvent(event)) {
         return;
       }
 
+      switch (event.eventType) {
+        case "AI_JOB_STARTED":
+          clearReplyState(event.chatId);
+          return;
+
+        case "AI_TOOL_STARTED":
+        case "AI_TOOL_COMPLETED":
+        case "AI_TOOL_FAILED":
+          // applyAiEvent already updated the individual tool. Tool failure is not job failure.
+          return;
+
+        case "AI_JOB_COMPLETED":
+          clearReplyState(event.chatId);
+          pendingCompletedJobsRef.current.set(event.chatId, {
+            aiJobId: event.aiJobId,
+            reloadKey:
+              event.chatId === activeChatId ? reloadKey + 1 : reloadKey,
+          });
+
+          if (event.chatId === activeChatId) {
+            retry();
+          }
+          return;
+
+        case "AI_JOB_FAILED":
+        case "AI_JOB_TIMED_OUT":
+        case "AI_JOB_CANCELLED":
+          break;
+      }
+
+      const fallbackMessage =
+        event.eventType === "AI_JOB_TIMED_OUT"
+          ? REPLY_TIMEOUT_MESSAGE
+          : event.eventType === "AI_JOB_CANCELLED"
+            ? REPLY_CANCELLED_MESSAGE
+            : REPLY_FAILED_MESSAGE;
+      const message = event.publicMessage?.trim() || fallbackMessage;
+
+      clearReplyState(event.chatId);
+      pendingCompletedJobsRef.current.delete(event.chatId);
       setFailedReplies((prev) => ({
         ...prev,
-        [event.chatId]: event.message ?? REPLY_FAILED_MESSAGE,
+        [event.chatId]: message,
       }));
+      clearAiProgress(event.chatId, event.aiJobId);
     },
-    [activeChatId, clearReplyState, retry],
+    [
+      activeChatId,
+      applyAiEvent,
+      clearAiProgress,
+      clearReplyState,
+      rememberAiEvent,
+      reloadKey,
+      retry,
+    ],
   );
 
   useServerEvent(SERVER_EVENT.AI_CHAT, receiveAiJobEvent);
-
-  const conversationsRef = useRef(conversations);
-  useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
-
-  /**
-   * 연결이 끊긴 동안 놓친 주문 결과를 메꾼다.
-   *
-   * <p>아직 끝나지 않은 주문만 한 번씩 물어본다. 계속 물어보는 방식으로 바꾸면
-   * 증권사 호출 제한을 쓰는 대사와 부딪힌다.</p>
-   */
-  const recoverActiveOrders = useCallback(() => {
-    const pending = new Set<string>();
-
-    for (const conversation of Object.values(conversationsRef.current)) {
-      for (const message of conversation.messages) {
-        const approval = message.approval;
-        if (approval !== null && RECOVERABLE_STATUSES.has(approval.status)) {
-          pending.add(approval.approvalId);
-        }
-      }
-    }
-
-    for (const approvalId of pending) {
-      getOrderStatus(approvalId)
-        .then((snapshot) => {
-          applySnapshot(snapshot);
-          if (snapshot.chatId !== null && snapshot.chatId === activeChatId) {
-            retryRef.current();
-          }
-        })
-        .catch((caught: unknown) => {
-          // 복구는 곁다리다. 실패해도 화면에 오류를 띄우지 않는다.
-          console.error(caught);
-        });
-    }
-  }, [activeChatId, applySnapshot]);
-
-  useServerEvent(SERVER_EVENT.RECONNECTED, recoverActiveOrders);
 
   const conversation =
     activeChatId === null
@@ -666,6 +924,8 @@ export const useChatMessages = (activeChatId: number | null) => {
       };
 
       clearReplyState(chatId);
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId);
       setSending(chatId, true);
       updateConversation(chatId, (previous) => ({
         ...previous,
@@ -675,7 +935,13 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       return true;
     },
-    [clearReplyState, deliver, setSending, updateConversation],
+    [
+      clearAiProgress,
+      clearReplyState,
+      deliver,
+      setSending,
+      updateConversation,
+    ],
   );
 
   const resend = useCallback(
@@ -687,6 +953,8 @@ export const useChatMessages = (activeChatId: number | null) => {
       }
 
       setSending(chatId, true);
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId);
       updateConversation(chatId, (previous) => ({
         ...previous,
         messages: previous.messages.map((item) =>
@@ -695,7 +963,7 @@ export const useChatMessages = (activeChatId: number | null) => {
       }));
       void deliver(chatId, key, content);
     },
-    [deliver, setSending, updateConversation],
+    [clearAiProgress, deliver, setSending, updateConversation],
   );
 
   const lastMessage = conversation.messages[conversation.messages.length - 1];
@@ -712,6 +980,8 @@ export const useChatMessages = (activeChatId: number | null) => {
   const replyFailure =
     activeChatId === null ? undefined : failedReplies[activeChatId];
   const isReplyFailed = isAwaitingReply && replyFailure !== undefined;
+  const aiProgress =
+    activeChatId === null ? null : (aiProgressByChat[activeChatId] ?? null);
 
   useEffect(() => {
     if (activeChatId === null || awaitingMessageId === null) {
@@ -732,9 +1002,11 @@ export const useChatMessages = (activeChatId: number | null) => {
     }
 
     clearReplyState(activeChatId);
+    pendingCompletedJobsRef.current.delete(activeChatId);
+    clearAiProgress(activeChatId);
     setReplyWaitRound((round) => round + 1);
     retry();
-  }, [activeChatId, clearReplyState, retry]);
+  }, [activeChatId, clearAiProgress, clearReplyState, retry]);
 
   return {
     messages: conversation.messages,
@@ -767,5 +1039,6 @@ export const useChatMessages = (activeChatId: number | null) => {
         : "",
     canRetryReply: isReplyTimedOut && !isReplyFailed,
     retryReply,
+    aiProgress,
   };
 };

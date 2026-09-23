@@ -5,6 +5,7 @@ import type { OrderApproval } from "../../api/chatApi";
 import { toApprovalStatus } from "../../api/chatEvents";
 import { failureMessageFor } from "../../api/orderFailure";
 import type { OrderFailure } from "../../hooks/useChatMessages";
+import OrderSubmitProgress from "../OrderSubmitProgress/OrderSubmitProgress";
 import style from "./OrderApprovalCard.module.css";
 import { assertFreshDeadline, parseServerTime } from "../../../../utils/serverTime";
 
@@ -231,6 +232,8 @@ export default function OrderApprovalCard({
         </ul>
       )}
 
+      {isSubmitting && <OrderSubmitProgress />}
+
       {showConfirm ? (
         <div className={style.confirmPanel} role="group" aria-label="주문 확인">
           <p className={style.confirmTitle}>실전 계좌로 실제 주문이 전송돼요.</p>
@@ -262,7 +265,13 @@ export default function OrderApprovalCard({
       ) : (
         <div className={style.footer}>
           <span className={style.footerText} role={isReady ? "timer" : undefined}>
-            {isReady ? remainingLabel(remaining) : isUnknown ? null : notice}
+            {isSubmitting
+              ? null
+              : isReady
+                ? remainingLabel(remaining)
+                : isUnknown
+                  ? null
+                  : notice}
           </span>
           {isOpen && (
             <button

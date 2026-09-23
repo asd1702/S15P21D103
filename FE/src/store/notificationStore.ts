@@ -94,3 +94,8 @@ export const useNotificationStore = create<NotificationState>()(
 
 export const selectUnreadCount = (state: NotificationState): number =>
   state.items.reduce((count, item) => (item.read ? count : count + 1), 0);
+
+/** 인증 세션이 끝날 때 persisted 알림까지 함께 비운다. */
+export const clearNotificationStore = () => {
+  useNotificationStore.getState().clear();
+};

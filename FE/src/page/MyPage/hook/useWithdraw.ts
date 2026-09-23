@@ -51,8 +51,7 @@ export const useWithdraw = () => {
     clearSession();
     withdrawing.current = false;
     setIsWithdrawing(false);
-    // 로그인 화면이 아니라 랜딩으로 보낸다 — 계정이 사라졌으니 돌아갈 자리는 첫 화면이다.
-    navigate("/", { replace: true });
+    navigate("/login", { replace: true });
   }, [clearSession, navigate]);
 
   return { withdraw, isWithdrawing, error, clearError };

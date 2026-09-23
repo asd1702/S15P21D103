@@ -6,6 +6,7 @@ import { useInfiniteScroll } from "../../../hooks/useInfiniteScroll";
 import { useLogout } from "../../../hooks/useLogout";
 import { useServerEvent } from "../../../hooks/useServerEvent";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
+import AiProgressIndicator from "../components/AiProgressIndicator/AiProgressIndicator";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
 import DeleteChatDialog from "../components/DeleteChatDialog/DeleteChatDialog";
@@ -124,6 +125,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     replyError,
     canRetryReply,
     retryReply,
+    aiProgress,
     submitOrder,
     submittingApprovalIds,
     rejectOrder,
@@ -517,17 +519,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
                 )}
 
                 {isAwaitingReply && (
-                  <div className={style.pending} role="status">
-                    <img className={style.pendingLogo} src={logo} alt="" />
-                    <span className={style.pendingDots} aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                    <span className={style.pendingText}>
-                      답변을 준비하고 있어요
-                    </span>
-                  </div>
+                  <AiProgressIndicator progress={aiProgress} />
                 )}
 
                 {replyError && (

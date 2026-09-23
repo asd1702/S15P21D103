@@ -11,6 +11,7 @@ import Carousel from "../../../mobile/components/Carousel/Carousel";
 import Drawer from "../../../mobile/components/Drawer/Drawer";
 import { useToast } from "../../../mobile/components/Toast/ToastContext";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
+import AiProgressIndicator from "../components/AiProgressIndicator/AiProgressIndicator";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import { MESSAGE_MAX_LENGTH, type ChatRoom } from "../api/chatApi";
 import { useActiveChatId } from "../hooks/useActiveChatId";
@@ -81,7 +82,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const {
     messages, isLoading: isMessagesLoading, error: messagesError, retry: retryMessages,
     hasOlder, isLoadingOlder, olderError, loadOlder,
-    isSending, send, resend, isAwaitingReply, replyError, canRetryReply, retryReply,
+    isSending, send, resend, isAwaitingReply, aiProgress, replyError, canRetryReply, retryReply,
     submitOrder, submittingApprovalIds, rejectOrder, decliningApprovalIds, checkOrderStatus, checkingApprovalIds, orderErrors,
   } = useChatMessages(activeChatId);
 
@@ -329,11 +330,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
             )}
 
             {isAwaitingReply && (
-              <div className={style.pending} role="status">
-                <img className={style.pendingLogo} src={logo} alt="" />
-                <span className={style.pendingDots} aria-hidden="true"><span /><span /><span /></span>
-                <span>답변을 준비하고 있어요</span>
-              </div>
+              <AiProgressIndicator progress={aiProgress} />
             )}
 
             {canRetryReply && (

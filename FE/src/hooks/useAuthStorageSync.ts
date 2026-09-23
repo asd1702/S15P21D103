@@ -14,7 +14,7 @@ export const useAuthStorageSync = () => {
       }
 
       if (event.key === null || event.newValue === null) {
-        useAuthStore.setState({ accessToken: null, user: null });
+        useAuthStore.getState().logout();
         return;
       }
 

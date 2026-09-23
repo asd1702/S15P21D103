@@ -1,10 +1,13 @@
 import type {
   ApprovalStatus,
+  ChatMessage,
+  MessageRole,
   OrderApproval,
   OrderSide,
   OrderType,
 } from "./chatApi";
 
+const ROLES: readonly MessageRole[] = ["USER", "ASSISTANT"];
 const SIDES: readonly OrderSide[] = ["BUY", "SELL"];
 const ORDER_TYPES: readonly OrderType[] = ["LIMIT", "MARKET"];
 const STATUSES: readonly ApprovalStatus[] = [
@@ -24,48 +27,80 @@ const STATUSES: readonly ApprovalStatus[] = [
   "UNKNOWN",
 ];
 
-export type AiJobOutcome = "COMPLETED" | "FAILED";
+export type AiEventType =
+  | "AI_JOB_STARTED"
+  | "AI_TOOL_STARTED"
+  | "AI_TOOL_COMPLETED"
+  | "AI_TOOL_FAILED"
+  | "AI_JOB_COMPLETED"
+  | "AI_JOB_FAILED"
+  | "AI_JOB_TIMED_OUT"
+  | "AI_JOB_CANCELLED";
 
-export interface AiJobEvent {
-  chatId: number;
-  outcome: AiJobOutcome;
-  message: string | null;
-}
-
-const AI_JOB_OUTCOMES: Record<string, AiJobOutcome> = {
-  AI_JOB_COMPLETED: "COMPLETED",
-  AI_JOB_FAILED: "FAILED",
-  AI_JOB_TIMED_OUT: "FAILED",
-  AI_JOB_CANCELLED: "FAILED",
-};
-
-/** 서버가 orders 에 기록하는 주문 생애주기 상태. 승인 카드의 상태 집합과 다르다. */
-const ORDER_STATE_STATUSES: readonly ApprovalStatus[] = [
-  "SUBMITTING",
-  "SUBMITTED",
-  "PARTIALLY_FILLED",
-  "FILLED",
-  "CANCELED",
-  "REJECTED",
-  "FAILED",
-  "UNKNOWN",
+export const AI_EVENT_TYPES: readonly AiEventType[] = [
+  "AI_JOB_STARTED",
+  "AI_TOOL_STARTED",
+  "AI_TOOL_COMPLETED",
+  "AI_TOOL_FAILED",
+  "AI_JOB_COMPLETED",
+  "AI_JOB_FAILED",
+  "AI_JOB_TIMED_OUT",
+  "AI_JOB_CANCELLED",
 ];
 
-/**
- * 주문 상태가 바뀔 때 오는 이벤트.
- *
- * <p>주의할 것이 둘 있다. {@code orderId} 는 서버 내부 번호이지 증권사 주문번호가
- * 아니고, {@code messageId} 는 주문 카드가 붙은 메시지가 아니라 이번 변경으로 새로
- * 만들어진 안내 메시지다. 카드를 찾을 때는 반드시 {@code approvalId} 를 쓴다.</p>
- */
+export interface AiChatEvent {
+  eventId: string;
+  eventType: AiEventType;
+  userId: number;
+  chatId: number;
+  aiJobId: number;
+  executionId: string;
+  sequenceNo: number;
+  jobStatus: string;
+  assistantMessageId: number | null;
+  toolCallId: string | null;
+  toolCode: string | null;
+  terminalCode: string | null;
+  publicMessage: string | null;
+  occurredAt: string;
+}
+
+export type AiToolProgressStatus = "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface AiToolProgress {
+  toolCallId: string;
+  toolCode: string;
+  status: AiToolProgressStatus;
+}
+
+export type AiExecutionStatus = "STARTED" | "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface AiExecutionProgress {
+  aiJobId: number;
+  chatId: number;
+  lastSequenceNo: number;
+  status: AiExecutionStatus;
+  tools: AiToolProgress[];
+}
+
+export type OrderStateEventStatus =
+  | "SUBMITTED"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "CANCELED"
+  | "REJECTED"
+  | "FAILED"
+  | "UNKNOWN";
+
 export interface OrderStateEvent {
   eventId: string;
+  eventType: "ORDER_STATE_CHANGED";
+  payloadVersion: number;
   orderId: number;
   approvalId: string;
   userId: number;
-  /** 이벤트 순서. 같거나 작은 값이 오면 이미 반영했거나 뒤늦게 온 것이다. */
   stateVersion: number;
-  status: ApprovalStatus;
+  status: OrderStateEventStatus;
   requestedQuantity: number;
   filledQuantity: number;
   brokerRemainingQuantity: number | null;
@@ -74,7 +109,6 @@ export interface OrderStateEvent {
   averageFillPrice: number | null;
   side: OrderSide;
   orderType: OrderType;
-  /** 이번 변경으로 안내 메시지가 생겼을 때만 채워진다. 시장가 접수·부분체결은 비어 있다. */
   chatId: number | null;
   messageId: number | null;
 }
@@ -93,6 +127,14 @@ const optionalNumber = (value: unknown): number | null =>
 
 const optionalString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
+
+const nullableNumber = (value: unknown): number | null =>
+  value === null || value === undefined || typeof value !== "number"
+    ? null
+    : value;
+
+const isAiEventType = (value: unknown): value is AiEventType =>
+  typeof value === "string" && AI_EVENT_TYPES.includes(value as AiEventType);
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null
@@ -152,8 +194,59 @@ export const parseOrderApproval = (data: unknown): OrderApproval | null => {
     filledQty: optionalNumber(source.filledQty),
     filledPrice: optionalNumber(source.filledPrice),
     reason: optionalString(source.reason),
+    failureCode: optionalString(source.failureCode),
   };
 };
+
+export const parseChatMessage = (data: unknown): ChatMessage | null => {
+  const source = asRecord(data);
+
+  if (source === null) {
+    return null;
+  }
+
+  const { messageId, chatId, role, content, createdAt } = source;
+
+  if (typeof messageId !== "number" || typeof chatId !== "number") {
+    return null;
+  }
+
+  if (
+    !isOneOf(role, ROLES) ||
+    typeof content !== "string" ||
+    typeof createdAt !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    messageId,
+    chatId,
+    role,
+    content,
+    createdAt,
+    approval: parseOrderApproval(source.approval),
+  };
+};
+
+const ORDER_STATE_STATUSES: readonly OrderStateEventStatus[] = [
+  "SUBMITTED",
+  "PARTIALLY_FILLED",
+  "FILLED",
+  "CANCELED",
+  "REJECTED",
+  "FAILED",
+  "UNKNOWN",
+];
+
+const isOrderStateStatus = (
+  value: unknown,
+): value is OrderStateEventStatus =>
+  typeof value === "string" &&
+  ORDER_STATE_STATUSES.includes(value as OrderStateEventStatus);
+
+const isNullableNumber = (value: unknown): value is number | null =>
+  value === null || typeof value === "number";
 
 export const parseOrderStateEvent = (data: unknown): OrderStateEvent | null => {
   const source = asRecord(data);
@@ -162,77 +255,130 @@ export const parseOrderStateEvent = (data: unknown): OrderStateEvent | null => {
     return null;
   }
 
-  const { eventId, eventType, orderId, approvalId, userId, stateVersion, status } =
-    source;
+  const {
+    eventId,
+    eventType,
+    payloadVersion,
+    orderId,
+    approvalId,
+    userId,
+    stateVersion,
+    status,
+    requestedQuantity,
+    filledQuantity,
+    brokerRemainingQuantity,
+    brokerCanceledQuantity,
+    filledNotional,
+    averageFillPrice,
+    side,
+    orderType,
+    chatId,
+    messageId,
+  } = source;
 
-  if (eventType !== "ORDER_STATE_CHANGED" || typeof eventId !== "string") {
-    return null;
-  }
-  if (typeof orderId !== "number" || typeof approvalId !== "string") {
-    return null;
-  }
-  if (typeof userId !== "number" || typeof stateVersion !== "number") {
-    return null;
-  }
-  // 모르는 상태를 카드에 밀어 넣으면 화면이 엉뚱해진다. 버리는 편이 안전하다.
-  if (!isOneOf(status, ORDER_STATE_STATUSES)) {
-    return null;
-  }
-  if (!isOneOf(source.side, SIDES) || !isOneOf(source.orderType, ORDER_TYPES)) {
-    return null;
-  }
   if (
-    typeof source.requestedQuantity !== "number" ||
-    typeof source.filledQuantity !== "number"
+    typeof eventId !== "string" ||
+    eventType !== "ORDER_STATE_CHANGED" ||
+    typeof payloadVersion !== "number" ||
+    typeof orderId !== "number" ||
+    typeof approvalId !== "string" ||
+    typeof userId !== "number" ||
+    typeof stateVersion !== "number" ||
+    !isOrderStateStatus(status) ||
+    typeof requestedQuantity !== "number" ||
+    typeof filledQuantity !== "number" ||
+    !isNullableNumber(brokerRemainingQuantity) ||
+    !isNullableNumber(brokerCanceledQuantity) ||
+    !isNullableNumber(filledNotional) ||
+    !isNullableNumber(averageFillPrice) ||
+    !isOneOf(side, SIDES) ||
+    !isOneOf(orderType, ORDER_TYPES) ||
+    !isNullableNumber(chatId) ||
+    !isNullableNumber(messageId)
   ) {
     return null;
   }
 
   return {
     eventId,
+    eventType,
+    payloadVersion,
     orderId,
+    chatId,
     approvalId,
     userId,
     stateVersion,
     status,
-    requestedQuantity: source.requestedQuantity,
-    filledQuantity: source.filledQuantity,
-    brokerRemainingQuantity: optionalNumber(source.brokerRemainingQuantity),
-    brokerCanceledQuantity: optionalNumber(source.brokerCanceledQuantity),
-    filledNotional: optionalNumber(source.filledNotional),
-    averageFillPrice: optionalNumber(source.averageFillPrice),
-    side: source.side,
-    orderType: source.orderType,
-    // 시장가 접수와 부분체결은 안내 메시지를 만들지 않는다. 없다고 이벤트를 버리면 안 된다.
-    chatId: optionalNumber(source.chatId),
-    messageId: optionalNumber(source.messageId),
+    requestedQuantity,
+    filledQuantity,
+    brokerRemainingQuantity,
+    brokerCanceledQuantity,
+    filledNotional,
+    averageFillPrice,
+    side,
+    orderType,
+    messageId,
   };
 };
 
-export const parseAiJobEvent = (data: unknown): AiJobEvent | null => {
+export const parseAiJobEvent = (data: unknown): AiChatEvent | null => {
   const source = asRecord(data);
 
   if (source === null) {
     return null;
   }
 
-  const { chatId, eventType } = source;
+  const {
+    eventId,
+    eventType,
+    userId,
+    chatId,
+    aiJobId,
+    executionId,
+    sequenceNo,
+    jobStatus,
+    occurredAt,
+  } = source;
 
-  if (typeof chatId !== "number" || typeof eventType !== "string") {
+  if (
+    typeof eventId !== "string" ||
+    !isAiEventType(eventType) ||
+    typeof userId !== "number" ||
+    typeof chatId !== "number" ||
+    typeof aiJobId !== "number" ||
+    typeof executionId !== "string" ||
+    typeof sequenceNo !== "number" ||
+    typeof jobStatus !== "string" ||
+    typeof occurredAt !== "string"
+  ) {
     return null;
   }
 
-  const outcome = AI_JOB_OUTCOMES[eventType];
+  const toolEvent =
+    eventType === "AI_TOOL_STARTED" ||
+    eventType === "AI_TOOL_COMPLETED" ||
+    eventType === "AI_TOOL_FAILED";
+  const toolCallId = optionalString(source.toolCallId);
+  const toolCode = optionalString(source.toolCode);
 
-  if (outcome === undefined) {
+  if (toolEvent && (toolCallId === null || toolCode === null)) {
     return null;
   }
-
-  const message = optionalString(source.publicMessage);
 
   return {
+    eventId,
+    eventType,
+    userId,
     chatId,
-    outcome,
-    message: message !== null && message.trim() !== "" ? message : null,
+    aiJobId,
+    executionId,
+    sequenceNo,
+    jobStatus,
+    assistantMessageId: nullableNumber(source.assistantMessageId),
+    toolCallId,
+    toolCode,
+    terminalCode: optionalString(source.terminalCode),
+    publicMessage: optionalString(source.publicMessage),
+    occurredAt,
   };
 };

@@ -6,10 +6,9 @@ import {
 
 export const SERVER_EVENT = {
   CONNECTED: "connected",
-  AI_CHAT: "ai-chat-event",
-  /** 주문 상태가 바뀔 때마다 온다. 카드·주문 내역·알림이 모두 이 이벤트를 쓴다. */
+  MESSAGE: "chat.message",
   ORDER_STATE: "order-state-event",
-  /** 서버가 아니라 이 파일이 만든다. 연결이 끊겼다 붙었을 때 화면을 다시 맞추라는 신호다. */
+  AI_CHAT: "ai-chat-event",
   RECONNECTED: "stream.reconnected",
 } as const;
 

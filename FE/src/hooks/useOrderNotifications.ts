@@ -8,6 +8,7 @@ import {
   useNotificationStore,
   type AppNotification,
 } from "../store/notificationStore";
+import { useAuthStore } from "../store/authStore";
 import { useServerEvent } from "./useServerEvent";
 
 type NewNotification = Omit<AppNotification, "createdAt" | "read">;
@@ -103,6 +104,10 @@ export const useOrderNotifications = () => {
 
   const receive = useCallback(
     (data: unknown) => {
+      if (useAuthStore.getState().user === null) {
+        return;
+      }
+
       const event = parseOrderStateEvent(data);
       if (event === null) {
         return;
