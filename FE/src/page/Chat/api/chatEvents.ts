@@ -15,10 +15,12 @@ const STATUSES: readonly ApprovalStatus[] = [
   "APPROVED",
   "EXPIRED",
   "SUPERSEDED",
+  "SUBMITTING",
   "SUBMITTED",
   "PARTIALLY_FILLED",
   "FILLED",
   "REJECTED",
+  "FAILED",
   "CANCELED",
   "DECLINED",
   // 승인 카드의 ApprovalStatus 와 같은 집합이어야 한다. 빠지면 그 상태의 SSE 가 조용히 버려진다.
@@ -81,15 +83,34 @@ export interface AiExecutionProgress {
   tools: AiToolProgress[];
 }
 
-export interface OrderUpdate {
-  chatId: number;
-  messageId: number;
+export type OrderStateEventStatus =
+  | "SUBMITTED"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "CANCELED"
+  | "REJECTED"
+  | "FAILED"
+  | "UNKNOWN";
+
+export interface OrderStateEvent {
+  eventId: string;
+  eventType: "ORDER_STATE_CHANGED";
+  payloadVersion: number;
+  orderId: number;
   approvalId: string;
-  status: ApprovalStatus;
-  orderId: string | null;
-  filledQty: number | null;
-  filledPrice: number | null;
-  reason: string | null;
+  userId: number;
+  stateVersion: number;
+  status: OrderStateEventStatus;
+  requestedQuantity: number;
+  filledQuantity: number;
+  brokerRemainingQuantity: number | null;
+  brokerCanceledQuantity: number | null;
+  filledNotional: number | null;
+  averageFillPrice: number | null;
+  side: OrderSide;
+  orderType: OrderType;
+  chatId: number | null;
+  messageId: number | null;
 }
 
 const isOneOf = <T extends string>(
@@ -173,6 +194,7 @@ export const parseOrderApproval = (data: unknown): OrderApproval | null => {
     filledQty: optionalNumber(source.filledQty),
     filledPrice: optionalNumber(source.filledPrice),
     reason: optionalString(source.reason),
+    failureCode: optionalString(source.failureCode),
   };
 };
 
@@ -207,32 +229,95 @@ export const parseChatMessage = (data: unknown): ChatMessage | null => {
   };
 };
 
-export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
+const ORDER_STATE_STATUSES: readonly OrderStateEventStatus[] = [
+  "SUBMITTED",
+  "PARTIALLY_FILLED",
+  "FILLED",
+  "CANCELED",
+  "REJECTED",
+  "FAILED",
+  "UNKNOWN",
+];
+
+const isOrderStateStatus = (
+  value: unknown,
+): value is OrderStateEventStatus =>
+  typeof value === "string" &&
+  ORDER_STATE_STATUSES.includes(value as OrderStateEventStatus);
+
+const isNullableNumber = (value: unknown): value is number | null =>
+  value === null || typeof value === "number";
+
+export const parseOrderStateEvent = (data: unknown): OrderStateEvent | null => {
   const source = asRecord(data);
 
   if (source === null) {
     return null;
   }
 
-  const { chatId, messageId, approvalId, status } = source;
+  const {
+    eventId,
+    eventType,
+    payloadVersion,
+    orderId,
+    approvalId,
+    userId,
+    stateVersion,
+    status,
+    requestedQuantity,
+    filledQuantity,
+    brokerRemainingQuantity,
+    brokerCanceledQuantity,
+    filledNotional,
+    averageFillPrice,
+    side,
+    orderType,
+    chatId,
+    messageId,
+  } = source;
 
-  if (typeof chatId !== "number" || typeof messageId !== "number") {
-    return null;
-  }
-
-  if (typeof approvalId !== "string" || !isOneOf(status, STATUSES)) {
+  if (
+    typeof eventId !== "string" ||
+    eventType !== "ORDER_STATE_CHANGED" ||
+    typeof payloadVersion !== "number" ||
+    typeof orderId !== "number" ||
+    typeof approvalId !== "string" ||
+    typeof userId !== "number" ||
+    typeof stateVersion !== "number" ||
+    !isOrderStateStatus(status) ||
+    typeof requestedQuantity !== "number" ||
+    typeof filledQuantity !== "number" ||
+    !isNullableNumber(brokerRemainingQuantity) ||
+    !isNullableNumber(brokerCanceledQuantity) ||
+    !isNullableNumber(filledNotional) ||
+    !isNullableNumber(averageFillPrice) ||
+    !isOneOf(side, SIDES) ||
+    !isOneOf(orderType, ORDER_TYPES) ||
+    !isNullableNumber(chatId) ||
+    !isNullableNumber(messageId)
+  ) {
     return null;
   }
 
   return {
+    eventId,
+    eventType,
+    payloadVersion,
+    orderId,
     chatId,
-    messageId,
     approvalId,
+    userId,
+    stateVersion,
     status,
-    orderId: optionalString(source.orderId),
-    filledQty: optionalNumber(source.filledQty),
-    filledPrice: optionalNumber(source.filledPrice),
-    reason: optionalString(source.reason),
+    requestedQuantity,
+    filledQuantity,
+    brokerRemainingQuantity,
+    brokerCanceledQuantity,
+    filledNotional,
+    averageFillPrice,
+    side,
+    orderType,
+    messageId,
   };
 };
 

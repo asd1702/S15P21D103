@@ -30,10 +30,12 @@ export type ApprovalStatus =
   | "APPROVED"
   | "EXPIRED"
   | "SUPERSEDED"
+  | "SUBMITTING"
   | "SUBMITTED"
   | "PARTIALLY_FILLED"
   | "FILLED"
   | "REJECTED"
+  | "FAILED"
   | "CANCELED"
   /** 사용자가 주문을 보내기 전에 거절했다. CANCELED 는 이미 나간 주문이 취소된 경우다. */
   | "DECLINED"
@@ -196,18 +198,40 @@ export const declineOrder = (approvalId: string): Promise<DeclineOrderResponse> 
     { method: "POST" },
   );
 
-/** 체결 확인 결과. 서버가 주문 실행·체결 기록으로 계산한 카드 상태다. */
-export interface OrderStatusResponse {
+export type OrderSnapshotStatus =
+  | "SUBMITTING"
+  | "SUBMITTED"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "CANCELED"
+  | "REJECTED"
+  | "FAILED"
+  | "UNKNOWN";
+
+/** 체결 확인 결과. BE OrderSnapshotResponse 와 1:1 로 대응한다. */
+export interface OrderSnapshotResponse {
+  orderId: number;
   approvalId: string;
-  status: string;
-  orderId: string | null;
-  filledQty: number | null;
-  filledPrice: number | null;
-  failureCode: string | null;
+  chatId: number | null;
+  status: OrderSnapshotStatus;
+  stateVersion: number;
+  side: OrderSide;
+  orderType: OrderType;
+  requestedQuantity: number;
+  filledQuantity: number;
+  brokerRemainingQuantity: number | null;
+  brokerCanceledQuantity: number | null;
+  filledNotional: number | null;
+  averageFillPrice: number | null;
+  submittedAt: string | null;
+  lastReconciledAt: string | null;
+  finalizedAt: string | null;
 }
 
-export const getOrderStatus = (approvalId: string): Promise<OrderStatusResponse> =>
-  authorizedRequest<OrderStatusResponse>(
+export const getOrderStatus = (
+  approvalId: string,
+): Promise<OrderSnapshotResponse> =>
+  authorizedRequest<OrderSnapshotResponse>(
     `/v1/orders/${encodeURIComponent(approvalId)}/status`,
   );
 

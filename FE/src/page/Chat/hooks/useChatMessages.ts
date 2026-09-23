@@ -11,6 +11,7 @@ import {
   type ApprovalStatus,
   type ChatMessage,
   type OrderExecutionStatus,
+  type OrderSnapshotResponse,
 } from "../api/chatApi";
 import {
   type AiChatEvent,
@@ -20,7 +21,7 @@ import {
   type AiToolProgressStatus,
   parseAiJobEvent,
   parseChatMessage,
-  parseOrderUpdate,
+  parseOrderStateEvent,
   toApprovalStatus,
 } from "../api/chatEvents";
 import { failureMessageFor } from "../api/orderFailure";
@@ -36,29 +37,20 @@ const REPLY_CANCELLED_MESSAGE = "답변 생성을 취소했어요. 다시 질문
 
 const AI_EVENT_DEDUPE_LIMIT = 256;
 
-/**
- * TEMP: 백엔드 주문 API 가 불안정한 동안 카드 결과를 프론트에서 확정한다.
- * - 주문하기: 서버 응답을 기다리지 않고 바로 완료 문구를 보여준다. 요청은 보내되 결과는 버린다.
- * - 거절하기: 서버에 알리지 않고 로컬에서만 카드를 닫는다.
- * 백엔드가 정상화되면 이 플래그를 false 로 돌리면 원래 흐름으로 돌아간다.
- */
-const TEMP_LOCAL_ORDER_RESULT = true;
-const TEMP_ORDER_DONE_MESSAGE = "주문 완료됐습니다";
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
 /**
  * 주문 전송 결과(실행 단계)를 승인 카드가 이해하는 상태로 옮긴다.
  *
- * <p>REQUESTED·EXECUTING 은 서버가 아직 처리 중이라는 뜻이다. 같은 approvalId 로
- * 다시 누르면 서버는 기존 레코드를 그대로 돌려주고 증권사를 부르지 않으므로,
- * 재시도해도 이 값이 바뀌지 않는다. 사용자에게는 "전송됨"으로 보여 주고 결과는
- * 주문 내역에서 확인하게 한다.</p>
+ * <p>REQUESTED·EXECUTING 은 서버가 아직 처리 중이라는 뜻이다. 이 상태에서는
+ * 승인 카드에도 SUBMITTING 을 표시하고, 실제 주문 상태는 order-state-event 또는
+ * OrderSnapshotResponse 로 갱신한다.</p>
  *
  * <p>UNKNOWN 은 성공도 실패도 아니다. 어느 쪽으로도 뭉개지 않고 그대로 넘긴다.</p>
  */
 const EXECUTION_TO_APPROVAL: Record<OrderExecutionStatus, ApprovalStatus> = {
-  REQUESTED: "SUBMITTED",
-  EXECUTING: "SUBMITTED",
+  REQUESTED: "SUBMITTING",
+  EXECUTING: "SUBMITTING",
   SUBMITTED: "SUBMITTED",
   REJECTED: "REJECTED",
   UNKNOWN: "UNKNOWN",
@@ -178,6 +170,8 @@ export const useChatMessages = (activeChatId: number | null) => {
   const aiProgressRef = useRef<Record<number, AiExecutionProgress>>({});
   const pendingCompletedJobsRef = useRef(new Map<number, PendingCompletedJob>());
   const seenAiEventIdsRef = useRef(new Set<string>());
+  const latestOrderVersionsRef = useRef(new Map<number, number>());
+  const authoritativeOrderVersionsRef = useRef(new Map<string, number>());
 
   const updateConversation = useCallback(
     (chatId: number, update: (conversation: Conversation) => Conversation) => {
@@ -206,6 +200,10 @@ export const useChatMessages = (activeChatId: number | null) => {
       delete next[chatId];
       return next;
     });
+  }, []);
+
+  const retry = useCallback(() => {
+    setReloadKey((key) => key + 1);
   }, []);
 
   const commitAiProgress = useCallback(
@@ -412,69 +410,143 @@ export const useChatMessages = (activeChatId: number | null) => {
 
   useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
 
-  const applyApproval = useCallback(
+  const applyApprovalByApprovalId = useCallback(
     (
-      chatId: number,
-      messageId: number,
+      approvalId: string,
       update: (approval: NonNullable<ChatMessage["approval"]>) => NonNullable<ChatMessage["approval"]>,
     ) => {
       setConversations((prev) => {
-        const conversation = prev[chatId];
+        let changed = false;
+        const next = { ...prev };
 
-        if (conversation === undefined) {
-          return prev;
-        }
+        Object.entries(prev).forEach(([chatId, conversation]) => {
+          const messages = conversation.messages.map((message) => {
+            if (message.approval?.approvalId !== approvalId) {
+              return message;
+            }
 
-        return {
-          ...prev,
-          [chatId]: {
-            ...conversation,
-            messages: conversation.messages.map((message) =>
-              message.messageId === messageId && message.approval !== null
-                ? { ...message, approval: update(message.approval) }
-                : message,
-            ),
-          },
-        };
+            changed = true;
+            return { ...message, approval: update(message.approval) };
+          });
+
+          if (messages !== conversation.messages) {
+            next[Number(chatId)] = { ...conversation, messages };
+          }
+        });
+
+        return changed ? next : prev;
       });
     },
     [],
   );
 
-  const receiveOrderUpdate = useCallback(
+  const markAuthoritativeOrderState = useCallback(
+    (approvalId: string, stateVersion: number) => {
+      const current = authoritativeOrderVersionsRef.current.get(approvalId);
+
+      if (current === undefined || stateVersion > current) {
+        authoritativeOrderVersionsRef.current.set(approvalId, stateVersion);
+      }
+    },
+    [],
+  );
+
+  const applyOrderSnapshot = useCallback(
+    (snapshot: OrderSnapshotResponse) => {
+      const current = latestOrderVersionsRef.current.get(snapshot.orderId) ?? -1;
+
+      if (snapshot.stateVersion <= current) {
+        return false;
+      }
+
+      latestOrderVersionsRef.current.set(snapshot.orderId, snapshot.stateVersion);
+      markAuthoritativeOrderState(snapshot.approvalId, snapshot.stateVersion);
+      applyApprovalByApprovalId(snapshot.approvalId, (approval) => ({
+        ...approval,
+        status: toApprovalStatus(snapshot.status),
+        filledQty: snapshot.filledQuantity,
+        filledPrice: snapshot.averageFillPrice,
+      }));
+
+      if (snapshot.chatId !== null && snapshot.chatId === activeChatId) {
+        retry();
+      }
+
+      return true;
+    },
+    [
+      activeChatId,
+      applyApprovalByApprovalId,
+      markAuthoritativeOrderState,
+      retry,
+    ],
+  );
+
+  const receiveOrderStateEvent = useCallback(
     (data: unknown) => {
-      const update = parseOrderUpdate(data);
+      const update = parseOrderStateEvent(data);
 
       if (update === null) {
         return;
       }
 
-      setSubmittingApprovalIds((prev) => {
-        if (!prev.has(update.approvalId)) {
-          return prev;
-        }
-        const next = new Set(prev);
-        next.delete(update.approvalId);
-        return next;
-      });
+      const current = latestOrderVersionsRef.current.get(update.orderId) ?? -1;
 
-      applyApproval(update.chatId, update.messageId, (approval) =>
-        approval.approvalId === update.approvalId
-          ? {
-              ...approval,
-              status: update.status,
-              orderId: update.orderId ?? approval.orderId,
-              filledQty: update.filledQty,
-              filledPrice: update.filledPrice,
-              reason: update.reason,
-            }
-          : approval,
-      );
+      if (update.stateVersion <= current) {
+        return;
+      }
+
+      latestOrderVersionsRef.current.set(update.orderId, update.stateVersion);
+      markAuthoritativeOrderState(update.approvalId, update.stateVersion);
+
+      applyApprovalByApprovalId(update.approvalId, (approval) => ({
+        ...approval,
+        status: update.status,
+        filledQty: update.filledQuantity,
+        filledPrice: update.averageFillPrice,
+      }));
+
+      if (
+        update.chatId !== null &&
+        update.messageId !== null &&
+        update.chatId === activeChatId
+      ) {
+        retry();
+      }
     },
-    [applyApproval],
+    [activeChatId, applyApprovalByApprovalId, markAuthoritativeOrderState, retry],
   );
 
-  useServerEvent(SERVER_EVENT.ORDER_UPDATED, receiveOrderUpdate);
+  useServerEvent(SERVER_EVENT.ORDER_STATE, receiveOrderStateEvent);
+
+  const recoverOrderSnapshots = useCallback(() => {
+    const recoverableStatuses = new Set([
+      "SUBMITTING",
+      "SUBMITTED",
+      "PARTIALLY_FILLED",
+      "UNKNOWN",
+    ]);
+    const approvalIds = new Set<string>();
+
+    Object.values(conversations).forEach((conversation) => {
+      conversation.messages.forEach((message) => {
+        if (
+          message.approval !== null &&
+          recoverableStatuses.has(message.approval.status)
+        ) {
+          approvalIds.add(message.approval.approvalId);
+        }
+      });
+    });
+
+    approvalIds.forEach((approvalId) => {
+      void getOrderStatus(approvalId)
+        .then(applyOrderSnapshot)
+        .catch((caught: unknown) => console.error(caught));
+    });
+  }, [applyOrderSnapshot, conversations]);
+
+  useServerEvent(SERVER_EVENT.RECONNECTED, recoverOrderSnapshots);
 
   const submitOrder = useCallback(
     (approvalId: string) => {
@@ -500,32 +572,20 @@ export const useChatMessages = (activeChatId: number | null) => {
         return next;
       });
 
-      if (TEMP_LOCAL_ORDER_RESULT) {
-        // TEMP: 서버 결과와 상관없이 완료로 표시한다. 실제 체결 여부는 주문 내역에서 확인해야 한다.
-        applyApproval(target.chatId, target.messageId, (approval) => ({
-          ...approval,
-          status: "FILLED",
-          reason: TEMP_ORDER_DONE_MESSAGE,
-        }));
-        setSubmittingApprovalIds((prev) => {
-          const next = new Set(prev);
-          next.delete(approvalId);
-          return next;
-        });
-        confirmOrder(approvalId).catch((caught: unknown) => {
-          console.warn("[TEMP] 주문 요청 실패를 무시합니다.", caught);
-        });
-        return;
-      }
-
       confirmOrder(approvalId)
         .then((result) => {
-          applyApproval(target.chatId, target.messageId, (approval) => ({
+          applyApprovalByApprovalId(approvalId, (approval) => ({
             ...approval,
-            status: EXECUTION_TO_APPROVAL[result.status],
-            orderId: result.externalOrderId,
-            failureCode: result.failureCode,
-            reason: failureMessageFor(result.failureCode),
+            orderId: authoritativeOrderVersionsRef.current.has(approvalId)
+              ? approval.orderId ?? result.externalOrderId
+              : result.externalOrderId ?? approval.orderId,
+            ...(authoritativeOrderVersionsRef.current.has(approvalId)
+              ? {}
+              : {
+                  status: EXECUTION_TO_APPROVAL[result.status],
+                  failureCode: result.failureCode,
+                  reason: failureMessageFor(result.failureCode),
+                }),
           }));
         })
         .catch((caught: unknown) => {
@@ -545,7 +605,12 @@ export const useChatMessages = (activeChatId: number | null) => {
           });
         });
     },
-    [applyApproval, conversations, decliningApprovalIds, submittingApprovalIds],
+    [
+      applyApprovalByApprovalId,
+      conversations,
+      decliningApprovalIds,
+      submittingApprovalIds,
+    ],
   );
 
   const checkOrderStatus = useCallback(
@@ -566,15 +631,7 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       getOrderStatus(approvalId)
         .then((result) => {
-          applyApproval(target.chatId, target.messageId, (approval) => ({
-            ...approval,
-            status: toApprovalStatus(result.status),
-            orderId: result.orderId ?? approval.orderId,
-            filledQty: result.filledQty,
-            filledPrice: result.filledPrice,
-            failureCode: result.failureCode,
-            reason: failureMessageFor(result.failureCode),
-          }));
+          applyOrderSnapshot(result);
         })
         .catch((caught: unknown) => {
           console.error(caught);
@@ -593,7 +650,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           });
         });
     },
-    [applyApproval, checkingApprovalIds, conversations],
+    [applyOrderSnapshot, checkingApprovalIds, conversations],
   );
 
   const rejectOrder = useCallback(
@@ -619,20 +676,11 @@ export const useChatMessages = (activeChatId: number | null) => {
         return next;
       });
 
-      if (TEMP_LOCAL_ORDER_RESULT) {
-        // TEMP: 서버 호출 없이 이 요청을 끊고 다음 입력으로 넘어간다.
-        applyApproval(target.chatId, target.messageId, (approval) => ({
-          ...approval,
-          status: "DECLINED",
-        }));
-        return;
-      }
-
       setDecliningApprovalIds((prev) => new Set(prev).add(approvalId));
 
       declineOrder(approvalId)
         .then((result) => {
-          applyApproval(target.chatId, target.messageId, (approval) => ({
+          applyApprovalByApprovalId(approvalId, (approval) => ({
             ...approval,
             status: toApprovalStatus(result.status),
           }));
@@ -654,7 +702,12 @@ export const useChatMessages = (activeChatId: number | null) => {
           });
         });
     },
-    [applyApproval, conversations, decliningApprovalIds, submittingApprovalIds],
+    [
+      applyApprovalByApprovalId,
+      conversations,
+      decliningApprovalIds,
+      submittingApprovalIds,
+    ],
   );
 
   const setSending = useCallback((chatId: number, sending: boolean) => {
@@ -703,10 +756,6 @@ export const useChatMessages = (activeChatId: number | null) => {
     reloadKey,
     updateConversation,
   ]);
-
-  const retry = useCallback(() => {
-    setReloadKey((key) => key + 1);
-  }, []);
 
   const receiveAiJobEvent = useCallback(
     (data: unknown) => {

@@ -7,7 +7,7 @@ import {
 export const SERVER_EVENT = {
   CONNECTED: "connected",
   MESSAGE: "chat.message",
-  ORDER_UPDATED: "order.updated",
+  ORDER_STATE: "order-state-event",
   AI_CHAT: "ai-chat-event",
   RECONNECTED: "stream.reconnected",
 } as const;
