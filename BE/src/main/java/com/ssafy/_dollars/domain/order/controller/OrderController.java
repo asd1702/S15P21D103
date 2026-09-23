@@ -3,9 +3,10 @@ package com.ssafy._dollars.domain.order.controller;
 import com.ssafy._dollars.domain.order.dto.request.OrderApprovalRequest;
 import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
 import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
+import com.ssafy._dollars.domain.order.dto.response.OrderSnapshotResponse;
 import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.domain.order.service.OrderExecutionService;
-import com.ssafy._dollars.domain.order.service.OrderCardStatusService;
+import com.ssafy._dollars.domain.order.service.OrderSnapshotService;
 import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.security.AuthenticatedUser;
 import jakarta.validation.Valid;
@@ -27,7 +28,7 @@ public class OrderController {
 
     private final OrderApprovalService orderApprovalService;
     private final OrderExecutionService orderExecutionService;
-    private final OrderCardStatusService orderCardStatusService;
+    private final OrderSnapshotService orderSnapshotService;
 
     @PostMapping
     public ResponseEntity<ApiResponse<OrderExecutionResponse>> approve(
@@ -41,14 +42,13 @@ public class OrderController {
         ));
     }
 
-    // 대사가 맞춰 둔 주문 상태를 카드용으로 돌려준다. 증권사는 부르지 않는다.
     @GetMapping("/{approvalId}/status")
-    public ResponseEntity<ApiResponse<OrderApprovalResponse>> status(
+    public ResponseEntity<ApiResponse<OrderSnapshotResponse>> status(
             Authentication authentication,
             @PathVariable String approvalId
     ) {
         Long userId = AuthenticatedUser.id(authentication);
-        return ResponseEntity.ok(ApiResponse.ok(orderCardStatusService.read(userId, approvalId)));
+        return ResponseEntity.ok(ApiResponse.ok(orderSnapshotService.getByApprovalId(userId, approvalId)));
     }
 
     // 주문을 보내기 전에 사용자가 거절한다. 증권사는 부르지 않는다.

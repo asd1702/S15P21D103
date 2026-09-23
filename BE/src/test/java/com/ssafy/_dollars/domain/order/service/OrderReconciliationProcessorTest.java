@@ -4,7 +4,6 @@ import com.ssafy._dollars.domain.investment_bank.client.BrokerOrderInquiryResult
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderStatus;
 import com.ssafy._dollars.domain.order.entity.OrderType;
-import com.ssafy._dollars.domain.order.notification.OrderCardNotificationService;
 import com.ssafy._dollars.domain.order.reconciliation.OrderReconciliationApplyResult;
 import com.ssafy._dollars.domain.order.reconciliation.BrokerOrderSnapshot;
 import com.ssafy._dollars.domain.order.reconciliation.ReconciliationContext;
@@ -193,11 +192,10 @@ class OrderReconciliationProcessorTest {
         var read = mock(OrderReconciliationReadService.class);
         var apply = mock(OrderReconciliationApplyTransactionService.class);
         var failures = mock(OrderReconciliationFailureTransactionService.class);
-        var cardNotifications = mock(OrderCardNotificationService.class);
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         ClaimedReconciliationJob claim = new ClaimedReconciliationJob(41L, UUID.randomUUID(), 1L, NOW.plusSeconds(60));
-        return new Fixture(new OrderReconciliationProcessor(contexts, read, apply, failures, cardNotifications, clock),
-                contexts, read, apply, failures, cardNotifications, claim);
+        return new Fixture(new OrderReconciliationProcessor(contexts, read, apply, failures, clock),
+                contexts, read, apply, failures, claim);
     }
 
     private static ReconciliationContext context() {
@@ -206,43 +204,12 @@ class OrderReconciliationProcessorTest {
                 OrderStatus.SUBMITTED, 0L, 0L, null, null);
     }
 
-    @Test
-    void notifiesTheCardOnlyWhenReconciliationChangedSomethingVisible() {
-        Fixture visible = applied(true);
-        visible.processor.process(visible.claim);
-        verify(visible.cardNotifications).notifyOrderChanged(41L);
-
-        Fixture unchanged = applied(false);
-        unchanged.processor.process(unchanged.claim);
-        verify(unchanged.cardNotifications, never()).notifyOrderChanged(41L);
-    }
-
-    private static Fixture applied(boolean userVisibleChange) {
-        Fixture fixture = fixture();
-        BrokerOrderSnapshot snapshot = snapshot();
-        when(fixture.contexts.prepare(fixture.claim))
-                .thenReturn(new ReconciliationContextPreparation.Prepared(context()));
-        when(fixture.read.inquire(context())).thenReturn(new BrokerOrderInquiryResult.Found(snapshot, 1));
-        when(fixture.apply.applySnapshot(fixture.claim, snapshot, NOW))
-                .thenReturn(new OrderReconciliationApplyResult.Applied(
-                        41L, OrderStatus.FILLED, 2L, userVisibleChange));
-        return fixture;
-    }
-
-    private static BrokerOrderSnapshot snapshot() {
-        return new BrokerOrderSnapshot("KIS", "demo", 7, "0016300100", null,
-                LocalDate.of(2026, 9, 23), null, "005930", OrderSide.BUY, OrderType.LIMIT,
-                3L, 70000L, 3L, 210000L, BigDecimal.valueOf(70000), 0L, null, null,
-                null, "KRX", NOW);
-    }
-
     private record Fixture(
             OrderReconciliationProcessor processor,
             OrderReconciliationContextTransactionService contexts,
             OrderReconciliationReadService read,
             OrderReconciliationApplyTransactionService apply,
             OrderReconciliationFailureTransactionService failures,
-            OrderCardNotificationService cardNotifications,
             ClaimedReconciliationJob claim
     ) { }
 }
