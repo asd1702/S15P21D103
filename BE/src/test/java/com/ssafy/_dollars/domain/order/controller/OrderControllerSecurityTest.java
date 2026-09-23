@@ -4,20 +4,20 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
 import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
 import com.ssafy._dollars.domain.order.dto.response.OrderSnapshotResponse;
-import com.ssafy._dollars.domain.order.service.OrderApprovalService;
-import com.ssafy._dollars.domain.order.service.OrderExecutionService;
-import com.ssafy._dollars.domain.order.service.OrderSnapshotService;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderStatus;
 import com.ssafy._dollars.domain.order.entity.OrderType;
+import com.ssafy._dollars.domain.order.service.OrderApprovalService;
+import com.ssafy._dollars.domain.order.service.OrderExecutionService;
+import com.ssafy._dollars.domain.order.service.OrderSnapshotService;
 import com.ssafy._dollars.domain.user.entity.Role;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -134,6 +134,34 @@ class OrderControllerSecurityTest {
                 .andExpect(status().isOk());
 
         verify(orderApprovalService).approve(eq(42L), eq("approval-1"));
+    }
+
+    @Test
+    void rejectWithoutJwtReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/approval-1/reject"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderApprovalService, orderExecutionService);
+    }
+
+    @Test
+    void rejectDeclinesAsJwtSubjectWithoutPlacingOrder() throws Exception {
+        mockMvc.perform(post("/api/v1/orders/approval-1/reject")
+                        .header("Authorization", "Bearer "
+                                + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(orderApprovalService).decline(eq(42L), eq("approval-1"));
+        verifyNoInteractions(orderExecutionService);
+    }
+
+    @Test
+    void statusWithoutJwtReturns401WithoutCallingService() throws Exception {
+        mockMvc.perform(get("/api/v1/orders/approval-1/status"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(orderSnapshotService);
     }
 
     @Test

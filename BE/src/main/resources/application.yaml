@@ -59,6 +59,13 @@ logging:
   level:
     root: INFO
 
+order:
+  guard:
+    # 주문을 내보낼지 여부. false 면 코드 변경 없이(환경변수 수정 + 파드 재시작) 주문만 막는다.
+    enabled: ${ORDER_GUARD_ENABLED:true}
+    # 주문 한 건이 넘을 수 없는 금액(원). 0 이면 한도를 두지 않는다.
+    max-amount: ${ORDER_MAX_AMOUNT:1000000}
+
 jwt:
   secret: ${JWT_SECRET}
   access-exp-ms: 1800000
