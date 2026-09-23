@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChartPie, ChevronRight, CircleUserRound, Landmark, LogOut, Pencil, ReceiptText, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import AppBar from "../../../mobile/components/AppBar/AppBar";
+import NotificationBell from "../../../components/Notifications/NotificationBell";
 import Carousel from "../../../mobile/components/Carousel/Carousel";
 import { useToast } from "../../../mobile/components/Toast/ToastContext";
 import useMyPage from "../hook/useMyPage";
@@ -37,7 +38,7 @@ export default function MyPageMobile() {
 
   return (
     <div className={style.page}>
-      <AppBar title="내 정보" />
+      <AppBar title="내 정보" trailing={<NotificationBell inline />} />
 
       <main className={style.content}>
         <section className={style.profile} aria-label="프로필" aria-busy={isProfileLoading}>

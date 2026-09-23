@@ -18,7 +18,8 @@
 .header {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: var(--tap-target) 1fr var(--tap-target);
+  /* 오른쪽은 알림·새 대화 두 개가 들어가므로 내용만큼 넓힌다. */
+  grid-template-columns: var(--tap-target) 1fr auto;
   align-items: center;
   height: calc(var(--app-bar-height) + var(--safe-top));
   padding: var(--safe-top) 4px 0;
@@ -50,6 +51,11 @@
 }
 
 .headerButton:active { background: rgb(255 255 255 / 7%); }
+
+.headerActions {
+  display: flex;
+  align-items: center;
+}
 
 /* ---------- 새 대화 ---------- */
 

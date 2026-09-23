@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Bot, ChevronRight, CircleAlert, Clock3, ReceiptText, RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import AppBar from "../../../mobile/components/AppBar/AppBar";
+import NotificationBell from "../../../components/Notifications/NotificationBell";
 import BottomSheet from "../../../mobile/components/BottomSheet/BottomSheet";
 import type {
   OrderHistoryFilter,
@@ -69,7 +70,11 @@ export default function OrdersMobile() {
 
   return (
     <div className={style.page}>
-      <AppBar title="주문·체결 내역" onBack={() => navigate("/chat")} />
+      <AppBar
+        title="주문·체결 내역"
+        onBack={() => navigate("/chat")}
+        trailing={<NotificationBell inline />}
+      />
 
       {/*
         필터는 화면 위에 붙여 둔다. 목록을 훑다가 기간을 바꾸려고 맨 위까지

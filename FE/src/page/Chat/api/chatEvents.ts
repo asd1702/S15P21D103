@@ -49,6 +49,8 @@ export interface OrderUpdate {
   filledQty: number | null;
   filledPrice: number | null;
   reason: string | null;
+  /** 서버가 종목명을 실어 주면 알림 문구에 쓴다. 없으면 종목 없이 보여 준다. */
+  stockName: string | null;
 }
 
 const isOneOf = <T extends string>(
@@ -184,6 +186,7 @@ export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
     filledQty: optionalNumber(source.filledQty),
     filledPrice: optionalNumber(source.filledPrice),
     reason: optionalString(source.reason),
+    stockName: optionalString(source.stockName),
   };
 };
 

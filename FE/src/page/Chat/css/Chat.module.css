@@ -173,7 +173,8 @@
   justify-content: space-between;
   gap: var(--space-3);
   min-height: 52px;
-  padding: var(--space-2) var(--space-4);
+  /* 오른쪽은 떠 있는 알림 버튼 자리를 비워 둔다. */
+  padding: var(--space-2) 72px var(--space-2) var(--space-4);
 }
 
 .sidebarClosed .conversationHeader {
@@ -188,47 +189,6 @@
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-}
-
-.conversationActions {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.shareButton {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 36px;
-  padding: 0 var(--space-2);
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.moreButton {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: transparent;
-  color: var(--color-text-primary);
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.shareButton:hover,
-.moreButton:hover {
-  background-color: var(--color-surface);
 }
 
 .messages {
