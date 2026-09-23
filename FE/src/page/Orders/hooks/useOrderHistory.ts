@@ -38,7 +38,7 @@ export const useOrderHistory = (
 
   const retry = useCallback(() => setReloadKey((key) => key + 1), []);
 
-  useServerEvent(SERVER_EVENT.ORDER_UPDATED, retry);
+  useServerEvent(SERVER_EVENT.ORDER_STATE, retry);
   useServerEvent(SERVER_EVENT.RECONNECTED, retry);
 
   useEffect(() => {
