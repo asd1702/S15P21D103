@@ -159,6 +159,13 @@ public class OrderApproval extends BaseTimeEntity {
         this.status = ApprovalStatus.APPROVED;
     }
 
+    public void decline() {
+        if (status != ApprovalStatus.READY) {
+            throw new IllegalStateException("only READY approval can be declined");
+        }
+        this.status = ApprovalStatus.DECLINED;
+    }
+
     public ApprovalStatus displayStatus(LocalDateTime now) {
         if (status == ApprovalStatus.READY && isExpired(now)) {
             return ApprovalStatus.EXPIRED;

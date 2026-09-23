@@ -1,9 +1,11 @@
 package com.ssafy._dollars.domain.order.controller;
 
 import com.ssafy._dollars.domain.order.dto.request.OrderApprovalRequest;
+import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
 import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
 import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.domain.order.service.OrderExecutionService;
+import com.ssafy._dollars.domain.order.service.OrderCardStatusService;
 import com.ssafy._dollars.global.response.ApiResponse;
 import com.ssafy._dollars.global.security.AuthenticatedUser;
 import jakarta.validation.Valid;
@@ -11,6 +13,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,6 +27,7 @@ public class OrderController {
 
     private final OrderApprovalService orderApprovalService;
     private final OrderExecutionService orderExecutionService;
+    private final OrderCardStatusService orderCardStatusService;
 
     @PostMapping
     public ResponseEntity<ApiResponse<OrderExecutionResponse>> approve(
@@ -34,5 +39,25 @@ public class OrderController {
         return ResponseEntity.ok(ApiResponse.ok(
                 orderExecutionService.execute(userId, request.approvalId())
         ));
+    }
+
+    // 대사가 맞춰 둔 주문 상태를 카드용으로 돌려준다. 증권사는 부르지 않는다.
+    @GetMapping("/{approvalId}/status")
+    public ResponseEntity<ApiResponse<OrderApprovalResponse>> status(
+            Authentication authentication,
+            @PathVariable String approvalId
+    ) {
+        Long userId = AuthenticatedUser.id(authentication);
+        return ResponseEntity.ok(ApiResponse.ok(orderCardStatusService.read(userId, approvalId)));
+    }
+
+    // 주문을 보내기 전에 사용자가 거절한다. 증권사는 부르지 않는다.
+    @PostMapping("/{approvalId}/reject")
+    public ResponseEntity<ApiResponse<OrderApprovalResponse>> reject(
+            Authentication authentication,
+            @PathVariable String approvalId
+    ) {
+        Long userId = AuthenticatedUser.id(authentication);
+        return ResponseEntity.ok(ApiResponse.ok(orderApprovalService.decline(userId, approvalId)));
     }
 }

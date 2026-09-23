@@ -23,6 +23,7 @@ public enum ErrorCode {
     ORDER_APPROVAL_CONFLICT(HttpStatus.CONFLICT, "주문 승인안 식별자가 이미 다른 내용으로 사용되었습니다."),
     ORDER_APPROVAL_EXPIRED(HttpStatus.CONFLICT, "주문 승인안의 유효 시간이 만료되었습니다."),
     ORDER_APPROVAL_NOT_APPROVABLE(HttpStatus.CONFLICT, "현재 상태에서는 주문 승인안을 승인할 수 없습니다."),
+    ORDER_APPROVAL_NOT_DECLINABLE(HttpStatus.CONFLICT, "현재 상태에서는 주문 승인안을 거절할 수 없습니다."),
     ORDER_EXECUTION_CONFLICT(HttpStatus.CONFLICT, "주문 실행 예약을 생성할 수 없습니다."),
     AI_CONTEXT_TOO_LARGE(HttpStatus.BAD_REQUEST, "AI 요청 컨텍스트가 너무 큽니다."),
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해주세요."),

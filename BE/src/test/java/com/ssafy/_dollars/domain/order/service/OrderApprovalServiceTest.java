@@ -8,6 +8,8 @@ import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
+import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
+import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,11 +59,17 @@ class OrderApprovalServiceTest {
     @Mock
     OrderApprovalRepository orderApprovalRepository;
 
+    @Mock
+    OrderExecutionRepository orderExecutionRepository;
+
+    @Mock
+    OrderRepository orderRepository;
+
     private OrderApprovalService orderApprovalService;
 
     @BeforeEach
     void setUp() {
-        orderApprovalService = new OrderApprovalService(orderApprovalRepository, Clock.systemUTC());
+        orderApprovalService = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, Clock.systemUTC());
     }
 
     @Test
@@ -216,7 +224,7 @@ class OrderApprovalServiceTest {
     void calculatesExpiryTimeAfterTheApprovalRowLockLookup() {
         Clock clock = org.mockito.Mockito.mock(Clock.class);
         given(clock.instant()).willReturn(FIXED_CLOCK.instant());
-        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, clock);
+        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, clock);
         OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
         given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
                 .willReturn(Optional.of(approval));
@@ -252,6 +260,73 @@ class OrderApprovalServiceTest {
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
                 .isEqualTo(ErrorCode.ORDER_APPROVAL_EXPIRED);
         assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.READY);
+    }
+
+    @Test
+    void declinesOwnedReadyApproval() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        OrderApprovalResponse response = service.decline(USER_ID, APPROVAL_ID);
+
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.DECLINED);
+        assertThat(response.status()).isEqualTo(ApprovalStatus.DECLINED);
+    }
+
+    @Test
+    void declinedApprovalIsIdempotent() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        approval.decline();
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThat(service.decline(USER_ID, APPROVAL_ID).status()).isEqualTo(ApprovalStatus.DECLINED);
+    }
+
+    @Test
+    void cannotDeclineAfterApproval() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        approval.approve();
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.decline(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_NOT_DECLINABLE);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+    }
+
+    @Test
+    void cannotDeclineExpiredApproval() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T10:59:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.decline(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_EXPIRED);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.READY);
+    }
+
+    @Test
+    void declinedApprovalCannotBeApproved() {
+        OrderApprovalService service = serviceWithFixedClock();
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        approval.decline();
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.approve(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_APPROVAL_NOT_APPROVABLE);
     }
 
     @Test
@@ -357,7 +432,7 @@ class OrderApprovalServiceTest {
     }
 
     private OrderApprovalService serviceWithFixedClock() {
-        return new OrderApprovalService(orderApprovalRepository, FIXED_CLOCK);
+        return new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, FIXED_CLOCK);
     }
 
     private OrderApprovalCommand command(String orderType, Long price, String expiresAt) {
