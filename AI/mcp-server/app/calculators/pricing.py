@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 # (미만 가격, 호가단위). 위에서부터 처음 걸리는 구간을 쓴다.
 _TICK_TABLE: tuple[tuple[int, int], ...] = (
     (2_000, 1),
@@ -38,3 +40,14 @@ def round_to_tick(price: int, tick: int) -> int:
     if tick <= 0:
         return price
     return (price // tick) * tick
+
+
+def worst_fill_price(side: Literal["BUY", "SELL"], upper_limit: int, lower_limit: int) -> int:
+    """시장가에서 사용자에게 가장 불리한 체결가.
+
+    💰 어느 쪽이 불리한지는 side 로 갈린다 — **매수는 제일 비싸게 사는 상한가,
+    매도는 제일 싸게 파는 하한가**다. 상한가는 매도자에게 최선의 경우라,
+    양쪽에 상한가를 쓰면 승인안의 `worstCaseAmount`("최소 이만큼 받는다")
+    자리에 최대치가 들어가 받을 금액을 실제보다 크게 알려 준다.
+    """
+    return upper_limit if side == "BUY" else lower_limit

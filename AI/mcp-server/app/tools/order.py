@@ -13,9 +13,10 @@ from typing import Any, Literal
 from mcp.server.mcpserver import Context
 
 from app.auth import extract_context
-from app.calculators import fallback_tick_size, is_valid_tick
+from app.calculators import fallback_tick_size, is_valid_tick, worst_fill_price
 from app.calculators.pricing import round_to_tick
 from app.clients import get_kis_client
+from app.clients.kis import ORD_DVSN_LIMIT, ORD_DVSN_MARKET
 from app.config import settings
 from app.envelope import ErrorCode, ToolError, tool_envelope
 from app.guards.market import KST, check_market_open
@@ -144,28 +145,60 @@ async def create_order_draft(
     assert qty is not None
 
     # --- 금액 ---
-    # 💰 시장가는 최악의 체결가(상한가) 기준으로 검증한다. 현재가로 하면
-    # 체결 시점에 급등한 경우 상한을 넘는 주문이 통과한다.
+    # 시장가는 체결가가 확정되지 않아 두 숫자를 같이 만든다 — 현재가 기준 추정치
+    # (estimated)와 최악의 체결가 기준(worst_case). 어느 쪽이 최악인지는 side 로
+    # 갈린다 (→ worst_fill_price).
+    #
+    # 💰 worst_case 는 **개발 상한과 화면 표시용**이다. "살 수 있냐"는 우리가
+    # 계산하지 않고 KIS 에 묻는다 (아래 잔고 블록).
     is_estimate = order_type == "MARKET"
     reference_price = quote["price"] if is_estimate else price
     assert reference_price is not None
     estimated = reference_price * qty
-    worst_unit = quote["upperLimit"] if is_estimate else reference_price
+    worst_unit = (
+        worst_fill_price(side, quote["upperLimit"], quote["lowerLimit"])
+        if is_estimate
+        else reference_price
+    )
     worst_case = worst_unit * qty
 
     # --- 개발 상한 (명세 검증순서 ⑨) ---
-    # 💰 시장가는 최악의 체결가로 계산된 worst_case 로 검증한다.
+    # 💰 이건 "살 수 있냐"가 아니라 사고 방지 캡이다. 시장가가 실제로 상한가에
+    # 체결되면 그만큼 나가므로 worst_case 로 본다. 매도는 나가는 돈이 없어 0.
     check_limits(qty, worst_case if side == "BUY" else 0)
 
     # --- 잔고 / 보유 ---
     if side == "BUY":
-        out = (await client.inquire_psbl_order(symbol, worst_unit)).get("output") or {}
+        # 💰 **몇 주 살 수 있는지는 KIS 가 정한다.** 증거금률·대용·재사용금액이
+        # 종목과 계좌마다 달라서 현금 ÷ 단가로는 맞출 수 없다. 주문 유형을 그대로
+        # 넘겨야 맞는 답이 온다 — 시장가인데 지정가로 물으면 다른 질문의 답이다.
+        #
+        # 2026-09-23 까지 ORD_DVSN 이 "00" 고정이었고 우리가 상한가 × 수량을
+        # 현금과 비교했다. **결과는 KIS 와 같았다** — 시장가는 체결가를 모르니
+        # KIS 도 증거금을 상한가로 잡는다(실측: 현재가 285,000 종목에 그 단가를
+        # 넣어도 "01" 이면 psbl_qty_calc_unpr 이 상한가 359,000 으로 온다).
+        # 맞는 값이었어도 우리가 추정한다는 게 문제였다. 증거금률이 다른 종목에서
+        # 어긋나고, KIS 가 규칙을 바꾸면 조용히 틀린다.
+        out = (
+            await client.inquire_psbl_order(
+                symbol,
+                reference_price,
+                ORD_DVSN_MARKET if is_estimate else ORD_DVSN_LIMIT,
+            )
+        ).get("output") or {}
+        # 💰 max_buy_qty 가 아니라 nrcvb_buy_qty(미수 없는 수량)다. 전자는
+        # 대용·재사용금액을 포함해 빚내서 사는 수량이 섞인다.
+        buyable = int(float(out.get("nrcvb_buy_qty") or 0))
         cash = int(float(out.get("ord_psbl_cash") or 0))
-        if worst_case > cash:
+        if qty > buyable:
             raise ToolError(
                 ErrorCode.INSUFFICIENT_FUNDS,
-                f"주문 가능 금액이 부족합니다. (필요 {worst_case:,}원 / 가능 {cash:,}원)",
+                f"주문 가능 금액이 부족합니다. "
+                f"(현금 {cash:,}원으로 {buyable}주까지 가능 / 요청 {qty}주)",
             )
+        # 💰 "상한가에 체결되면 현금이 모자랄 수 있다"는 경고는 붙이지 않는다.
+        # KIS 가 시장가를 이미 상한가로 계산해 승인한 것이라(실측 2026-09-23)
+        # 사실과 다른 안내가 된다.
     else:
         assert holding is not None
         if qty > holding["sellableQty"]:
