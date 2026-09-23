@@ -20,6 +20,10 @@ def rules_text(job):
     return "\n".join(str(rule) for rule in job.get("rules", []))
 
 
+def changes(rule):
+    return rule.get("changes", [])
+
+
 def main():
     backend = yaml.safe_load(BACKEND_YAML.read_text(encoding="utf-8"))
     runtime = yaml.safe_load(RUNTIME_YAML.read_text(encoding="utf-8"))
@@ -44,6 +48,7 @@ def main():
         assert "before_script" not in job
 
     redis_job = runtime["redis-deploy"]
+    assert redis_job["extends"] == [".runtime-bash-deploy", ".redis-deploy-rules"]
     redis_inline = "\n".join(redis_job["script"])
     assert "deploy-redis-runtime.sh" in redis_inline
     assert "<<<" not in redis_inline
@@ -83,9 +88,29 @@ def main():
         assert "APPKEY_ENC_CURRENT_KEY_ID" not in job.get("variables", {})
         assert "APPKEY_ENC_KEY_V1" not in job.get("variables", {})
 
+    redis_rules = runtime[".redis-deploy-rules"]["rules"]
+    assert "RUNTIME_CONFIG_ONLY" in str(redis_rules[0])
+    assert "REDIS_CONFIG_ONLY" in str(redis_rules[0])
+    expected_redis_changes = {
+        "k3s/redis/**/*",
+        "k3s/runtime/overlays/**/*",
+        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
+        "k3s/runtime/scripts/deploy-redis-runtime.sh",
+        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
+        "k3s/runtime/scripts/sync-runtime-config.sh",
+        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        ".gitlab/runtime.yml",
+        ".gitlab/common.yml",
+        ".gitlab-ci.yml",
+        "k3s/ACTIVE_PROFILE",
+    }
+    for rule in redis_rules[1:]:
+        assert set(changes(rule)) == expected_redis_changes
+        assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab/backend.yml"} & set(changes(rule))
+
     config_job = backend["backend-config-deploy"]
     assert config_job["resource_group"] == "runtime-deploy"
-    assert config_job["needs"] == ["runtime-validate", "redis-deploy"]
+    assert config_job["needs"] == ["runtime-validate"]
     assert "RUNTIME_CONFIG_ONLY" in rules_text(config_job)
     config_script = "\n".join(config_job["script"])
     assert "CURRENT_BACKEND_IMAGE" in config_script
@@ -102,8 +127,8 @@ def main():
         "backend-build",
         "database-migrate",
         "runtime-validate",
-        "redis-deploy",
     }
+    assert "redis-deploy" not in normal_job["needs"]
     assert "k3s/runtime/**/*" in rules_text(normal_job)
     normal_script = "\n".join(normal_job["script"])
     assert "deploy-backend-runtime.sh" in normal_script
@@ -130,12 +155,15 @@ def main():
         "REDIS_SELECTOR",
         "CURRENT_REDIS_SECRET_NAME",
         "EXPECTED_REDIS_SECRET_NAME",
+        "ensure_redis_ready",
         "kubectl apply",
         "rollout status",
         "ACTUAL_IMAGE",
         "ACTUAL_CONFIG_NAME",
         "ACTUAL_BACKEND_SECRET_NAME",
         "ACTUAL_REDIS_SECRET_NAME",
+        "selected_service_monitor_count",
+        "servicemonitor.monitoring.coreos.com/saddallar-backend",
         "saddallar-db-app",
         "metadata.name",
         "cleanup_backend_runtime",
@@ -144,6 +172,13 @@ def main():
     )
     for fragment in required_fragments:
         assert fragment in common_script, fragment
+    readiness_function = common_script.split("ensure_redis_ready() {", 1)[1].split("\n}\n", 1)[0]
+    assert "kubectl -n \"${KUBE_NAMESPACE}\" rollout status" in readiness_function
+    assert "deployment/redis" in readiness_function
+    assert "--timeout=30s" in readiness_function
+    assert "kubectl apply" not in readiness_function
+    assert "rollout restart" not in readiness_function
+    assert "ensure_redis_ready\n\nkubectl apply" in common_script
     assert "rollout restart" not in common_script
     prune_index = common_script.index("prune-runtime-generations.sh")
     assert "--apply" in common_script[prune_index:]

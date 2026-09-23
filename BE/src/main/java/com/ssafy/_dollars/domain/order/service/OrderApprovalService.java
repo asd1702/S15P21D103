@@ -24,7 +24,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.List;
@@ -182,7 +182,7 @@ public class OrderApprovalService {
     private LocalDateTime parseExpiresAt(String value, String approvalId) {
         try {
             return OffsetDateTime.parse(value)
-                    .atZoneSameInstant(ZoneId.systemDefault())
+                    .withOffsetSameInstant(ZoneOffset.UTC)
                     .toLocalDateTime();
         } catch (DateTimeParseException exception) {
             throw rejected("EXPIRES_AT_INVALID", approvalId);
@@ -331,7 +331,8 @@ public class OrderApprovalService {
         return left == null ? right == null : right != null && left.compareTo(right) == 0;
     }
 
+    // DB 시각은 UTC 로 저장한다. 시계에 어떤 시간대가 붙어 있어도 UTC 로 계산한다.
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     }
 }

@@ -19,11 +19,14 @@ import java.util.concurrent.TimeUnit;
 public class HttpRequestLoggingFilter extends OncePerRequestFilter {
 
     private static final String HEALTH_ENDPOINT = "/actuator/health";
+    private static final String SSE_SUBSCRIBE_ENDPOINT = "/api/v1/sse/subscribe";
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return HEALTH_ENDPOINT.equals(uri) || uri.startsWith(HEALTH_ENDPOINT + "/");
+        return HEALTH_ENDPOINT.equals(uri)
+                || uri.startsWith(HEALTH_ENDPOINT + "/")
+                || SSE_SUBSCRIBE_ENDPOINT.equals(uri);
     }
 
     @Override

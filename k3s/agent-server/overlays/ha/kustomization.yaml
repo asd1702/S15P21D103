@@ -9,9 +9,12 @@ resources:
 replicas:
   - name: agent-server
     count: 3
+  - name: agent-worker
+    count: 3
 
 patches:
   - path: topology-spread-patch.yaml
+  - path: worker-topology-spread-patch.yaml
 
 configMapGenerator:
   - name: saddallar-agent-config

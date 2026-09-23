@@ -81,8 +81,8 @@ selected = [
     for document in documents
     if document.get("metadata", {}).get("labels", {}).get(label_key) == "backend"
 ]
-if len(selected) != 5:
-    raise AssertionError(f"Backend selector matched {len(selected)} resources, expected 5.")
+if len(selected) != 6:
+    raise AssertionError(f"Backend selector matched {len(selected)} resources, expected 6.")
 
 def one(kind, name_prefix):
     matches = [
@@ -99,11 +99,23 @@ backend_config = one("ConfigMap", "saddallar-backend-config-")
 backend_secret = one("Secret", "saddallar-backend-secret-")
 backend = one("Deployment", "backend")
 backend_service = one("Service", "backend-service")
+backend_service_monitor = one("ServiceMonitor", "saddallar-backend")
 backend_ingress = one("Ingress", "backend-ingress")
 
-for resource in (backend_config, backend_secret, backend, backend_service, backend_ingress):
+for resource in (backend_config, backend_secret, backend, backend_service, backend_service_monitor, backend_ingress):
     if resource["metadata"].get("labels", {}).get(label_key) != "backend":
         raise AssertionError("Backend-owned resource is missing the Backend component label.")
+
+if backend_service_monitor["metadata"].get("namespace") != "saddallar":
+    raise AssertionError("Backend ServiceMonitor namespace changed unexpectedly.")
+if backend_service_monitor["metadata"].get("labels", {}).get("release") != "monitoring-agent":
+    raise AssertionError("Backend ServiceMonitor no longer matches the PrometheusAgent selector.")
+if backend_service_monitor["spec"].get("selector", {}).get("matchLabels") != backend_service["metadata"].get("labels"):
+    raise AssertionError("Backend ServiceMonitor no longer selects the Backend Service.")
+if backend_service_monitor["spec"].get("endpoints") != [{
+    "port": "management", "path": "/actuator/prometheus", "interval": "30s"
+}]:
+    raise AssertionError("Backend ServiceMonitor scrape endpoint changed unexpectedly.")
 
 redis_secret = next(
     document

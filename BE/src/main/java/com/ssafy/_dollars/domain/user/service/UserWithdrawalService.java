@@ -1,5 +1,6 @@
 package com.ssafy._dollars.domain.user.service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 import org.springframework.stereotype.Service;
@@ -44,6 +45,7 @@ public class UserWithdrawalService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccountDisconnectService accountDisconnectService;
     private final TransactionTemplate transactionTemplate;
+    private final Clock clock;
 
     public void withdraw(Long userId) {
         // 이미 탈퇴한 사용자는 없는 사용자다. 두 번 탈퇴시키지 않고 404.
@@ -56,7 +58,7 @@ public class UserWithdrawalService {
         int revoked = transactionTemplate.execute(status -> {
             // 벌크 update 가 영속성 컨텍스트를 비우므로(clearAutomatically) 엔티티 변경은 그 뒤에 한다.
             // 쿼리 쪽도 flushAutomatically 로 막아 두었지만, 순서까지 맞춰 두 겹으로.
-            int count = refreshTokenRepository.revokeAllByUserId(userId, LocalDateTime.now());
+            int count = refreshTokenRepository.revokeAllByUserId(userId, LocalDateTime.now(clock));
             User user = userRepository.findById(userId)
                     .filter(found -> !found.isDeleted())
                     .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));

@@ -17,6 +17,12 @@ fail() {
   exit 1
 }
 
+ensure_redis_ready() {
+  kubectl -n "${KUBE_NAMESPACE}" rollout status \
+    deployment/redis \
+    --timeout=30s
+}
+
 [[ -n "${BACKEND_IMAGE}" ]] || fail "BACKEND_IMAGE is required."
 [[ -n "${KUBE_NAMESPACE}" ]] || fail "KUBE_NAMESPACE is required."
 
@@ -115,6 +121,7 @@ selected_config_count=0
 selected_secret_count=0
 selected_deployment_count=0
 selected_service_count=0
+selected_service_monitor_count=0
 selected_ingress_count=0
 EXPECTED_BACKEND_CONFIG_NAME=""
 EXPECTED_BACKEND_SECRET_NAME=""
@@ -136,6 +143,9 @@ while IFS= read -r resource; do
     service/backend-service|service.v1/backend-service)
       selected_service_count=$((selected_service_count + 1))
       ;;
+    servicemonitor.monitoring.coreos.com/saddallar-backend|servicemonitor/saddallar-backend)
+      selected_service_monitor_count=$((selected_service_monitor_count + 1))
+      ;;
     ingress.networking.k8s.io/backend-ingress|ingress/backend-ingress)
       selected_ingress_count=$((selected_ingress_count + 1))
       ;;
@@ -146,11 +156,12 @@ while IFS= read -r resource; do
   esac
 done <<< "${BACKEND_SELECTED_RESOURCES}"
 
-if [[ "${selected_count}" -ne 5 \
+if [[ "${selected_count}" -ne 6 \
   || "${selected_config_count}" -ne 1 \
   || "${selected_secret_count}" -ne 1 \
   || "${selected_deployment_count}" -ne 1 \
   || "${selected_service_count}" -ne 1 \
+  || "${selected_service_monitor_count}" -ne 1 \
   || "${selected_ingress_count}" -ne 1 ]]; then
   echo "Backend selector must select exactly the Backend-owned resource set." >&2
   exit 1
@@ -215,6 +226,9 @@ if [[ "${EXPECTED_REDIS_SECRET_NAME}" != "${CURRENT_REDIS_SECRET_NAME}" ]]; then
   exit 1
 fi
 kubectl -n "${KUBE_NAMESPACE}" get secret "${CURRENT_REDIS_SECRET_NAME}" -o name >/dev/null
+
+# Backend deploy depends on Redis availability, not on a Redis re-apply.
+ensure_redis_ready
 
 kubectl apply \
   --validate=false \

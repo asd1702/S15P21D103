@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
@@ -35,6 +36,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtProvider jwtProvider;
+    private final Clock clock;
     private final AccountService accountService;
 
     @Transactional
@@ -81,7 +83,7 @@ public class AuthService {
         RefreshToken storedToken = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
                 .orElseThrow(() -> unauthorized("서버에 등록되지 않은 리프레시 토큰입니다."));
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!storedToken.getUserId().equals(userId)
                 || storedToken.isRevoked()
                 || storedToken.isExpired(now)) {
@@ -108,7 +110,7 @@ public class AuthService {
         Optional<RefreshToken> found = refreshTokenRepository.findByTokenHash(hash(refreshToken));
         if(found.isPresent()){
             RefreshToken token = found.get();
-            token.revoke(LocalDateTime.now());
+            token.revoke(LocalDateTime.now(clock));
             return Optional.of(token.getUserId());
         }
         return Optional.empty();
@@ -120,7 +122,7 @@ public class AuthService {
                 RefreshToken.builder()
                         .userId(userId)
                         .tokenHash(hash(refreshToken))
-                        .expiresAt(LocalDateTime.now().plus(Duration.ofMillis(jwtProvider.getRefreshExpMs())))
+                        .expiresAt(LocalDateTime.now(clock).plus(Duration.ofMillis(jwtProvider.getRefreshExpMs())))
                         .build()
         );
         return refreshToken;
