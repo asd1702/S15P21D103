@@ -13,6 +13,7 @@ import { useToast } from "../../../mobile/components/Toast/ToastContext";
 import ChatComposer from "../components/ChatComposer/ChatComposer";
 import ChatMessageItem from "../components/ChatMessageItem/ChatMessageItem";
 import { MESSAGE_MAX_LENGTH, type ChatRoom } from "../api/chatApi";
+import { useActiveChatId } from "../hooks/useActiveChatId";
 import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
 import { useConversationScroll } from "../hooks/useConversationScroll";
@@ -50,7 +51,8 @@ interface ChatMobileProps {
 
 export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
   const navigate = useNavigate();
-  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  // URL(/chat/:chatId) 이 진실이다. state 로 두면 새로고침에 방이 날아간다.
+  const [activeChatId, setActiveChatId] = useActiveChatId();
   const [glowRound, setGlowRound] = useState(0);
   const [draft, setDraft] = useState(() =>
     initialDraft.slice(0, MESSAGE_MAX_LENGTH),
@@ -138,7 +140,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
       });
       closeDrawer();
     },
-    [closeDrawer],
+    [closeDrawer, setActiveChatId],
   );
 
   const startNewChat = useCallback(() => {
@@ -148,7 +150,7 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
     setReplyDraft("");
     clearError();
     closeDrawer();
-  }, [clearError, closeDrawer]);
+  }, [clearError, closeDrawer, setActiveChatId]);
 
   const submitNewChat = async () => {
     const message = draft.trim();
