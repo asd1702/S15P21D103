@@ -13,6 +13,11 @@ import {
   type OrderExecutionStatus,
 } from "../api/chatApi";
 import {
+  type AiChatEvent,
+  type AiExecutionProgress,
+  type AiExecutionStatus,
+  type AiToolProgress,
+  type AiToolProgressStatus,
   parseAiJobEvent,
   parseChatMessage,
   parseOrderUpdate,
@@ -27,6 +32,9 @@ const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해
 const REPLY_TIMEOUT_MS = 60000;
 const CHECK_FAILED_MESSAGE = "체결 여부를 확인하지 못했어요. 잠시 후 다시 시도해주세요.";
 const DECLINE_FAILED_MESSAGE = "주문을 거절하지 못했어요. 잠시 후 다시 시도해주세요.";
+const REPLY_CANCELLED_MESSAGE = "답변 생성을 취소했어요. 다시 질문해주세요.";
+
+const AI_EVENT_DEDUPE_LIMIT = 256;
 
 /**
  * TEMP: 백엔드 주문 API 가 불안정한 동안 카드 결과를 프론트에서 확정한다.
@@ -84,6 +92,11 @@ interface LoadResult {
 interface OlderLoadState {
   chatId: number;
   status: "loading" | "failed";
+}
+
+interface PendingCompletedJob {
+  aiJobId: number;
+  reloadKey: number;
 }
 
 const EMPTY_CONVERSATION: Conversation = {
@@ -157,8 +170,14 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [orderErrors, setOrderErrors] = useState<Record<string, OrderFailure>>(
     {},
   );
+  const [aiProgressByChat, setAiProgressByChat] = useState<
+    Record<number, AiExecutionProgress>
+  >({});
   const sendingRef = useRef(new Set<number>());
   const isLoadingOlderRef = useRef(false);
+  const aiProgressRef = useRef<Record<number, AiExecutionProgress>>({});
+  const pendingCompletedJobsRef = useRef(new Map<number, PendingCompletedJob>());
+  const seenAiEventIdsRef = useRef(new Set<string>());
 
   const updateConversation = useCallback(
     (chatId: number, update: (conversation: Conversation) => Conversation) => {
@@ -189,6 +208,170 @@ export const useChatMessages = (activeChatId: number | null) => {
     });
   }, []);
 
+  const commitAiProgress = useCallback(
+    (next: Record<number, AiExecutionProgress>) => {
+      aiProgressRef.current = next;
+      setAiProgressByChat(next);
+    },
+    [],
+  );
+
+  const clearAiProgress = useCallback(
+    (chatId: number, expectedAiJobId?: number) => {
+      const current = aiProgressRef.current[chatId];
+
+      if (
+        current === undefined ||
+        (expectedAiJobId !== undefined && current.aiJobId !== expectedAiJobId)
+      ) {
+        return;
+      }
+
+      const next = { ...aiProgressRef.current };
+      delete next[chatId];
+      commitAiProgress(next);
+    },
+    [commitAiProgress],
+  );
+
+  const rememberAiEvent = useCallback((eventId: string) => {
+    const seen = seenAiEventIdsRef.current;
+
+    if (seen.has(eventId)) {
+      return false;
+    }
+
+    seen.add(eventId);
+
+    if (seen.size > AI_EVENT_DEDUPE_LIMIT) {
+      const oldest = seen.values().next().value;
+      if (typeof oldest === "string") {
+        seen.delete(oldest);
+      }
+    }
+
+    return true;
+  }, []);
+
+  const applyAiEvent = useCallback(
+    (event: AiChatEvent) => {
+      const current = aiProgressRef.current[event.chatId];
+      const isJobStarted = event.eventType === "AI_JOB_STARTED";
+      const isTerminal =
+        event.eventType === "AI_JOB_COMPLETED" ||
+        event.eventType === "AI_JOB_FAILED" ||
+        event.eventType === "AI_JOB_TIMED_OUT" ||
+        event.eventType === "AI_JOB_CANCELLED";
+
+      if (current !== undefined) {
+        if (isJobStarted) {
+          if (
+            current.aiJobId === event.aiJobId &&
+            event.sequenceNo <= current.lastSequenceNo
+          ) {
+            return false;
+          }
+        } else if (
+          current.aiJobId !== event.aiJobId ||
+          event.sequenceNo <= current.lastSequenceNo
+        ) {
+          return false;
+        }
+      } else if (!isJobStarted && !isTerminal) {
+        // Tool events without their job start cannot be associated safely.
+        return false;
+      }
+
+      if (isJobStarted) {
+        commitAiProgress({
+          ...aiProgressRef.current,
+          [event.chatId]: {
+            aiJobId: event.aiJobId,
+            chatId: event.chatId,
+            lastSequenceNo: event.sequenceNo,
+            status: "STARTED",
+            tools: [],
+          },
+        });
+        return true;
+      }
+
+      const base: AiExecutionProgress =
+        current ?? {
+          aiJobId: event.aiJobId,
+          chatId: event.chatId,
+          lastSequenceNo: event.sequenceNo,
+          status: "STARTED",
+          tools: [],
+        };
+      let status: AiExecutionStatus;
+      let tools = base.tools;
+
+      if (
+        event.eventType === "AI_TOOL_STARTED" ||
+        event.eventType === "AI_TOOL_COMPLETED" ||
+        event.eventType === "AI_TOOL_FAILED"
+      ) {
+        if (event.toolCallId === null || event.toolCode === null) {
+          return false;
+        }
+
+        const toolStatus: AiToolProgressStatus =
+          event.eventType === "AI_TOOL_STARTED"
+            ? "RUNNING"
+            : event.eventType === "AI_TOOL_COMPLETED"
+              ? "COMPLETED"
+              : "FAILED";
+        const tool: AiToolProgress = {
+          toolCallId: event.toolCallId,
+          toolCode: event.toolCode,
+          status: toolStatus,
+        };
+        const existingIndex = tools.findIndex(
+          (item) => item.toolCallId === event.toolCallId,
+        );
+
+        tools =
+          existingIndex === -1
+            ? [...tools, tool]
+            : tools.map((item, index) =>
+                index === existingIndex ? tool : item,
+              );
+        status = "RUNNING";
+      } else if (event.eventType === "AI_JOB_COMPLETED") {
+        status = "COMPLETED";
+      } else {
+        status = "FAILED";
+      }
+
+      commitAiProgress({
+        ...aiProgressRef.current,
+        [event.chatId]: {
+          ...base,
+          lastSequenceNo: event.sequenceNo,
+          status,
+          tools,
+        },
+      });
+      return true;
+    },
+    [commitAiProgress],
+  );
+
+  const clearCompletedProgressAfterLoad = useCallback(
+    (chatId: number, currentReloadKey: number) => {
+      const pending = pendingCompletedJobsRef.current.get(chatId);
+
+      if (pending === undefined || currentReloadKey < pending.reloadKey) {
+        return;
+      }
+
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId, pending.aiJobId);
+    },
+    [clearAiProgress],
+  );
+
   const receiveMessage = useCallback(
     (data: unknown) => {
       const message = parseChatMessage(data);
@@ -198,6 +381,11 @@ export const useChatMessages = (activeChatId: number | null) => {
       }
 
       clearReplyState(message.chatId);
+      const progress = aiProgressRef.current[message.chatId];
+      if (progress?.status === "COMPLETED") {
+        pendingCompletedJobsRef.current.delete(message.chatId);
+        clearAiProgress(message.chatId, progress.aiJobId);
+      }
       setConversations((prev) => {
         const conversation = prev[message.chatId];
 
@@ -219,7 +407,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         };
       });
     },
-    [clearReplyState],
+    [clearAiProgress, clearReplyState],
   );
 
   useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
@@ -496,6 +684,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           nextCursor: page.nextCursor,
           hasOlder: page.hasNext,
         }));
+        clearCompletedProgressAfterLoad(chatId, reloadKey);
         setLoadResult({ chatId, reloadKey, failed: false });
       })
       .catch((caught) => {
@@ -508,7 +697,12 @@ export const useChatMessages = (activeChatId: number | null) => {
     return () => {
       isStale = true;
     };
-  }, [activeChatId, reloadKey, updateConversation]);
+  }, [
+    activeChatId,
+    clearCompletedProgressAfterLoad,
+    reloadKey,
+    updateConversation,
+  ]);
 
   const retry = useCallback(() => {
     setReloadKey((key) => key + 1);
@@ -518,24 +712,69 @@ export const useChatMessages = (activeChatId: number | null) => {
     (data: unknown) => {
       const event = parseAiJobEvent(data);
 
-      if (event === null) {
+      if (event === null || !rememberAiEvent(event.eventId)) {
         return;
       }
 
-      if (event.outcome === "COMPLETED") {
-        clearReplyState(event.chatId);
-        if (event.chatId === activeChatId) {
-          retry();
-        }
+      if (!applyAiEvent(event)) {
         return;
       }
 
+      switch (event.eventType) {
+        case "AI_JOB_STARTED":
+          clearReplyState(event.chatId);
+          return;
+
+        case "AI_TOOL_STARTED":
+        case "AI_TOOL_COMPLETED":
+        case "AI_TOOL_FAILED":
+          // applyAiEvent already updated the individual tool. Tool failure is not job failure.
+          return;
+
+        case "AI_JOB_COMPLETED":
+          clearReplyState(event.chatId);
+          pendingCompletedJobsRef.current.set(event.chatId, {
+            aiJobId: event.aiJobId,
+            reloadKey:
+              event.chatId === activeChatId ? reloadKey + 1 : reloadKey,
+          });
+
+          if (event.chatId === activeChatId) {
+            retry();
+          }
+          return;
+
+        case "AI_JOB_FAILED":
+        case "AI_JOB_TIMED_OUT":
+        case "AI_JOB_CANCELLED":
+          break;
+      }
+
+      const fallbackMessage =
+        event.eventType === "AI_JOB_TIMED_OUT"
+          ? REPLY_TIMEOUT_MESSAGE
+          : event.eventType === "AI_JOB_CANCELLED"
+            ? REPLY_CANCELLED_MESSAGE
+            : REPLY_FAILED_MESSAGE;
+      const message = event.publicMessage?.trim() || fallbackMessage;
+
+      clearReplyState(event.chatId);
+      pendingCompletedJobsRef.current.delete(event.chatId);
       setFailedReplies((prev) => ({
         ...prev,
-        [event.chatId]: event.message ?? REPLY_FAILED_MESSAGE,
+        [event.chatId]: message,
       }));
+      clearAiProgress(event.chatId, event.aiJobId);
     },
-    [activeChatId, clearReplyState, retry],
+    [
+      activeChatId,
+      applyAiEvent,
+      clearAiProgress,
+      clearReplyState,
+      rememberAiEvent,
+      reloadKey,
+      retry,
+    ],
   );
 
   useServerEvent(SERVER_EVENT.AI_CHAT, receiveAiJobEvent);
@@ -636,6 +875,8 @@ export const useChatMessages = (activeChatId: number | null) => {
       };
 
       clearReplyState(chatId);
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId);
       setSending(chatId, true);
       updateConversation(chatId, (previous) => ({
         ...previous,
@@ -645,7 +886,13 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       return true;
     },
-    [clearReplyState, deliver, setSending, updateConversation],
+    [
+      clearAiProgress,
+      clearReplyState,
+      deliver,
+      setSending,
+      updateConversation,
+    ],
   );
 
   const resend = useCallback(
@@ -657,6 +904,8 @@ export const useChatMessages = (activeChatId: number | null) => {
       }
 
       setSending(chatId, true);
+      pendingCompletedJobsRef.current.delete(chatId);
+      clearAiProgress(chatId);
       updateConversation(chatId, (previous) => ({
         ...previous,
         messages: previous.messages.map((item) =>
@@ -665,7 +914,7 @@ export const useChatMessages = (activeChatId: number | null) => {
       }));
       void deliver(chatId, key, content);
     },
-    [deliver, setSending, updateConversation],
+    [clearAiProgress, deliver, setSending, updateConversation],
   );
 
   const lastMessage = conversation.messages[conversation.messages.length - 1];
@@ -682,6 +931,8 @@ export const useChatMessages = (activeChatId: number | null) => {
   const replyFailure =
     activeChatId === null ? undefined : failedReplies[activeChatId];
   const isReplyFailed = isAwaitingReply && replyFailure !== undefined;
+  const aiProgress =
+    activeChatId === null ? null : (aiProgressByChat[activeChatId] ?? null);
 
   useEffect(() => {
     if (activeChatId === null || awaitingMessageId === null) {
@@ -702,9 +953,11 @@ export const useChatMessages = (activeChatId: number | null) => {
     }
 
     clearReplyState(activeChatId);
+    pendingCompletedJobsRef.current.delete(activeChatId);
+    clearAiProgress(activeChatId);
     setReplyWaitRound((round) => round + 1);
     retry();
-  }, [activeChatId, clearReplyState, retry]);
+  }, [activeChatId, clearAiProgress, clearReplyState, retry]);
 
   return {
     messages: conversation.messages,
@@ -737,5 +990,6 @@ export const useChatMessages = (activeChatId: number | null) => {
         : "",
     canRetryReply: isReplyTimedOut && !isReplyFailed,
     retryReply,
+    aiProgress,
   };
 };

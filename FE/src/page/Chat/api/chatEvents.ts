@@ -25,20 +25,61 @@ const STATUSES: readonly ApprovalStatus[] = [
   "UNKNOWN",
 ];
 
-export type AiJobOutcome = "COMPLETED" | "FAILED";
+export type AiEventType =
+  | "AI_JOB_STARTED"
+  | "AI_TOOL_STARTED"
+  | "AI_TOOL_COMPLETED"
+  | "AI_TOOL_FAILED"
+  | "AI_JOB_COMPLETED"
+  | "AI_JOB_FAILED"
+  | "AI_JOB_TIMED_OUT"
+  | "AI_JOB_CANCELLED";
 
-export interface AiJobEvent {
+export const AI_EVENT_TYPES: readonly AiEventType[] = [
+  "AI_JOB_STARTED",
+  "AI_TOOL_STARTED",
+  "AI_TOOL_COMPLETED",
+  "AI_TOOL_FAILED",
+  "AI_JOB_COMPLETED",
+  "AI_JOB_FAILED",
+  "AI_JOB_TIMED_OUT",
+  "AI_JOB_CANCELLED",
+];
+
+export interface AiChatEvent {
+  eventId: string;
+  eventType: AiEventType;
+  userId: number;
   chatId: number;
-  outcome: AiJobOutcome;
-  message: string | null;
+  aiJobId: number;
+  executionId: string;
+  sequenceNo: number;
+  jobStatus: string;
+  assistantMessageId: number | null;
+  toolCallId: string | null;
+  toolCode: string | null;
+  terminalCode: string | null;
+  publicMessage: string | null;
+  occurredAt: string;
 }
 
-const AI_JOB_OUTCOMES: Record<string, AiJobOutcome> = {
-  AI_JOB_COMPLETED: "COMPLETED",
-  AI_JOB_FAILED: "FAILED",
-  AI_JOB_TIMED_OUT: "FAILED",
-  AI_JOB_CANCELLED: "FAILED",
-};
+export type AiToolProgressStatus = "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface AiToolProgress {
+  toolCallId: string;
+  toolCode: string;
+  status: AiToolProgressStatus;
+}
+
+export type AiExecutionStatus = "STARTED" | "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface AiExecutionProgress {
+  aiJobId: number;
+  chatId: number;
+  lastSequenceNo: number;
+  status: AiExecutionStatus;
+  tools: AiToolProgress[];
+}
 
 export interface OrderUpdate {
   chatId: number;
@@ -65,6 +106,14 @@ const optionalNumber = (value: unknown): number | null =>
 
 const optionalString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
+
+const nullableNumber = (value: unknown): number | null =>
+  value === null || value === undefined || typeof value !== "number"
+    ? null
+    : value;
+
+const isAiEventType = (value: unknown): value is AiEventType =>
+  typeof value === "string" && AI_EVENT_TYPES.includes(value as AiEventType);
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null
@@ -187,30 +236,64 @@ export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
   };
 };
 
-export const parseAiJobEvent = (data: unknown): AiJobEvent | null => {
+export const parseAiJobEvent = (data: unknown): AiChatEvent | null => {
   const source = asRecord(data);
 
   if (source === null) {
     return null;
   }
 
-  const { chatId, eventType } = source;
+  const {
+    eventId,
+    eventType,
+    userId,
+    chatId,
+    aiJobId,
+    executionId,
+    sequenceNo,
+    jobStatus,
+    occurredAt,
+  } = source;
 
-  if (typeof chatId !== "number" || typeof eventType !== "string") {
+  if (
+    typeof eventId !== "string" ||
+    !isAiEventType(eventType) ||
+    typeof userId !== "number" ||
+    typeof chatId !== "number" ||
+    typeof aiJobId !== "number" ||
+    typeof executionId !== "string" ||
+    typeof sequenceNo !== "number" ||
+    typeof jobStatus !== "string" ||
+    typeof occurredAt !== "string"
+  ) {
     return null;
   }
 
-  const outcome = AI_JOB_OUTCOMES[eventType];
+  const toolEvent =
+    eventType === "AI_TOOL_STARTED" ||
+    eventType === "AI_TOOL_COMPLETED" ||
+    eventType === "AI_TOOL_FAILED";
+  const toolCallId = optionalString(source.toolCallId);
+  const toolCode = optionalString(source.toolCode);
 
-  if (outcome === undefined) {
+  if (toolEvent && (toolCallId === null || toolCode === null)) {
     return null;
   }
-
-  const message = optionalString(source.publicMessage);
 
   return {
+    eventId,
+    eventType,
+    userId,
     chatId,
-    outcome,
-    message: message !== null && message.trim() !== "" ? message : null,
+    aiJobId,
+    executionId,
+    sequenceNo,
+    jobStatus,
+    assistantMessageId: nullableNumber(source.assistantMessageId),
+    toolCallId,
+    toolCode,
+    terminalCode: optionalString(source.terminalCode),
+    publicMessage: optionalString(source.publicMessage),
+    occurredAt,
   };
 };
