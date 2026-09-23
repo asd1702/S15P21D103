@@ -17,12 +17,14 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
@@ -62,12 +64,20 @@ class KisOrderRestClientTest {
 
     @Test
     void mapsKisSuccessToSubmittedAndUsesBuyTransactionId() {
+        String expectedPayload = "{\"CANO\":\"01234567\",\"ACNT_PRDT_CD\":\"01\",\"PDNO\":\"005930\","
+                + "\"ORD_DVSN\":\"00\",\"ORD_QTY\":\"1\",\"ORD_UNPR\":\"100\","
+                + "\"EXCG_ID_DVSN_CD\":\"KRX\",\"SLL_TYPE\":\"\",\"CNDT_PRIC\":\"\"}";
         server.expect(requestTo("https://kis.example/uapi/domestic-stock/v1/trading/order-cash"))
                 .andExpect(method(POST))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer access-token"))
                 .andExpect(header("appkey", "app-key"))
                 .andExpect(header("appsecret", "secret-key"))
                 .andExpect(header("tr_id", "TTTC0012U"))
+                .andExpect(header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE))
+                .andExpect(header(HttpHeaders.CONTENT_LENGTH,
+                        String.valueOf(expectedPayload.getBytes(StandardCharsets.UTF_8).length)))
+                .andExpect(headerDoesNotExist(HttpHeaders.TRANSFER_ENCODING))
+                .andExpect(content().string(expectedPayload))
                 .andExpect(content().json("""
                         {
                           "CANO":"01234567",
