@@ -21,6 +21,7 @@ from app.clients.gms_responses import GMSResponsesClient, WebSearchOptions
 from app.clients.llm import get_llm
 from app.config import get_settings
 from app.graph.builder import build_graph
+from app.graph.nodes.agent import finance_education_agent_node
 from app.graph.nodes.news_filter import (
     NewsArticleCandidate,
     canonicalize_url,
@@ -30,6 +31,7 @@ from app.graph.nodes.news_filter import (
 from app.graph.nodes.news_guardrail import news_guardrail_node
 from app.graph.nodes.news_search import build_news_search_query
 from app.graph.nodes.router import route_node
+from app.graph.nodes.scope import UNSUPPORTED_REPLY
 from app.graph.state import NewsIntent, RequestContext
 
 # GMS_API_KEY는 .env로 들어오므로 os.environ이 아니라 Settings에서 확인한다.
@@ -182,7 +184,11 @@ async def test_full_news_turn_fits_timeout_budget() -> None:
         ("내 보유 종목 보여줘", "portfolio"),
         ("삼성전자 현재가 얼마야?", "stock_analysis"),
         ("PER이 뭐야?", "finance_education"),
+        ("알고리즘 매매가 뭐야?", "finance_education"),
         ("알고리즘 공부할 건데 BFS를 파이썬으로 알려줘", "unsupported"),
+        ("bfs랑 dfs의 차이점이 뭐야?", "unsupported"),
+        ("스택이랑 큐 차이가 뭐야?", "unsupported"),
+        ("안녕", "general"),
     ],
 )
 async def test_router_separates_news_from_other_features(utterance: str, expected: str) -> None:
@@ -191,6 +197,26 @@ async def test_router_separates_news_from_other_features(utterance: str, expecte
 
     print(f"\n[라우터] {utterance!r} → {decision['route']}")
     assert decision["route"] == expected
+
+
+@pytest.mark.parametrize(
+    ("utterance", "expected_route"),
+    [
+        ("PER이 뭐야?", "finance_education"),
+        ("bfs랑 dfs의 차이점이 뭐야?", "unsupported"),
+    ],
+)
+async def test_finance_education_blocks_non_stock_concepts(
+    utterance: str, expected_route: str
+) -> None:
+    """라우터를 거치지 않고 들어온 비주식 개념 질문을 교육 노드가 직접 막는지 확인한다."""
+    update = await finance_education_agent_node({"messages": [HumanMessage(content=utterance)]})
+    reply = update["messages"][0].text
+
+    print(f"\n[교육] {utterance!r} → {update['route']}: {reply[:80]}")
+    assert update["route"] == expected_route
+    if expected_route == "unsupported":
+        assert reply == UNSUPPORTED_REPLY
 
 
 async def test_intent_extraction_normalizes_relative_period() -> None:

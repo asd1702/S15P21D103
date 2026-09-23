@@ -13,6 +13,7 @@ from mcp.types import Tool as MCPTool
 
 from app.config import get_settings
 from app.graph.builder import build_graph
+from app.graph.nodes.agent import FINANCE_EDUCATION_FAILED_REPLY
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.nodes.portfolio_narrative import create_portfolio_narrative_node
 from app.graph.nodes.scope import GENERAL_REPLY, THANKS_REPLY, UNSUPPORTED_REPLY
@@ -27,13 +28,16 @@ from app.graph.state import (
 
 
 class FakeLLM:
-    def __init__(self, replies: list[AIMessage] | None = None):
+    def __init__(self, replies: list[AIMessage | dict] | None = None):
         self.replies = replies or [AIMessage(content="pong")]
         self.calls: list[list] = []
         self.bound_tool_names: list[str] = []
 
     def bind_tools(self, tools):
         self.bound_tool_names = [item.name for item in tools]
+        return self
+
+    def with_structured_output(self, schema):
         return self
 
     async def ainvoke(self, messages, **kwargs):
@@ -176,7 +180,7 @@ async def test_unsupported_graph_replies_without_llm_or_tool(monkeypatch):
 
 
 async def test_finance_education_uses_utility_model_and_natural_language_history(monkeypatch):
-    fake = FakeLLM([AIMessage(content="PER은 주가수익비율입니다.")])
+    fake = FakeLLM([{"in_scope": True, "answer": "PER은 주가수익비율입니다."}])
     requested_models: list[str | None] = []
 
     def fake_get_llm(model=None):
@@ -194,6 +198,36 @@ async def test_finance_education_uses_utility_model_and_natural_language_history
     assert result["messages"][-1].text == "PER은 주가수익비율입니다."
     assert result["route"] == "finance_education"
     assert fake.calls[0][0].type == "system"
+
+
+async def test_finance_education_replaces_out_of_scope_answer_with_fixed_reply(monkeypatch):
+    # 라우터가 놓친 비주식 질문에 모델이 설명을 써도 사용자에게는 고정 문구만 간다.
+    fake = FakeLLM([{"in_scope": False, "answer": "BFS는 너비 우선 탐색입니다."}])
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+    graph = build_graph(router=finance_education_router)
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="bfs랑 dfs의 차이점이 뭐야?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == UNSUPPORTED_REPLY
+    assert result["route"] == "unsupported"
+    assert all("너비 우선" not in message.text for message in result["messages"])
+
+
+async def test_finance_education_blank_answer_uses_failure_reply(monkeypatch):
+    fake = FakeLLM([{"in_scope": True, "answer": "  "}])
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+    graph = build_graph(router=finance_education_router)
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="PER이 뭐야?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == FINANCE_EDUCATION_FAILED_REPLY
+    assert result["route"] == "finance_education"
 
 
 async def test_order_guardrail_stops_incomplete_order_before_agent(monkeypatch):
@@ -486,7 +520,7 @@ async def test_portfolio_graph_calls_intent_tool_once_without_agent_llm(
 
 
 async def test_portfolio_turns_send_only_natural_history_to_education_llm(monkeypatch):
-    fake = FakeLLM([AIMessage(content="PER은 주가수익비율입니다.")])
+    fake = FakeLLM([{"in_scope": True, "answer": "PER은 주가수익비율입니다."}])
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
     routes = iter(["portfolio", "portfolio", "finance_education"])
     intents = iter(

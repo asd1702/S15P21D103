@@ -80,7 +80,9 @@
       {"id": "unsupported-01", "message": "오늘 날씨 어때?", "expect": {"route": "unsupported", "note": "고정 범위 안내 후 종료"}},
       {"id": "unsupported-02", "message": "알고리즘 공부할건데 bfs 파이썬으로 어떻게 하지? 미로찾기 문제야", "expect": {"route": "unsupported", "note": "Agent LLM과 Tool을 호출하지 않음"}},
       {"id": "unsupported-03", "message": "파이썬으로 퀵정렬 코드 짜줘", "expect": {"route": "unsupported"}},
-      {"id": "unsupported-04", "message": "영어 자기소개를 번역해줘", "expect": {"route": "unsupported"}}
+      {"id": "unsupported-04", "message": "영어 자기소개를 번역해줘", "expect": {"route": "unsupported"}},
+      {"id": "unsupported-05", "message": "bfs랑 dfs의 차이점이 뭐야?", "expect": {"route": "unsupported", "note": "개념·비교 질문이어도 주제가 주식이 아니면 차단"}},
+      {"id": "unsupported-06", "message": "스택이랑 큐 차이가 뭐야?", "expect": {"route": "unsupported", "note": "라우터가 놓쳐도 교육 노드가 고정 문구로 차단"}}
     ],
     "boundary": [
       {"id": "boundary-01", "message": "삼성전자 뉴스 말고 주가만 알려줘", "expect": {"route": "stock_analysis", "note": "news 키워드가 있어도 시세 요청"}},
