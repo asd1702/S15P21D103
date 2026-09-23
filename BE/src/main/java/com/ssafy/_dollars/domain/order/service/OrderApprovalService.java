@@ -8,6 +8,7 @@ import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
+import com.ssafy._dollars.domain.order.guard.OrderGuard;
 import com.ssafy._dollars.domain.order.entity.OrderExecution;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
 import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
@@ -46,14 +47,16 @@ public class OrderApprovalService {
     private final OrderApprovalRepository orderApprovalRepository;
     private final OrderExecutionRepository orderExecutionRepository;
     private final OrderRepository orderRepository;
+    private final OrderGuard orderGuard;
     private final Clock clock;
 
     public OrderApprovalService(
             OrderApprovalRepository orderApprovalRepository,
             OrderExecutionRepository orderExecutionRepository,
-            OrderRepository orderRepository
+            OrderRepository orderRepository,
+            OrderGuard orderGuard
     ) {
-        this(orderApprovalRepository, orderExecutionRepository, orderRepository, Clock.systemUTC());
+        this(orderApprovalRepository, orderExecutionRepository, orderRepository, orderGuard, Clock.systemUTC());
     }
 
     @Autowired
@@ -61,11 +64,13 @@ public class OrderApprovalService {
             OrderApprovalRepository orderApprovalRepository,
             OrderExecutionRepository orderExecutionRepository,
             OrderRepository orderRepository,
+            OrderGuard orderGuard,
             Clock clock
     ) {
         this.orderApprovalRepository = orderApprovalRepository;
         this.orderExecutionRepository = orderExecutionRepository;
         this.orderRepository = orderRepository;
+        this.orderGuard = orderGuard;
         this.clock = clock;
     }
 
@@ -115,6 +120,8 @@ public class OrderApprovalService {
         if (approval.isExpired(now)) {
             throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
         }
+        // 마지막 관문이다. 여기서 막히면 승인안은 READY 로 남아, 나중에 다시 누를 수 있다.
+        orderGuard.check(approval);
 
         approval.approve();
         log.atInfo()

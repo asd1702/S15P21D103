@@ -8,6 +8,8 @@ import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
+import com.ssafy._dollars.domain.order.guard.OrderGuard;
+import com.ssafy._dollars.domain.order.guard.OrderGuardProperties;
 import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
 import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
@@ -65,11 +67,14 @@ class OrderApprovalServiceTest {
     @Mock
     OrderRepository orderRepository;
 
+    // 관문은 OrderGuardTest 에서 따로 본다. 여기서는 통과시키는 관문을 쓴다.
+    private static final OrderGuard PERMISSIVE_GUARD = new OrderGuard(new OrderGuardProperties(true, 0));
+
     private OrderApprovalService orderApprovalService;
 
     @BeforeEach
     void setUp() {
-        orderApprovalService = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, Clock.systemUTC());
+        orderApprovalService = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, PERMISSIVE_GUARD, Clock.systemUTC());
     }
 
     @Test
@@ -224,7 +229,7 @@ class OrderApprovalServiceTest {
     void calculatesExpiryTimeAfterTheApprovalRowLockLookup() {
         Clock clock = org.mockito.Mockito.mock(Clock.class);
         given(clock.instant()).willReturn(FIXED_CLOCK.instant());
-        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, clock);
+        OrderApprovalService service = new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, PERMISSIVE_GUARD, clock);
         OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
         given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
                 .willReturn(Optional.of(approval));
@@ -432,7 +437,7 @@ class OrderApprovalServiceTest {
     }
 
     private OrderApprovalService serviceWithFixedClock() {
-        return new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, FIXED_CLOCK);
+        return new OrderApprovalService(orderApprovalRepository, orderExecutionRepository, orderRepository, PERMISSIVE_GUARD, FIXED_CLOCK);
     }
 
     private OrderApprovalCommand command(String orderType, Long price, String expiresAt) {
@@ -455,6 +460,24 @@ class OrderApprovalServiceTest {
                 List.of("모의투자 계좌입니다."),
                 expiresAt
         );
+    }
+
+    @Test
+    @DisplayName("한도를 넘는 주문은 승인하지 않고, 승인안을 READY 로 남겨 둔다")
+    void doesNotApproveOrderOverTheAmountLimit() {
+        OrderApprovalService service = new OrderApprovalService(
+                orderApprovalRepository, orderExecutionRepository, orderRepository,
+                new OrderGuard(new OrderGuardProperties(true, 100_000L)), FIXED_CLOCK);
+        // 예상 금액 361,500 원짜리 승인안이다. 한도 100,000 원을 넘는다.
+        OrderApproval approval = stored(entity(OffsetDateTime.parse("2026-09-20T11:33:00+09:00")));
+        given(orderApprovalRepository.findOwnedByApprovalIdForUpdate(APPROVAL_ID, USER_ID))
+                .willReturn(Optional.of(approval));
+
+        assertThatThrownBy(() -> service.approve(USER_ID, APPROVAL_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_AMOUNT_LIMIT_EXCEEDED);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.READY);
     }
 
     private OrderApproval entity(OffsetDateTime expiresAt) {
