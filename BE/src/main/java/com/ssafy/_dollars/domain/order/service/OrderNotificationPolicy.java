@@ -19,8 +19,7 @@ public class OrderNotificationPolicy {
                 || currentStateVersion <= previousStateVersion) {
             return Decision.none();
         }
-        boolean chat = previousStatus != currentStatus && isChatState(currentStatus)
-                && (currentStatus != OrderStatus.SUBMITTED || orderType == OrderType.LIMIT);
+        boolean chat = previousStatus != currentStatus && isChatState(currentStatus);
         return new Decision(true, chat, chat ? currentStatus : null);
     }
 

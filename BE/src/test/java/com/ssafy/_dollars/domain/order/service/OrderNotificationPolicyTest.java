@@ -14,7 +14,7 @@ class OrderNotificationPolicyTest {
     void appliesTheFrozenNotificationMatrix() {
         assertDecision(OrderStatus.SUBMITTING, OrderStatus.SUBMITTING, OrderType.LIMIT, false, false);
         assertDecision(OrderStatus.SUBMITTING, OrderStatus.SUBMITTED, OrderType.LIMIT, true, true);
-        assertDecision(OrderStatus.SUBMITTING, OrderStatus.SUBMITTED, OrderType.MARKET, true, false);
+        assertDecision(OrderStatus.SUBMITTING, OrderStatus.SUBMITTED, OrderType.MARKET, true, true);
         assertDecision(OrderStatus.SUBMITTED, OrderStatus.PARTIALLY_FILLED, OrderType.LIMIT, true, false);
         assertDecision(OrderStatus.PARTIALLY_FILLED, OrderStatus.FILLED, OrderType.LIMIT, true, true);
         assertDecision(OrderStatus.PARTIALLY_FILLED, OrderStatus.CANCELED, OrderType.LIMIT, true, true);
