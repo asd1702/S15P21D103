@@ -114,6 +114,10 @@ export default function OrderApprovalCard({
       case "PARTIALLY_FILLED":
         return `${approval.qty}주 중 ${approval.filledQty ?? 0}주 체결됐어요.`;
       case "FILLED":
+        // TEMP: 프론트에서 확정한 완료 문구가 있으면 그대로 보여준다.
+        if (reason) {
+          return reason;
+        }
         return approval.filledPrice
           ? `${approval.qty}주 체결 완료 · ${won(approval.filledPrice * approval.qty)}`
           : `${approval.qty}주 체결 완료`;

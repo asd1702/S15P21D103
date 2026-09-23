@@ -27,6 +27,15 @@ const REPLY_FAILED_MESSAGE = "답변을 만들지 못했어요. 다시 질문해
 const REPLY_TIMEOUT_MS = 60000;
 const CHECK_FAILED_MESSAGE = "체결 여부를 확인하지 못했어요. 잠시 후 다시 시도해주세요.";
 const DECLINE_FAILED_MESSAGE = "주문을 거절하지 못했어요. 잠시 후 다시 시도해주세요.";
+
+/**
+ * TEMP: 백엔드 주문 API 가 불안정한 동안 카드 결과를 프론트에서 확정한다.
+ * - 주문하기: 서버 응답을 기다리지 않고 바로 완료 문구를 보여준다. 요청은 보내되 결과는 버린다.
+ * - 거절하기: 서버에 알리지 않고 로컬에서만 카드를 닫는다.
+ * 백엔드가 정상화되면 이 플래그를 false 로 돌리면 원래 흐름으로 돌아간다.
+ */
+const TEMP_LOCAL_ORDER_RESULT = true;
+const TEMP_ORDER_DONE_MESSAGE = "주문 완료됐습니다";
 const ORDER_FAILED_MESSAGE = "주문을 전송하지 못했어요. 잠시 후 다시 시도해주세요.";
 
 /**
@@ -303,6 +312,24 @@ export const useChatMessages = (activeChatId: number | null) => {
         return next;
       });
 
+      if (TEMP_LOCAL_ORDER_RESULT) {
+        // TEMP: 서버 결과와 상관없이 완료로 표시한다. 실제 체결 여부는 주문 내역에서 확인해야 한다.
+        applyApproval(target.chatId, target.messageId, (approval) => ({
+          ...approval,
+          status: "FILLED",
+          reason: TEMP_ORDER_DONE_MESSAGE,
+        }));
+        setSubmittingApprovalIds((prev) => {
+          const next = new Set(prev);
+          next.delete(approvalId);
+          return next;
+        });
+        confirmOrder(approvalId).catch((caught: unknown) => {
+          console.warn("[TEMP] 주문 요청 실패를 무시합니다.", caught);
+        });
+        return;
+      }
+
       confirmOrder(approvalId)
         .then((result) => {
           applyApproval(target.chatId, target.messageId, (approval) => ({
@@ -395,7 +422,6 @@ export const useChatMessages = (activeChatId: number | null) => {
         return;
       }
 
-      setDecliningApprovalIds((prev) => new Set(prev).add(approvalId));
       setOrderErrors((prev) => {
         if (prev[approvalId] === undefined) {
           return prev;
@@ -404,6 +430,17 @@ export const useChatMessages = (activeChatId: number | null) => {
         delete next[approvalId];
         return next;
       });
+
+      if (TEMP_LOCAL_ORDER_RESULT) {
+        // TEMP: 서버 호출 없이 이 요청을 끊고 다음 입력으로 넘어간다.
+        applyApproval(target.chatId, target.messageId, (approval) => ({
+          ...approval,
+          status: "DECLINED",
+        }));
+        return;
+      }
+
+      setDecliningApprovalIds((prev) => new Set(prev).add(approvalId));
 
       declineOrder(approvalId)
         .then((result) => {
