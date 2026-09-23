@@ -121,6 +121,7 @@ def test_graph_compiles_with_feature_nodes():
         "capture_order_approval",
         "order_confirmation",
         "iteration_limit",
+        "final_guardrail",
     } <= set(nodes)
     # 포트폴리오는 LLM agent 없이 Intent에 대응하는 Tool을 결정적으로 호출한다.
     assert "portfolio_agent" not in nodes

@@ -2,6 +2,7 @@
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import GraphState
 from app.schemas import OrderApproval
 
@@ -29,4 +30,4 @@ async def order_confirmation_node(state: GraphState) -> dict[str, list[AIMessage
     approval = state.get("approval")
     if approval is None:
         raise ValueError("주문 확인 응답에는 approval이 필요합니다.")
-    return {"messages": [AIMessage(content=render_order_confirmation(approval))]}
+    return {"messages": [fixed_reply(render_order_confirmation(approval))]}

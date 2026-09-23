@@ -23,6 +23,7 @@ from app.graph.nodes.agent import (
     finance_education_agent_node,
     iteration_limit_node,
 )
+from app.graph.nodes.final_guardrail import final_guardrail_node
 from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
@@ -82,6 +83,8 @@ from app.graph.state import Feature, GraphState, RequestContext
 
 # 포트폴리오·뉴스·종목 분석은 정해진 노드 순서로 처리하므로 ReAct 루프에서 제외한다.
 _REACT_FEATURES: tuple[Feature, ...] = ("order", "insight")
+# 모든 응답 경로는 END 직전에 이 노드를 거친다. 새 종료 경로도 END 대신 여기로 잇는다.
+FINAL_GUARDRAIL = "final_guardrail"
 
 
 def _route_to_agent(state: GraphState) -> str:
@@ -206,6 +209,7 @@ def build_graph(
     graph = StateGraph(GraphState, context_schema=RequestContext)
 
     graph.add_node("router", router)
+    graph.add_node(FINAL_GUARDRAIL, final_guardrail_node)
     graph.add_node("general_reply", general_reply_node)
     graph.add_node("finance_education_agent", finance_education_agent_node)
     graph.add_node("unsupported_reply", unsupported_reply_node)
@@ -281,9 +285,9 @@ def build_graph(
             "news_guardrail": "news_guardrail",
         },
     )
-    graph.add_edge("general_reply", END)
-    graph.add_edge("finance_education_agent", END)
-    graph.add_edge("unsupported_reply", END)
+    graph.add_edge("general_reply", FINAL_GUARDRAIL)
+    graph.add_edge("finance_education_agent", FINAL_GUARDRAIL)
+    graph.add_edge("unsupported_reply", FINAL_GUARDRAIL)
     graph.add_conditional_edges(
         "order_guardrail",
         lambda state: (
@@ -298,7 +302,7 @@ def build_graph(
             "order_agent": "order_agent",
         },
     )
-    graph.add_edge("order_guardrail_reply", END)
+    graph.add_edge("order_guardrail_reply", FINAL_GUARDRAIL)
 
     graph.add_edge("order_search_tool_call", "order_identification_tools")
     graph.add_edge("order_identification_tools", "order_search_result")
@@ -311,7 +315,7 @@ def build_graph(
                 "order_identification_reply": "order_identification_reply",
             },
         )
-    graph.add_edge("order_identification_reply", END)
+    graph.add_edge("order_identification_reply", FINAL_GUARDRAIL)
     graph.add_edge("order_draft_tool_call", "order_draft_tools")
     graph.add_edge("order_draft_tools", "capture_order_draft")
     graph.add_conditional_edges(
@@ -322,7 +326,7 @@ def build_graph(
             "order_draft_error": "order_draft_error",
         },
     )
-    graph.add_edge("order_draft_error", END)
+    graph.add_edge("order_draft_error", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "portfolio_guardrail",
@@ -332,7 +336,7 @@ def build_graph(
             False: "portfolio_tool_call",
         },
     )
-    graph.add_edge("portfolio_guardrail_reply", END)
+    graph.add_edge("portfolio_guardrail_reply", FINAL_GUARDRAIL)
     graph.add_edge("portfolio_tool_call", "portfolio_tools")
     graph.add_edge("portfolio_tools", "portfolio_result_guardrail")
     graph.add_conditional_edges(
@@ -344,7 +348,7 @@ def build_graph(
         },
     )
     graph.add_edge("portfolio_narrative", "portfolio_render")
-    graph.add_edge("portfolio_render", END)
+    graph.add_edge("portfolio_render", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "news_guardrail",
@@ -354,7 +358,7 @@ def build_graph(
             False: "news_search",
         },
     )
-    graph.add_edge("news_guardrail_reply", END)
+    graph.add_edge("news_guardrail_reply", FINAL_GUARDRAIL)
     graph.add_edge("news_search", "news_filter")
     graph.add_edge("news_filter", "news_summary")
     graph.add_conditional_edges(
@@ -366,7 +370,7 @@ def build_graph(
         },
     )
     graph.add_edge("news_impact", "news_render")
-    graph.add_edge("news_render", END)
+    graph.add_edge("news_render", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "stock_analysis_intent",
@@ -398,7 +402,7 @@ def build_graph(
         },
     )
     graph.add_edge("stock_analysis_prompt", "stock_analysis_render")
-    graph.add_edge("stock_analysis_render", END)
+    graph.add_edge("stock_analysis_render", FINAL_GUARDRAIL)
 
     for feature in _REACT_FEATURES:
         agent_name = f"{feature}_agent"
@@ -409,7 +413,7 @@ def build_graph(
             {
                 tool_name: tool_name,
                 "iteration_limit": "iteration_limit",
-                END: END,
+                END: FINAL_GUARDRAIL,
             },
         )
 
@@ -422,8 +426,9 @@ def build_graph(
             "order_agent": "order_agent",
         },
     )
-    graph.add_edge("order_confirmation", END)
+    graph.add_edge("order_confirmation", FINAL_GUARDRAIL)
     graph.add_edge("insight_tools", "insight_agent")
 
-    graph.add_edge("iteration_limit", END)
+    graph.add_edge("iteration_limit", FINAL_GUARDRAIL)
+    graph.add_edge(FINAL_GUARDRAIL, END)
     return graph.compile(checkpointer=checkpointer)

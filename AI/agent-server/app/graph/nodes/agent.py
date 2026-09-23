@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.clients.llm import get_llm
 from app.clients.mcp import tools_for_order_intent
 from app.config import get_settings
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.nodes.scope import UNSUPPORTED_REPLY
 from app.graph.state import Feature, GraphState
 from app.prompts.system import FEATURE_PROMPTS
@@ -97,13 +98,14 @@ async def finance_education_agent_node(state: GraphState) -> dict:
     if not reply.in_scope:
         # 라우터가 범위 밖 질문을 놓쳐도 여기서 고정 문구로 끝낸다.
         return {
-            "messages": [AIMessage(content=UNSUPPORTED_REPLY)],
+            "messages": [fixed_reply(UNSUPPORTED_REPLY)],
             "iteration": iteration,
             "route": "unsupported",
         }
     answer = (reply.answer or "").strip()
+    message = AIMessage(content=answer) if answer else fixed_reply(FINANCE_EDUCATION_FAILED_REPLY)
     return {
-        "messages": [AIMessage(content=answer or FINANCE_EDUCATION_FAILED_REPLY)],
+        "messages": [message],
         "iteration": iteration,
         "route": "finance_education",
     }
@@ -111,7 +113,7 @@ async def finance_education_agent_node(state: GraphState) -> dict:
 
 async def iteration_limit_node(state: GraphState) -> dict:
     """비용과 무한 루프를 막고 사용자에게 재질문을 요청한다."""
-    return {"messages": [AIMessage(content=ITERATION_LIMIT_REPLY)]}
+    return {"messages": [fixed_reply(ITERATION_LIMIT_REPLY)]}
 
 
 # 이전 단일 노드 import를 사용하는 코드와 테스트를 위한 호환 함수.

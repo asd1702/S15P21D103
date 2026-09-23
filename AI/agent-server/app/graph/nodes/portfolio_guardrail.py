@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.clients.llm import get_llm
 from app.config import get_settings
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import GraphState, PortfolioIntent
 from app.prompts.portfolio import PORTFOLIO_INTENT_PROMPT
 
@@ -92,7 +93,7 @@ def render_portfolio_guardrail_reply(state: GraphState) -> str:
 
 async def portfolio_guardrail_reply_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """불명확한 요청을 계좌 Tool 호출 없이 안내로 종료한다."""
-    return {"messages": [AIMessage(content=render_portfolio_guardrail_reply(state))]}
+    return {"messages": [fixed_reply(render_portfolio_guardrail_reply(state))]}
 
 
 def create_portfolio_guardrail_node(
