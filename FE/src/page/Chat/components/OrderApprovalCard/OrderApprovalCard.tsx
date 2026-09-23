@@ -80,7 +80,10 @@ export default function OrderApprovalCard({
 
   const showConfirm = isReady && isConfirming;
   // 접수만 되고 체결이 끝나지 않은 주문. 증권사에 체결 여부를 물어볼 수 있다.
-  const isOpen = status === "SUBMITTED" || status === "PARTIALLY_FILLED";
+  const isOpen =
+    status === "SUBMITTING" ||
+    status === "SUBMITTED" ||
+    status === "PARTIALLY_FILLED";
   const reason = approval.reason ?? failureMessageFor(approval.failureCode ?? null);
   const autoChecked = useRef(false);
 
@@ -109,20 +112,20 @@ export default function OrderApprovalCard({
     switch (status) {
       case "APPROVED":
         return "주문 요청을 보냈어요. 결과는 주문 내역에서 확인해 주세요.";
+      case "SUBMITTING":
+        return "주문을 처리하고 있어요.";
       case "SUBMITTED":
         return "주문을 전송했어요. 체결을 기다리는 중이에요.";
       case "PARTIALLY_FILLED":
         return `${approval.qty}주 중 ${approval.filledQty ?? 0}주 체결됐어요.`;
       case "FILLED":
-        // TEMP: 프론트에서 확정한 완료 문구가 있으면 그대로 보여준다.
-        if (reason) {
-          return reason;
-        }
         return approval.filledPrice
           ? `${approval.qty}주 체결 완료 · ${won(approval.filledPrice * approval.qty)}`
           : `${approval.qty}주 체결 완료`;
       case "REJECTED":
         return reason ?? "주문이 거부됐어요.";
+      case "FAILED":
+        return reason ?? "주문 처리에 실패했어요.";
       case "UNKNOWN":
         return reason ?? "주문 결과를 확인하지 못했어요. 주문 내역에서 확인해 주세요.";
       case "CANCELED":

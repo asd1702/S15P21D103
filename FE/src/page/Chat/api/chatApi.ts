@@ -30,10 +30,14 @@ export type ApprovalStatus =
   | "APPROVED"
   | "EXPIRED"
   | "SUPERSEDED"
+  /** 주문을 보내는 중이다. 증권사 접수 여부가 아직 정해지지 않았다. */
+  | "SUBMITTING"
   | "SUBMITTED"
   | "PARTIALLY_FILLED"
   | "FILLED"
   | "REJECTED"
+  /** 주문을 보내지 못하고 끝났다. 증권사가 거부한 REJECTED 와 구분한다. */
+  | "FAILED"
   | "CANCELED"
   /** 사용자가 주문을 보내기 전에 거절했다. CANCELED 는 이미 나간 주문이 취소된 경우다. */
   | "DECLINED"
@@ -196,18 +200,36 @@ export const declineOrder = (approvalId: string): Promise<DeclineOrderResponse> 
     { method: "POST" },
   );
 
-/** 체결 확인 결과. 서버가 주문 실행·체결 기록으로 계산한 카드 상태다. */
-export interface OrderStatusResponse {
+/**
+ * 주문 한 건의 현재 상태. 증권사가 아니라 서버 DB 를 읽는다.
+ *
+ * <p>SSE 를 놓쳤을 때 메꾸는 용도다. 주기적으로 부르지 않는다.</p>
+ */
+export interface OrderSnapshotResponse {
+  /** orders 테이블의 내부 번호다. 증권사 주문번호가 아니다. */
+  orderId: number;
   approvalId: string;
+  chatId: number | null;
   status: string;
-  orderId: string | null;
-  filledQty: number | null;
-  filledPrice: number | null;
-  failureCode: string | null;
+  /** 이 값이 클수록 최신이다. 늦게 온 응답으로 화면을 되돌리지 않기 위해 쓴다. */
+  stateVersion: number;
+  side: OrderSide;
+  orderType: OrderType;
+  requestedQuantity: number;
+  filledQuantity: number;
+  brokerRemainingQuantity: number | null;
+  brokerCanceledQuantity: number | null;
+  filledNotional: number | null;
+  averageFillPrice: number | null;
+  submittedAt: string | null;
+  lastReconciledAt: string | null;
+  finalizedAt: string | null;
 }
 
-export const getOrderStatus = (approvalId: string): Promise<OrderStatusResponse> =>
-  authorizedRequest<OrderStatusResponse>(
+export const getOrderStatus = (
+  approvalId: string,
+): Promise<OrderSnapshotResponse> =>
+  authorizedRequest<OrderSnapshotResponse>(
     `/v1/orders/${encodeURIComponent(approvalId)}/status`,
   );
 

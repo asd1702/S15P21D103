@@ -1,13 +1,10 @@
 import type {
   ApprovalStatus,
-  ChatMessage,
-  MessageRole,
   OrderApproval,
   OrderSide,
   OrderType,
 } from "./chatApi";
 
-const ROLES: readonly MessageRole[] = ["USER", "ASSISTANT"];
 const SIDES: readonly OrderSide[] = ["BUY", "SELL"];
 const ORDER_TYPES: readonly OrderType[] = ["LIMIT", "MARKET"];
 const STATUSES: readonly ApprovalStatus[] = [
@@ -15,10 +12,12 @@ const STATUSES: readonly ApprovalStatus[] = [
   "APPROVED",
   "EXPIRED",
   "SUPERSEDED",
+  "SUBMITTING",
   "SUBMITTED",
   "PARTIALLY_FILLED",
   "FILLED",
   "REJECTED",
+  "FAILED",
   "CANCELED",
   "DECLINED",
   // 승인 카드의 ApprovalStatus 와 같은 집합이어야 한다. 빠지면 그 상태의 SSE 가 조용히 버려진다.
@@ -40,17 +39,44 @@ const AI_JOB_OUTCOMES: Record<string, AiJobOutcome> = {
   AI_JOB_CANCELLED: "FAILED",
 };
 
-export interface OrderUpdate {
-  chatId: number;
-  messageId: number;
+/** 서버가 orders 에 기록하는 주문 생애주기 상태. 승인 카드의 상태 집합과 다르다. */
+const ORDER_STATE_STATUSES: readonly ApprovalStatus[] = [
+  "SUBMITTING",
+  "SUBMITTED",
+  "PARTIALLY_FILLED",
+  "FILLED",
+  "CANCELED",
+  "REJECTED",
+  "FAILED",
+  "UNKNOWN",
+];
+
+/**
+ * 주문 상태가 바뀔 때 오는 이벤트.
+ *
+ * <p>주의할 것이 둘 있다. {@code orderId} 는 서버 내부 번호이지 증권사 주문번호가
+ * 아니고, {@code messageId} 는 주문 카드가 붙은 메시지가 아니라 이번 변경으로 새로
+ * 만들어진 안내 메시지다. 카드를 찾을 때는 반드시 {@code approvalId} 를 쓴다.</p>
+ */
+export interface OrderStateEvent {
+  eventId: string;
+  orderId: number;
   approvalId: string;
+  userId: number;
+  /** 이벤트 순서. 같거나 작은 값이 오면 이미 반영했거나 뒤늦게 온 것이다. */
+  stateVersion: number;
   status: ApprovalStatus;
-  orderId: string | null;
-  filledQty: number | null;
-  filledPrice: number | null;
-  reason: string | null;
-  /** 서버가 종목명을 실어 주면 알림 문구에 쓴다. 없으면 종목 없이 보여 준다. */
-  stockName: string | null;
+  requestedQuantity: number;
+  filledQuantity: number;
+  brokerRemainingQuantity: number | null;
+  brokerCanceledQuantity: number | null;
+  filledNotional: number | null;
+  averageFillPrice: number | null;
+  side: OrderSide;
+  orderType: OrderType;
+  /** 이번 변경으로 안내 메시지가 생겼을 때만 채워진다. 시장가 접수·부분체결은 비어 있다. */
+  chatId: number | null;
+  messageId: number | null;
 }
 
 const isOneOf = <T extends string>(
@@ -129,64 +155,57 @@ export const parseOrderApproval = (data: unknown): OrderApproval | null => {
   };
 };
 
-export const parseChatMessage = (data: unknown): ChatMessage | null => {
+export const parseOrderStateEvent = (data: unknown): OrderStateEvent | null => {
   const source = asRecord(data);
 
   if (source === null) {
     return null;
   }
 
-  const { messageId, chatId, role, content, createdAt } = source;
+  const { eventId, eventType, orderId, approvalId, userId, stateVersion, status } =
+    source;
 
-  if (typeof messageId !== "number" || typeof chatId !== "number") {
+  if (eventType !== "ORDER_STATE_CHANGED" || typeof eventId !== "string") {
     return null;
   }
-
+  if (typeof orderId !== "number" || typeof approvalId !== "string") {
+    return null;
+  }
+  if (typeof userId !== "number" || typeof stateVersion !== "number") {
+    return null;
+  }
+  // 모르는 상태를 카드에 밀어 넣으면 화면이 엉뚱해진다. 버리는 편이 안전하다.
+  if (!isOneOf(status, ORDER_STATE_STATUSES)) {
+    return null;
+  }
+  if (!isOneOf(source.side, SIDES) || !isOneOf(source.orderType, ORDER_TYPES)) {
+    return null;
+  }
   if (
-    !isOneOf(role, ROLES) ||
-    typeof content !== "string" ||
-    typeof createdAt !== "string"
+    typeof source.requestedQuantity !== "number" ||
+    typeof source.filledQuantity !== "number"
   ) {
     return null;
   }
 
   return {
-    messageId,
-    chatId,
-    role,
-    content,
-    createdAt,
-    approval: parseOrderApproval(source.approval),
-  };
-};
-
-export const parseOrderUpdate = (data: unknown): OrderUpdate | null => {
-  const source = asRecord(data);
-
-  if (source === null) {
-    return null;
-  }
-
-  const { chatId, messageId, approvalId, status } = source;
-
-  if (typeof chatId !== "number" || typeof messageId !== "number") {
-    return null;
-  }
-
-  if (typeof approvalId !== "string" || !isOneOf(status, STATUSES)) {
-    return null;
-  }
-
-  return {
-    chatId,
-    messageId,
+    eventId,
+    orderId,
     approvalId,
+    userId,
+    stateVersion,
     status,
-    orderId: optionalString(source.orderId),
-    filledQty: optionalNumber(source.filledQty),
-    filledPrice: optionalNumber(source.filledPrice),
-    reason: optionalString(source.reason),
-    stockName: optionalString(source.stockName),
+    requestedQuantity: source.requestedQuantity,
+    filledQuantity: source.filledQuantity,
+    brokerRemainingQuantity: optionalNumber(source.brokerRemainingQuantity),
+    brokerCanceledQuantity: optionalNumber(source.brokerCanceledQuantity),
+    filledNotional: optionalNumber(source.filledNotional),
+    averageFillPrice: optionalNumber(source.averageFillPrice),
+    side: source.side,
+    orderType: source.orderType,
+    // 시장가 접수와 부분체결은 안내 메시지를 만들지 않는다. 없다고 이벤트를 버리면 안 된다.
+    chatId: optionalNumber(source.chatId),
+    messageId: optionalNumber(source.messageId),
   };
 };
 

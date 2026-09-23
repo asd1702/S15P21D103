@@ -1,4 +1,6 @@
 export interface ParsedServerEvent {
+  /** SSE 의 id 필드. 주문 이벤트는 eventId 가 여기 실려 온다. 없으면 null. */
+  id: string | null;
   name: string;
   data: unknown;
 }
@@ -8,6 +10,7 @@ const EVENT_SEPARATOR = "\n\n";
 
 const parseBlock = (block: string): ParsedServerEvent | null => {
   let name = DEFAULT_EVENT_NAME;
+  let id: string | null = null;
   const dataLines: string[] = [];
 
   for (const line of block.split("\n")) {
@@ -25,6 +28,8 @@ const parseBlock = (block: string): ParsedServerEvent | null => {
 
     if (field === "event") {
       name = value;
+    } else if (field === "id") {
+      id = value;
     } else if (field === "data") {
       dataLines.push(value);
     }
@@ -37,9 +42,9 @@ const parseBlock = (block: string): ParsedServerEvent | null => {
   const raw = dataLines.join("\n");
 
   try {
-    return { name, data: JSON.parse(raw) };
+    return { id, name, data: JSON.parse(raw) };
   } catch {
-    return { name, data: raw };
+    return { id, name, data: raw };
   }
 };
 
