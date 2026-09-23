@@ -206,7 +206,9 @@
 
 .segmentGroup {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* 칸 수가 둘일 때도 셋일 때도 고르게 나뉜다. */
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   padding: 4px;
   border: 1px solid rgb(255 255 255 / 6%);
@@ -385,4 +387,47 @@
   .primaryButton:hover {
     transform: none;
   }
+}
+
+/* 목록이 언제 기준인지 알려 주고, 바로 다시 받을 수 있게 한다. */
+.listMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.listMeta button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.listMeta button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.listMeta button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.amountNote {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+}
+
+.amountNote small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
 }

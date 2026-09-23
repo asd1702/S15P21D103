@@ -17,9 +17,20 @@ type MenuView =
 type OrderSide = "BUY" | "SELL";
 type OrderType = "MARKET" | "LIMIT";
 type HoldingsState = "idle" | "loading" | "ready" | "disconnected" | "error";
+/**
+ * 고른 종목으로 무엇을 물어볼지.
+ *
+ * <p>사실을 묻는 것만 둔다. 사고팔지, 계속 들고 갈지 같은 판단은 자격을 갖춘
+ * 곳만 할 수 있고, 이 서비스의 AI 프롬프트도 그런 권유를 막고 있다.</p>
+ */
+type HoldingIntent = "STATUS" | "TREND" | "NEWS";
 type PanelPlacement = "below" | "above";
 
 const ACCOUNT_NOT_FOUND_STATUS = 404;
+/** 종목코드는 여섯 자리 숫자다. 이보다 짧게 치는 실수가 잦다. */
+const SYMBOL_PATTERN = /^\d{6}$/;
+/** 이름·코드에 쓰일 수 있는 글자. 이모지나 기호만 남은 입력을 거른다. */
+const NAME_PATTERN = /[가-힣a-zA-Z0-9]/;
 const PANEL_GAP = 14;
 const PANEL_ESTIMATED_HEIGHT = 330;
 
@@ -30,6 +41,36 @@ interface ComposerActionMenuProps {
   triggerClassName: string;
   maxLength?: number;
 }
+
+const HOLDING_INTENTS: { value: HoldingIntent; label: string }[] = [
+  { value: "STATUS", label: "현황" },
+  { value: "TREND", label: "가격 추세" },
+  { value: "NEWS", label: "뉴스" },
+];
+
+/**
+ * 고른 보유종목을 질문 문장으로 옮긴다.
+ *
+ * <p>확인할 수 있는 사실만 묻는다. 사고팔지를 묻는 문장은 두지 않는다 —
+ * 투자 판단을 권하는 일은 자격을 갖춘 곳의 몫이고, AI 프롬프트도 이를 막고 있다.</p>
+ *
+ * <p>수량·평균단가를 함께 넣어 AI 가 계좌를 다시 조회하지 않아도 되게 한다.
+ * 다만 지금 가치는 넣지 않는다 — 문장을 만든 시점과 답변 시점의 값이 달라진다.</p>
+ */
+const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): string => {
+  const quantity = `${holding.qty.toLocaleString("ko-KR")}주`;
+  const average = `평균 ${holding.avgPrice.toLocaleString("ko-KR")}원`;
+  const stock = `${holding.name}(${holding.symbol})`;
+
+  switch (intent) {
+    case "TREND":
+      return `${stock}의 최근 가격 흐름을 알려줘`;
+    case "NEWS":
+      return `${stock} 관련 최근 뉴스를 정리해줘`;
+    case "STATUS":
+      return `${stock} ${quantity}(${average}) 보유 중이야. 현재가와 지금까지의 손익을 알려줘`;
+  }
+};
 
 const joinDraft = (current: string, addition: string, maxLength?: number) => {
   const next = current.trim() === "" ? addition : `${current.trim()} ${addition}`;
@@ -52,6 +93,9 @@ export default function ComposerActionMenu({
   const [holdingsState, setHoldingsState] = useState<HoldingsState>("idle");
   const [holdings, setHoldings] = useState<BalancePosition[]>([]);
   const [holdingsError, setHoldingsError] = useState("");
+  /** 목록을 마지막으로 받아 온 시각. 언제 기준인지 알려 주려고 들고 있는다. */
+  const [holdingsLoadedAt, setHoldingsLoadedAt] = useState<Date | null>(null);
+  const [holdingIntent, setHoldingIntent] = useState<HoldingIntent>("STATUS");
   const [orderStock, setOrderStock] = useState("");
   const [side, setSide] = useState<OrderSide>("BUY");
   const [quantity, setQuantity] = useState("1");
@@ -91,11 +135,13 @@ export default function ComposerActionMenu({
   const loadHoldings = async () => {
     if (holdingsState === "loading") return;
 
+    // 이미 받아 둔 목록이 있으면 지우지 않는다. 갱신하는 동안 화면이 비지 않게 한다.
     setHoldingsState("loading");
     setHoldingsError("");
     try {
       const balance = await getAccountBalance();
       setHoldings(balance.positions);
+      setHoldingsLoadedAt(new Date());
       setHoldingsState("ready");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === ACCOUNT_NOT_FOUND_STATUS) {
@@ -111,12 +157,11 @@ export default function ComposerActionMenu({
     }
   };
 
+  // 체결이 일어나면 수량이 바뀐다. 열 때마다 새로 받아 오래된 값을 보여 주지 않는다.
   const openHoldings = () => {
     setView("holdings");
     setError("");
-    if (holdingsState === "idle" || holdingsState === "error") {
-      void loadHoldings();
-    }
+    void loadHoldings();
   };
 
   const addDraft = (addition: string) => {
@@ -125,18 +170,23 @@ export default function ComposerActionMenu({
   };
 
   const addHolding = (holding: BalancePosition) => {
-    addDraft(
-      `${holding.name}(${holding.symbol}) 보유 ${holding.qty.toLocaleString("ko-KR")}주를 기준으로 현재 상태와 앞으로 확인할 점을 분석해줘`,
-    );
+    addDraft(holdingQuestion(holding, holdingIntent));
   };
 
   const addOrder = () => {
     const name = orderStock.trim();
-    const parsedQuantity = Number(quantity);
-    const parsedPrice = Number(price);
 
     if (!name) {
       setError("주문할 종목을 입력해 주세요.");
+      return;
+    }
+    // 종목이 실제로 있는지는 AI 가 찾아봐야 안다. 여기서는 형태만 거른다.
+    if (/^\d+$/.test(name) && !SYMBOL_PATTERN.test(name)) {
+      setError("종목코드는 여섯 자리 숫자예요. 이름으로 입력해도 괜찮아요.");
+      return;
+    }
+    if (!NAME_PATTERN.test(name) || name.length < 2) {
+      setError("종목 이름이나 여섯 자리 종목코드를 입력해 주세요.");
       return;
     }
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
@@ -161,6 +211,23 @@ export default function ComposerActionMenu({
     setQuantity("1");
     setPrice("");
   };
+
+  const parsedQuantity = Number(quantity);
+  const parsedPrice = Number(price);
+  /**
+   * 지정가 주문에 들어갈 금액.
+   *
+   * <p>시장가는 체결가를 알 수 없어 계산하지 않는다. 짐작한 값을 보여 주면
+   * 사용자가 그 금액을 믿고 수락하게 된다.</p>
+   */
+  const limitAmount =
+    orderType === "LIMIT" &&
+    Number.isInteger(parsedQuantity) &&
+    parsedQuantity > 0 &&
+    Number.isInteger(parsedPrice) &&
+    parsedPrice > 0
+      ? parsedQuantity * parsedPrice
+      : null;
 
   const handleEnter = (
     event: KeyboardEvent<HTMLInputElement>,
@@ -251,9 +318,23 @@ export default function ComposerActionMenu({
                 기능 목록
               </button>
               <h2>보유종목 선택</h2>
-              <p>전체 투자 현황이 아닌, 지금 이야기할 종목 하나를 골라요.</p>
+              <p>무엇을 물어볼지 고르고, 종목을 누르면 문장이 만들어져요.</p>
 
-              {holdingsState === "loading" && (
+              <div className={style.segmentGroup} aria-label="무엇을 물어볼지">
+                {HOLDING_INTENTS.map((intent) => (
+                  <button
+                    key={intent.value}
+                    type="button"
+                    className={holdingIntent === intent.value ? style.selected : ""}
+                    aria-pressed={holdingIntent === intent.value}
+                    onClick={() => setHoldingIntent(intent.value)}
+                  >
+                    {intent.label}
+                  </button>
+                ))}
+              </div>
+
+              {holdingsState === "loading" && holdings.length === 0 && (
                 <div className={style.stateBox} role="status">
                   보유종목을 불러오고 있어요…
                 </div>
@@ -282,7 +363,28 @@ export default function ComposerActionMenu({
                 </div>
               )}
 
-              {holdingsState === "ready" && holdings.length > 0 && (
+              {holdings.length > 0 && (
+                <div className={style.listMeta}>
+                  <span>
+                    {holdingsState === "loading"
+                      ? "최신 수량을 확인하고 있어요…"
+                      : holdingsLoadedAt !== null &&
+                        `${holdingsLoadedAt.toLocaleTimeString("ko-KR", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })} 기준`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadHoldings()}
+                    disabled={holdingsState === "loading"}
+                  >
+                    새로고침
+                  </button>
+                </div>
+              )}
+
+              {holdings.length > 0 && (
                 <div className={style.holdingList}>
                   {holdings.map((holding) => (
                     <button
@@ -414,6 +516,18 @@ export default function ComposerActionMenu({
                     <span>원</span>
                   </div>
                 </label>
+              )}
+
+              {limitAmount !== null && (
+                <p className={style.amountNote}>
+                  주문금액 {limitAmount.toLocaleString("ko-KR")}원
+                  <small>수량 × 주문 가격이에요. 수수료는 포함하지 않아요.</small>
+                </p>
+              )}
+              {orderType === "MARKET" && (
+                <p className={style.amountNote}>
+                  <small>시장가는 체결가가 정해지지 않아 금액을 미리 알 수 없어요.</small>
+                </p>
               )}
 
               {error && <p className={style.error}>{error}</p>}
