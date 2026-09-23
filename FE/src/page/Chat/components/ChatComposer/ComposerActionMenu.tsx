@@ -17,11 +17,30 @@ type MenuView =
 type OrderSide = "BUY" | "SELL";
 type OrderType = "MARKET" | "LIMIT";
 type HoldingsState = "idle" | "loading" | "ready" | "disconnected" | "error";
+/**
+ * 고른 종목으로 무엇을 물어볼지.
+ *
+ * <p>사실을 묻는 것만 둔다. 사고팔지, 계속 들고 갈지 같은 판단은 자격을 갖춘
+ * 곳만 할 수 있고, 이 서비스의 AI 프롬프트도 그런 권유를 막고 있다.</p>
+ */
+type HoldingIntent = "STATUS" | "TREND" | "NEWS";
 type PanelPlacement = "below" | "above";
 
 const ACCOUNT_NOT_FOUND_STATUS = 404;
+/** 종목코드는 여섯 자리 숫자다. 이보다 짧게 치는 실수가 잦다. */
+const SYMBOL_PATTERN = /^\d{6}$/;
+/** 이름·코드에 쓰일 수 있는 글자. 이모지나 기호만 남은 입력을 거른다. */
+const NAME_PATTERN = /[가-힣a-zA-Z0-9]/;
 const PANEL_GAP = 14;
 const PANEL_ESTIMATED_HEIGHT = 330;
+/**
+ * 서버가 막는 1 회 주문 금액. 넘으면 수락 단계에서 거절된다.
+ *
+ * <p>서버 설정(ORDER_MAX_AMOUNT)을 여기 옮겨 적은 값이라 서로 어긋날 수 있다.
+ * 그래서 막지 않고 알려만 준다. 서버가 한도를 올렸는데 이 값이 그대로여도
+ * 사용자가 주문을 못 내는 일은 없다.</p>
+ */
+const ORDER_AMOUNT_LIMIT = 1_000_000;
 
 interface ComposerActionMenuProps {
   value: string;
@@ -30,6 +49,36 @@ interface ComposerActionMenuProps {
   triggerClassName: string;
   maxLength?: number;
 }
+
+const HOLDING_INTENTS: { value: HoldingIntent; label: string }[] = [
+  { value: "STATUS", label: "현황" },
+  { value: "TREND", label: "가격 추세" },
+  { value: "NEWS", label: "뉴스" },
+];
+
+/**
+ * 고른 보유종목을 질문 문장으로 옮긴다.
+ *
+ * <p>확인할 수 있는 사실만 묻는다. 사고팔지를 묻는 문장은 두지 않는다 —
+ * 투자 판단을 권하는 일은 자격을 갖춘 곳의 몫이고, AI 프롬프트도 이를 막고 있다.</p>
+ *
+ * <p>수량·평균단가를 함께 넣어 AI 가 계좌를 다시 조회하지 않아도 되게 한다.
+ * 다만 지금 가치는 넣지 않는다 — 문장을 만든 시점과 답변 시점의 값이 달라진다.</p>
+ */
+const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): string => {
+  const quantity = `${holding.qty.toLocaleString("ko-KR")}주`;
+  const average = `평균 ${holding.avgPrice.toLocaleString("ko-KR")}원`;
+  const stock = `${holding.name}(${holding.symbol})`;
+
+  switch (intent) {
+    case "TREND":
+      return `${stock}의 최근 가격 흐름을 알려줘`;
+    case "NEWS":
+      return `${stock} 관련 최근 뉴스를 정리해줘`;
+    case "STATUS":
+      return `${stock} ${quantity}(${average}) 보유 중이야. 현재가와 지금까지의 손익을 알려줘`;
+  }
+};
 
 const joinDraft = (current: string, addition: string, maxLength?: number) => {
   const next = current.trim() === "" ? addition : `${current.trim()} ${addition}`;
@@ -52,12 +101,18 @@ export default function ComposerActionMenu({
   const [holdingsState, setHoldingsState] = useState<HoldingsState>("idle");
   const [holdings, setHoldings] = useState<BalancePosition[]>([]);
   const [holdingsError, setHoldingsError] = useState("");
+  /** 목록을 마지막으로 받아 온 시각. 언제 기준인지 알려 주려고 들고 있는다. */
+  const [holdingsLoadedAt, setHoldingsLoadedAt] = useState<Date | null>(null);
+  const [holdingIntent, setHoldingIntent] = useState<HoldingIntent>("STATUS");
   const [orderStock, setOrderStock] = useState("");
   const [side, setSide] = useState<OrderSide>("BUY");
   const [quantity, setQuantity] = useState("1");
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [price, setPrice] = useState("");
   const [error, setError] = useState("");
+  /** 방금 이 메뉴로 넣은 문장. 이어서 또 고르면 뒤에 붙이지 않고 이 부분만 바꾼다. */
+  const lastAdditionRef = useRef("");
+  const panelRef = useRef<HTMLElement>(null);
 
   const close = () => {
     setOpen(false);
@@ -88,14 +143,53 @@ export default function ComposerActionMenu({
     if (view === "order") orderInputRef.current?.focus();
   }, [open, view]);
 
+  /*
+   * 패널 높이는 화면마다 다르다 — 메뉴는 짧고 지정가 주문 폼은 길다.
+   * 실제 높이를 재서 아래에 안 들어가면 위로 올린다. 모바일에서 키보드가
+   * 올라와 창이 줄어드는 경우도 같은 방식으로 따라간다.
+   */
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || panel === null) {
+      return;
+    }
+
+    const fit = () => {
+      const trigger = rootRef.current?.getBoundingClientRect();
+      if (trigger === undefined) {
+        return;
+      }
+      const height = panel.getBoundingClientRect().height;
+      const below = window.innerHeight - trigger.bottom - PANEL_GAP;
+      const above = trigger.top - PANEL_GAP;
+      const next = below >= height || above < height ? "below" : "above";
+
+      setPlacement(next);
+      // 어느 쪽에도 다 들어가지 않으면 그만큼만 쓰고 안에서 스크롤한다.
+      // 이 처리가 없으면 화면이 낮을 때 패널 아래쪽이 잘려 버튼이 안 보인다.
+      panel.style.maxHeight = `${Math.max(next === "below" ? below : above, 200)}px`;
+    };
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(panel);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [open, view, orderType]);
+
   const loadHoldings = async () => {
     if (holdingsState === "loading") return;
 
+    // 이미 받아 둔 목록이 있으면 지우지 않는다. 갱신하는 동안 화면이 비지 않게 한다.
     setHoldingsState("loading");
     setHoldingsError("");
     try {
       const balance = await getAccountBalance();
       setHoldings(balance.positions);
+      setHoldingsLoadedAt(new Date());
       setHoldingsState("ready");
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === ACCOUNT_NOT_FOUND_STATUS) {
@@ -111,32 +205,57 @@ export default function ComposerActionMenu({
     }
   };
 
+  // 체결이 일어나면 수량이 바뀐다. 열 때마다 새로 받아 오래된 값을 보여 주지 않는다.
   const openHoldings = () => {
     setView("holdings");
     setError("");
-    if (holdingsState === "idle" || holdingsState === "error") {
-      void loadHoldings();
-    }
+    void loadHoldings();
   };
 
   const addDraft = (addition: string) => {
-    onChange(joinDraft(value, addition, maxLength));
+    const previous = lastAdditionRef.current;
+    // 실수로 두 번 고르면 문장이 쌓여 한 질문에 두 요청이 섞인다. 마지막 것만 바꾼다.
+    const base =
+      previous !== "" && value.trimEnd().endsWith(previous)
+        ? value.trimEnd().slice(0, -previous.length)
+        : value;
+
+    lastAdditionRef.current = addition;
+    onChange(joinDraft(base, addition, maxLength));
     close();
   };
 
   const addHolding = (holding: BalancePosition) => {
-    addDraft(
-      `${holding.name}(${holding.symbol}) 보유 ${holding.qty.toLocaleString("ko-KR")}주를 기준으로 현재 상태와 앞으로 확인할 점을 분석해줘`,
-    );
+    addDraft(holdingQuestion(holding, holdingIntent));
+  };
+
+  /**
+   * 고른 종목으로 주문 폼을 연다.
+   *
+   * <p>이름만 채우고 매수·매도는 건드리지 않는다. 보유 종목이라고 파는 쪽을
+   * 미리 골라 주면 그쪽으로 미는 셈이 된다.</p>
+   */
+  const openOrderWith = (holding: BalancePosition) => {
+    setOrderStock(holding.name);
+    setQuantity("1");
+    setError("");
+    setView("order");
   };
 
   const addOrder = () => {
     const name = orderStock.trim();
-    const parsedQuantity = Number(quantity);
-    const parsedPrice = Number(price);
 
     if (!name) {
       setError("주문할 종목을 입력해 주세요.");
+      return;
+    }
+    // 종목이 실제로 있는지는 AI 가 찾아봐야 안다. 여기서는 형태만 거른다.
+    if (/^\d+$/.test(name) && !SYMBOL_PATTERN.test(name)) {
+      setError("종목코드는 여섯 자리 숫자예요. 이름으로 입력해도 괜찮아요.");
+      return;
+    }
+    if (!NAME_PATTERN.test(name) || name.length < 2) {
+      setError("종목 이름이나 여섯 자리 종목코드를 입력해 주세요.");
       return;
     }
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
@@ -145,6 +264,17 @@ export default function ComposerActionMenu({
     }
     if (orderType === "LIMIT" && (!Number.isInteger(parsedPrice) || parsedPrice < 1)) {
       setError("지정가 주문 가격을 입력해 주세요.");
+      return;
+    }
+    // 보유 수량보다 많이 팔 수는 없다. 여기서 막으면 증권사까지 가지 않는다.
+    if (side === "SELL" && matchedHolding !== null && parsedQuantity > matchedHolding.qty) {
+      setError(
+        `매도할 수 있는 수량은 ${matchedHolding.qty.toLocaleString("ko-KR")}주예요.`,
+      );
+      return;
+    }
+    if (side === "SELL" && SYMBOL_PATTERN.test(name) && sellsUnownedStock) {
+      setError("보유하지 않은 종목이에요. 종목코드를 확인해 주세요.");
       return;
     }
 
@@ -160,6 +290,59 @@ export default function ComposerActionMenu({
     setOrderStock("");
     setQuantity("1");
     setPrice("");
+  };
+
+  const parsedQuantity = Number(quantity);
+  const parsedPrice = Number(price);
+
+  /** 입력한 종목이 보유 목록에 있는지. 이름이나 종목코드가 정확히 같아야 찾는다. */
+  const matchedHolding = (() => {
+    const name = orderStock.trim().toLowerCase();
+    if (name === "") {
+      return null;
+    }
+    return (
+      holdings.find(
+        (holding) =>
+          holding.symbol.toLowerCase() === name ||
+          holding.name.trim().toLowerCase() === name,
+      ) ?? null
+    );
+  })();
+
+  /**
+   * 매도인데 보유 목록에서 찾지 못한 경우.
+   *
+   * <p>이름을 줄여 쓰거나 다르게 적었을 수도 있어 막지는 않는다. 다만 종목코드는
+   * 표기가 하나뿐이라, 못 찾았으면 정말 없는 것이다.</p>
+   */
+  const sellsUnownedStock =
+    side === "SELL" &&
+    holdingsState === "ready" &&
+    orderStock.trim() !== "" &&
+    matchedHolding === null;
+  /**
+   * 지정가 주문에 들어갈 금액.
+   *
+   * <p>시장가는 체결가를 알 수 없어 계산하지 않는다. 짐작한 값을 보여 주면
+   * 사용자가 그 금액을 믿고 수락하게 된다.</p>
+   */
+  const limitAmount =
+    orderType === "LIMIT" &&
+    Number.isInteger(parsedQuantity) &&
+    parsedQuantity > 0 &&
+    Number.isInteger(parsedPrice) &&
+    parsedPrice > 0
+      ? parsedQuantity * parsedPrice
+      : null;
+
+  // 매도는 보유 수량을 알아야 확인해 줄 수 있다. 고른 순간 한 번 받아 둔다.
+  const chooseSide = (next: OrderSide) => {
+    setSide(next);
+    setError("");
+    if (next === "SELL" && (holdingsState === "idle" || holdingsState === "error")) {
+      void loadHoldings();
+    }
   };
 
   const handleEnter = (
@@ -205,6 +388,7 @@ export default function ComposerActionMenu({
 
       {open && (
         <section
+          ref={panelRef}
           id={panelId}
           className={`${style.panel} ${
             placement === "below" ? style.panelBelow : style.panelAbove
@@ -251,9 +435,23 @@ export default function ComposerActionMenu({
                 기능 목록
               </button>
               <h2>보유종목 선택</h2>
-              <p>전체 투자 현황이 아닌, 지금 이야기할 종목 하나를 골라요.</p>
+              <p>무엇을 물어볼지 고르고, 종목을 누르면 문장이 만들어져요.</p>
 
-              {holdingsState === "loading" && (
+              <div className={style.segmentGroup} aria-label="무엇을 물어볼지">
+                {HOLDING_INTENTS.map((intent) => (
+                  <button
+                    key={intent.value}
+                    type="button"
+                    className={holdingIntent === intent.value ? style.selected : ""}
+                    aria-pressed={holdingIntent === intent.value}
+                    onClick={() => setHoldingIntent(intent.value)}
+                  >
+                    {intent.label}
+                  </button>
+                ))}
+              </div>
+
+              {holdingsState === "loading" && holdings.length === 0 && (
                 <div className={style.stateBox} role="status">
                   보유종목을 불러오고 있어요…
                 </div>
@@ -282,29 +480,55 @@ export default function ComposerActionMenu({
                 </div>
               )}
 
-              {holdingsState === "ready" && holdings.length > 0 && (
+              {holdings.length > 0 && (
+                <div className={style.listMeta}>
+                  <span>
+                    {holdingsState === "loading"
+                      ? "최신 수량을 확인하고 있어요…"
+                      : holdingsLoadedAt !== null &&
+                        `${holdingsLoadedAt.toLocaleTimeString("ko-KR", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })} 기준`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadHoldings()}
+                    disabled={holdingsState === "loading"}
+                  >
+                    새로고침
+                  </button>
+                </div>
+              )}
+
+              {holdings.length > 0 && (
                 <div className={style.holdingList}>
                   {holdings.map((holding) => (
-                    <button
-                      type="button"
-                      key={holding.symbol}
-                      onClick={() => addHolding(holding)}
-                    >
-                      <span className={style.holdingMain}>
-                        <strong>{holding.name}</strong>
-                        <small>{holding.symbol} · {holding.qty.toLocaleString("ko-KR")}주</small>
-                      </span>
-                      <span
-                        className={
-                          holding.profitLossRate < 0
-                            ? style.negative
-                            : style.positive
-                        }
+                    <div className={style.holdingRow} key={holding.symbol}>
+                      <button type="button" onClick={() => addHolding(holding)}>
+                        <span className={style.holdingMain}>
+                          <strong>{holding.name}</strong>
+                          <small>{holding.symbol} · {holding.qty.toLocaleString("ko-KR")}주</small>
+                        </span>
+                        <span
+                          className={
+                            holding.profitLossRate < 0
+                              ? style.negative
+                              : style.positive
+                          }
+                        >
+                          {holding.profitLossRate > 0 ? "+" : ""}
+                          {holding.profitLossRate.toFixed(2)}%
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={style.holdingOrder}
+                        onClick={() => openOrderWith(holding)}
                       >
-                        {holding.profitLossRate > 0 ? "+" : ""}
-                        {holding.profitLossRate.toFixed(2)}%
-                      </span>
-                    </button>
+                        주문 만들기
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -347,7 +571,7 @@ export default function ComposerActionMenu({
                   type="button"
                   className={side === "BUY" ? style.selected : ""}
                   aria-pressed={side === "BUY"}
-                  onClick={() => setSide("BUY")}
+                  onClick={() => chooseSide("BUY")}
                 >
                   매수
                 </button>
@@ -355,7 +579,7 @@ export default function ComposerActionMenu({
                   type="button"
                   className={side === "SELL" ? style.selected : ""}
                   aria-pressed={side === "SELL"}
-                  onClick={() => setSide("SELL")}
+                  onClick={() => chooseSide("SELL")}
                 >
                   매도
                 </button>
@@ -414,6 +638,46 @@ export default function ComposerActionMenu({
                     <span>원</span>
                   </div>
                 </label>
+              )}
+
+              {holdingsState === "disconnected" && (
+                <p className={style.warnNote}>
+                  연결된 계좌가 없어요. 내 투자 현황에서 계좌를 먼저 연결해 주세요.
+                </p>
+              )}
+
+              {side === "SELL" && matchedHolding !== null && (
+                <p className={style.amountNote}>
+                  <small>
+                    보유 {matchedHolding.qty.toLocaleString("ko-KR")}주 · 평균{" "}
+                    {matchedHolding.avgPrice.toLocaleString("ko-KR")}원
+                  </small>
+                </p>
+              )}
+
+              {sellsUnownedStock && (
+                <p className={style.warnNote}>
+                  보유 목록에서 찾지 못했어요. 종목명을 확인해 주세요.
+                </p>
+              )}
+
+              {limitAmount !== null && (
+                <p className={style.amountNote}>
+                  주문금액 {limitAmount.toLocaleString("ko-KR")}원
+                  <small>수량 × 주문 가격이에요. 수수료는 포함하지 않아요.</small>
+                </p>
+              )}
+
+              {limitAmount !== null && limitAmount > ORDER_AMOUNT_LIMIT && (
+                <p className={style.warnNote}>
+                  1회 주문 한도({ORDER_AMOUNT_LIMIT.toLocaleString("ko-KR")}원)를 넘어
+                  주문이 거절될 수 있어요.
+                </p>
+              )}
+              {orderType === "MARKET" && (
+                <p className={style.amountNote}>
+                  <small>시장가는 체결가가 정해지지 않아 금액을 미리 알 수 없어요.</small>
+                </p>
               )}
 
               {error && <p className={style.error}>{error}</p>}

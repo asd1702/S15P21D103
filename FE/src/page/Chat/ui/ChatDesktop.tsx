@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useState } from "react";
-import { ArrowRight, Ellipsis, PanelLeftOpen, Share } from "lucide-react";
+import { ArrowRight, PanelLeftOpen } from "lucide-react";
 import logo from "../../../assets/logo.svg";
 import { SERVER_EVENT } from "../../../api/eventStream";
 import { useInfiniteScroll } from "../../../hooks/useInfiniteScroll";
@@ -425,19 +425,6 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
               <h1 className={style.conversationTitle}>
                 {activeRoom?.chatTitle}
               </h1>
-              <div className={style.conversationActions}>
-                <button type="button" className={style.shareButton}>
-                  <Share size={18} />
-                  공유
-                </button>
-                <button
-                  type="button"
-                  className={style.moreButton}
-                  aria-label="더보기"
-                >
-                  <Ellipsis size={20} />
-                </button>
-              </div>
             </header>
 
             <div className={style.messages} ref={messagesRef}>

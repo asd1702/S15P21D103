@@ -25,6 +25,7 @@ import style from "../css/Chat.mobile.module.css";
 // 랜딩과 같은 목록을 쓴다. 서랍의 "오늘의 시장" 카드도 여기 질문을 입력창에 채운다.
 import { MARKET_QUESTION, SUGGESTED_QUESTIONS } from "../../../data/exampleQuestions";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
+import NotificationBell from "../../../components/Notifications/NotificationBell";
 import { parseServerTime } from "../../../utils/serverTime";
 
 const formatDateLabel = (isoString: string) => {
@@ -228,14 +229,17 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
           <PanelLeft size={22} />
         </button>
         <h1 className={style.headerTitle}>{activeRoom?.chatTitle ?? "사달라"}</h1>
-        <button
-          type="button"
-          className={style.headerButton}
-          aria-label="새 대화 시작"
-          onClick={startNewChat}
-        >
-          <MessageSquarePlus size={22} />
-        </button>
+        <div className={style.headerActions}>
+          <NotificationBell inline />
+          <button
+            type="button"
+            className={style.headerButton}
+            aria-label="새 대화 시작"
+            onClick={startNewChat}
+          >
+            <MessageSquarePlus size={22} />
+          </button>
+        </div>
       </header>
 
       {activeChatId === null ? (

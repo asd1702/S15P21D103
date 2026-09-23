@@ -10,6 +10,8 @@
 }
 
 .panel {
+  /* 높이는 열릴 때 남은 공간만큼 스크립트가 정한다. */
+  overflow-y: auto;
   position: absolute;
   left: 0;
   z-index: 40;
@@ -206,7 +208,9 @@
 
 .segmentGroup {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* 칸 수가 둘일 때도 셋일 때도 고르게 나뉜다. */
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   padding: 4px;
   border: 1px solid rgb(255 255 255 / 6%);
@@ -276,7 +280,7 @@
   overflow-y: auto;
 }
 
-.holdingList > button {
+.holdingList .holdingRow > button:first-child {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -294,8 +298,8 @@
     background var(--transition-fast);
 }
 
-.holdingList > button:hover,
-.holdingList > button:focus-visible {
+.holdingList .holdingRow > button:first-child:hover,
+.holdingList .holdingRow > button:first-child:focus-visible {
   border-color: rgb(119 106 255 / 42%);
   background: rgb(91 76 240 / 9%);
   outline: none;
@@ -385,4 +389,84 @@
   .primaryButton:hover {
     transform: none;
   }
+}
+
+/* 목록이 언제 기준인지 알려 주고, 바로 다시 받을 수 있게 한다. */
+.listMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.listMeta button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.listMeta button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+
+.listMeta button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.amountNote {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+}
+
+.amountNote small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+/* 종목을 고르는 버튼과 주문으로 넘어가는 버튼을 한 줄에 둔다. */
+.holdingRow {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.holdingRow > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.holdingOrder {
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.holdingOrder:hover {
+  border-color: rgb(255 255 255 / 22%);
+  color: var(--color-text-primary);
+}
+
+/* 막지는 않지만 알고 넘어가야 하는 것. */
+.warnNote {
+  margin: 0;
+  color: var(--color-warning);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
 }

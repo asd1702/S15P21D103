@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
 import type { User } from "../types/User";
 import { isTokenExpired } from "../utils/jwt";
+import { clearNotificationStore } from "./notificationStore";
 
 export interface AuthSession {
   accessToken: string;
@@ -65,7 +66,10 @@ export const useAuthStore = create<AuthState>()(
       updateUser: (patch) =>
         set((state) => (state.user ? { user: { ...state.user, ...patch } } : {})),
 
-      logout: () => set({ accessToken: null, user: null }),
+      logout: () => {
+        clearNotificationStore();
+        set({ accessToken: null, user: null });
+      },
     }),
     {
       name: "auth-storage",
