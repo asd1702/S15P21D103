@@ -91,6 +91,8 @@ ib:
     order-notification:
       write-enabled: ${ORDER_NOTIFICATION_WRITE_ENABLED:false}
       publisher-enabled: ${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}
+      relay-enabled: ${ORDER_NOTIFICATION_RELAY_ENABLED:${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}}
+      subscriber-enabled: ${ORDER_NOTIFICATION_SUBSCRIBER_ENABLED:${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}}
       instance-id: ${ORDER_NOTIFICATION_PUBLISHER_INSTANCE_ID:${HOSTNAME:local}}
       redis-channel: ${ORDER_NOTIFICATION_REDIS_CHANNEL:order.notifications}
       sse-event-name: ${ORDER_NOTIFICATION_SSE_EVENT_NAME:order-state-event}

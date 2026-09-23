@@ -52,7 +52,7 @@ class OrderNotificationRedisSubscriberTest {
 
     private static OrderNotificationPublisherProperties properties() {
         return new OrderNotificationPublisherProperties(
-                true, "pod-a", "order.notifications", "order-state-event", 500, 50,
+                true, true, true, "pod-a", "order.notifications", "order-state-event", 500, 50,
                 java.time.Duration.ofSeconds(30), 10,
                 java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(30)
         );

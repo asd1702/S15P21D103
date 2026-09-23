@@ -13,7 +13,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(
         prefix = "ib.kis.order-notification",
-        name = "publisher-enabled",
+        name = "subscriber-enabled",
         havingValue = "true"
 )
 public class OrderNotificationRedisConfig {

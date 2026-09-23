@@ -10,6 +10,7 @@ import java.util.UUID;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,6 +35,26 @@ class OrderNotificationOutboxRelaySchedulerTest {
         verify(stateService).handleFailure(any(ClaimedOrderNotification.class), any(Throwable.class));
         verify(publisher).publish(second);
         verify(stateService).markPublished(second);
+    }
+
+    @Test
+    void markPublishedFailureAfterRedisPublishLeavesClaimForLeaseRecovery() {
+        OrderNotificationOutboxClaimService claimService = mock(OrderNotificationOutboxClaimService.class);
+        OrderNotificationRedisPublisher publisher = mock(OrderNotificationRedisPublisher.class);
+        OrderNotificationOutboxStateService stateService = mock(OrderNotificationOutboxStateService.class);
+        ClaimedOrderNotification notification = notification(3L);
+        when(claimService.claim()).thenReturn(List.of(notification));
+        doThrow(new IllegalStateException("database unavailable"))
+                .when(stateService).markPublished(notification);
+
+        OrderNotificationOutboxRelayScheduler scheduler = new OrderNotificationOutboxRelayScheduler(
+                claimService, publisher, stateService, new SimpleMeterRegistry());
+
+        scheduler.relay();
+
+        verify(publisher).publish(notification);
+        verify(stateService).markPublished(notification);
+        verify(stateService, never()).handleFailure(any(ClaimedOrderNotification.class), any(Throwable.class));
     }
 
     private static ClaimedOrderNotification notification(long id) {

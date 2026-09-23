@@ -17,7 +17,7 @@ class OrderNotificationRedisPublisherTest {
     void publishesTheDurablePayloadToTheOrderChannel() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         OrderNotificationPublisherProperties properties = new OrderNotificationPublisherProperties(
-                true, "pod-a", "order.notifications", "order-state-event", 500, 50,
+                true, true, true, "pod-a", "order.notifications", "order-state-event", 500, 50,
                 Duration.ofSeconds(30), 10, Duration.ofSeconds(1), Duration.ofSeconds(30)
         );
         ClaimedOrderNotification notification = new ClaimedOrderNotification(

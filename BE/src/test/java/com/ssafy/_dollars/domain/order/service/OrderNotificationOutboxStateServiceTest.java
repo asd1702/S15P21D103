@@ -61,7 +61,7 @@ class OrderNotificationOutboxStateServiceTest {
         return new OrderNotificationOutboxStateService(
                 repository,
                 new OrderNotificationPublisherProperties(
-                        true, "pod-a", "order.notifications", "order-state-event", 500, 50,
+                        true, true, true, "pod-a", "order.notifications", "order-state-event", 500, 50,
                         Duration.ofSeconds(30), 10, Duration.ofSeconds(1), Duration.ofSeconds(30)
                 ),
                 Clock.fixed(NOW, ZoneOffset.UTC)

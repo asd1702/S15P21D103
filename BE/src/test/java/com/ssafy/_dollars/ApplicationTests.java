@@ -37,6 +37,8 @@ class ApplicationTests {
 		assertThat(applicationContext.containsBean("orderNotificationOutboxRelayScheduler")).isFalse();
 		assertThat(applicationContext.containsBean("orderNotificationTaskScheduler")).isFalse();
 		assertThat(applicationContext.containsBean("orderNotificationRedisMessageListenerContainer")).isFalse();
+		assertThat(applicationContext.containsBean("orderNotificationRedisSubscriber")).isFalse();
+		assertThat(applicationContext.containsBean("orderNotificationRedisPublisher")).isFalse();
 	}
 
 }

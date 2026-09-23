@@ -4,6 +4,8 @@ import com.ssafy._dollars.domain.order.entity.Order;
 import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
 import com.ssafy._dollars.domain.order.repository.OrderRepository;
+import com.ssafy._dollars.domain.chat.entity.Chat;
+import com.ssafy._dollars.domain.chat.repository.ChatRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +28,9 @@ class OrderSnapshotServiceTest {
     @Mock
     private OrderRepository orderRepository;
 
+    @Mock
+    private ChatRepository chatRepository;
+
     @Test
     void returnsLatestDbSnapshotForTheOwningUser() {
         OrderApproval approval = mock(OrderApproval.class);
@@ -33,16 +38,40 @@ class OrderSnapshotServiceTest {
         given(approval.getUserId()).willReturn(7L);
         given(approval.getId()).willReturn(22L);
         given(approval.getApprovalId()).willReturn("approval-1");
+        given(approval.getChatId()).willReturn(31L);
+        Chat chat = mock(Chat.class);
+        given(chat.getId()).willReturn(31L);
         given(order.getId()).willReturn(11L);
         given(order.getUserId()).willReturn(7L);
         given(orderRepository.findByOrderApprovalId(22L)).willReturn(Optional.of(order));
         given(approvalRepository.findByApprovalId("approval-1")).willReturn(Optional.of(approval));
+        given(chatRepository.findByIdAndUserIdAndDeletedFalse(31L, 7L)).willReturn(Optional.of(chat));
 
-        OrderSnapshotResponseAssertions.assertSnapshot(
-                new OrderSnapshotService(approvalRepository, orderRepository)
-                        .getByApprovalId(7L, "approval-1"),
-                "approval-1"
-        );
+        var response = new OrderSnapshotService(approvalRepository, orderRepository, chatRepository)
+                .getByApprovalId(7L, "approval-1");
+        OrderSnapshotResponseAssertions.assertSnapshot(response, "approval-1");
+        assertThat(response.chatId()).isEqualTo(31L);
+    }
+
+    @Test
+    void softDeletedOrMissingChatReturnsNullChatIdWithoutBlockingOrderSnapshot() {
+        OrderApproval approval = mock(OrderApproval.class);
+        Order order = mock(Order.class);
+        given(approval.getUserId()).willReturn(7L);
+        given(approval.getId()).willReturn(22L);
+        given(approval.getApprovalId()).willReturn("approval-1");
+        given(approval.getChatId()).willReturn(31L);
+        given(order.getUserId()).willReturn(7L);
+        given(order.getId()).willReturn(11L);
+        given(approvalRepository.findByApprovalId("approval-1")).willReturn(Optional.of(approval));
+        given(orderRepository.findByOrderApprovalId(22L)).willReturn(Optional.of(order));
+        given(chatRepository.findByIdAndUserIdAndDeletedFalse(31L, 7L)).willReturn(Optional.empty());
+
+        var response = new OrderSnapshotService(approvalRepository, orderRepository, chatRepository)
+                .getByApprovalId(7L, "approval-1");
+
+        assertThat(response.orderId()).isEqualTo(11L);
+        assertThat(response.chatId()).isNull();
     }
 
     @Test

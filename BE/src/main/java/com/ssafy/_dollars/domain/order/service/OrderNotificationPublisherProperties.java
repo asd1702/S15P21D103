@@ -8,6 +8,8 @@ import java.util.Objects;
 @ConfigurationProperties(prefix = "ib.kis.order-notification")
 public record OrderNotificationPublisherProperties(
         boolean publisherEnabled,
+        boolean relayEnabled,
+        boolean subscriberEnabled,
         String instanceId,
         String redisChannel,
         String sseEventName,

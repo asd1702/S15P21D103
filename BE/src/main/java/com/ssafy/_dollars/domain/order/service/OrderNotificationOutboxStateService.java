@@ -2,7 +2,11 @@ package com.ssafy._dollars.domain.order.service;
 
 import com.ssafy._dollars.domain.order.entity.OrderNotificationOutbox;
 import com.ssafy._dollars.domain.order.repository.OrderNotificationOutboxRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,15 +26,28 @@ public class OrderNotificationOutboxStateService {
     private final OrderNotificationOutboxRepository repository;
     private final OrderNotificationPublisherProperties properties;
     private final Clock clock;
+    private final Counter permanentFailureCounter;
+
+    @Autowired
+    public OrderNotificationOutboxStateService(
+            OrderNotificationOutboxRepository repository,
+            OrderNotificationPublisherProperties properties,
+            Clock clock,
+            MeterRegistry meterRegistry
+    ) {
+        this.repository = repository;
+        this.properties = properties;
+        this.clock = clock;
+        this.permanentFailureCounter = Counter.builder("order.notification.failed.permanent")
+                .register(meterRegistry);
+    }
 
     public OrderNotificationOutboxStateService(
             OrderNotificationOutboxRepository repository,
             OrderNotificationPublisherProperties properties,
             Clock clock
     ) {
-        this.repository = repository;
-        this.properties = properties;
-        this.clock = clock;
+        this(repository, properties, clock, new SimpleMeterRegistry());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -67,6 +84,15 @@ public class OrderNotificationOutboxStateService {
                     Instant now = clock.instant();
                     if (outbox.getAttemptCount() >= properties.maxAttempts()) {
                         outbox.markFailed(claimed.claimToken(), now, REDIS_PUBLISH_FAILED);
+                        permanentFailureCounter.increment();
+                        log.atError()
+                                .addKeyValue("event", "order_notification_failed_permanent")
+                                .addKeyValue("outboxId", outbox.getId())
+                                .addKeyValue("eventId", outbox.getEventId())
+                                .addKeyValue("orderId", outbox.getOrderId())
+                                .addKeyValue("attemptCount", outbox.getAttemptCount())
+                                .addKeyValue("lastErrorCode", REDIS_PUBLISH_FAILED)
+                                .log("Order notification permanently failed after max attempts");
                     } else {
                         outbox.releaseForRetry(
                                 claimed.claimToken(), now.plus(calculateBackoff(outbox.getAttemptCount())),

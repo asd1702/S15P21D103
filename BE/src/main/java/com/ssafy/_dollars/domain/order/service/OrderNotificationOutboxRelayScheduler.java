@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(
         prefix = "ib.kis.order-notification",
-        name = "publisher-enabled",
+        name = "relay-enabled",
         havingValue = "true"
 )
 public class OrderNotificationOutboxRelayScheduler {

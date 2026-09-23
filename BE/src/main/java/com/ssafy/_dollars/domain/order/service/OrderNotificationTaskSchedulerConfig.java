@@ -8,7 +8,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(
         prefix = "ib.kis.order-notification",
-        name = "publisher-enabled",
+        name = "relay-enabled",
         havingValue = "true"
 )
 public class OrderNotificationTaskSchedulerConfig {
