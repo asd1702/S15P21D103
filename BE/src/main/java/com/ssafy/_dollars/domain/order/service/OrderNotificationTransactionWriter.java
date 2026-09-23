@@ -79,21 +79,20 @@ public class OrderNotificationTransactionWriter {
         }
 
         UUID eventId = UUID.randomUUID();
+        OrderApproval approval = activeApproval(order);
         Long chatId = null;
         Long messageId = null;
-        if (decision.chatRequired()) {
-            chatId = activeChatId(order);
-            if (chatId != null) {
-                String businessKey = decision.businessKey(order.getId());
-                LocalDateTime createdAt = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-                messageRepository.insertOrderSystemIfActive(
-                        chatId, order.getUserId(), formatter.format(order), businessKey, createdAt);
-                messageId = messageRepository.findByBusinessKey(businessKey)
-                        .map(Message::getId)
-                        .orElse(null);
-            }
+        if (decision.chatRequired() && approval != null) {
+            chatId = approval.getChatId();
+            String businessKey = decision.businessKey(order.getId());
+            LocalDateTime createdAt = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+            messageRepository.insertOrderSystemIfActive(
+                    chatId, order.getUserId(), formatter.format(order), businessKey, createdAt);
+            messageId = messageRepository.findByBusinessKeyAndDeletedFalse(businessKey)
+                    .map(Message::getId)
+                    .orElse(null);
         }
-        JsonNode payload = payload(order, eventId, chatId, messageId);
+        JsonNode payload = payload(order, approval == null ? null : approval.getApprovalId(), eventId, chatId, messageId);
         outboxRepository.save(OrderNotificationOutbox.pending(
                 eventId,
                 order.getId(),
@@ -106,20 +105,26 @@ public class OrderNotificationTransactionWriter {
         ));
     }
 
-    private Long activeChatId(Order order) {
+    private OrderApproval activeApproval(Order order) {
         if (order.getOrderApprovalId() == null) {
             return null;
         }
         return approvalRepository.findById(order.getOrderApprovalId())
                 .filter(approval -> order.getUserId().equals(approval.getUserId()))
-                .map(OrderApproval::getChatId)
                 .orElse(null);
     }
 
-    private JsonNode payload(Order order, UUID eventId, Long chatId, Long messageId) {
+    private JsonNode payload(
+            Order order,
+            String approvalId,
+            UUID eventId,
+            Long chatId,
+            Long messageId
+    ) {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("eventId", eventId.toString());
         node.put("orderId", order.getId());
+        putNullable(node, "approvalId", approvalId);
         node.put("userId", order.getUserId());
         node.put("stateVersion", order.getStateVersion());
         node.put("eventType", OrderNotificationOutbox.EVENT_TYPE_ORDER_STATE_CHANGED);
@@ -141,6 +146,8 @@ public class OrderNotificationTransactionWriter {
     private static void putNullable(ObjectNode node, String name, Object value) {
         if (value == null) {
             node.putNull(name);
+        } else if (value instanceof String text) {
+            node.put(name, text);
         } else if (value instanceof Long number) {
             node.put(name, number);
         } else if (value instanceof BigDecimal decimal) {

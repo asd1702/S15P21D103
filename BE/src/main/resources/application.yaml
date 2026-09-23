@@ -90,6 +90,16 @@ ib:
         repair-batch-size: ${ORDER_RECONCILIATION_REPAIR_BATCH_SIZE:50}
     order-notification:
       write-enabled: ${ORDER_NOTIFICATION_WRITE_ENABLED:false}
+      publisher-enabled: ${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}
+      instance-id: ${ORDER_NOTIFICATION_PUBLISHER_INSTANCE_ID:${HOSTNAME:local}}
+      redis-channel: ${ORDER_NOTIFICATION_REDIS_CHANNEL:order.notifications}
+      sse-event-name: ${ORDER_NOTIFICATION_SSE_EVENT_NAME:order-state-event}
+      poll-delay-ms: ${ORDER_NOTIFICATION_PUBLISHER_POLL_DELAY_MS:500}
+      batch-size: ${ORDER_NOTIFICATION_PUBLISHER_BATCH_SIZE:50}
+      lease-duration: ${ORDER_NOTIFICATION_PUBLISHER_LEASE_DURATION:30s}
+      max-attempts: ${ORDER_NOTIFICATION_PUBLISHER_MAX_ATTEMPTS:10}
+      retry-base-delay: ${ORDER_NOTIFICATION_PUBLISHER_RETRY_BASE_DELAY:1s}
+      retry-max-delay: ${ORDER_NOTIFICATION_PUBLISHER_RETRY_MAX_DELAY:30s}
 
 account:
   coordination:

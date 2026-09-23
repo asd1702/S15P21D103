@@ -5,13 +5,19 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
 import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
+import com.ssafy._dollars.domain.order.dto.response.OrderSnapshotResponse;
 import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.domain.order.service.OrderExecutionService;
+import com.ssafy._dollars.domain.order.service.OrderSnapshotService;
+import com.ssafy._dollars.domain.order.entity.OrderSide;
+import com.ssafy._dollars.domain.order.entity.OrderStatus;
+import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.user.entity.Role;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -46,6 +52,9 @@ class OrderControllerSecurityTest {
 
     @MockitoBean
     private OrderExecutionService orderExecutionService;
+
+    @MockitoBean
+    private OrderSnapshotService orderSnapshotService;
 
     @Test
     void missingJwtReturns401WithoutCallingService() throws Exception {
@@ -125,6 +134,27 @@ class OrderControllerSecurityTest {
                 .andExpect(status().isOk());
 
         verify(orderApprovalService).approve(eq(42L), eq("approval-1"));
+    }
+
+    @Test
+    void authenticatedUserCanReadOwnOrderSnapshot() throws Exception {
+        given(orderSnapshotService.getByApprovalId(42L, "approval-1"))
+                .willReturn(new OrderSnapshotResponse(
+                        12L, "approval-1", OrderStatus.FILLED, 3L,
+                        OrderSide.BUY, OrderType.MARKET, 2L, 2L, 0L, null,
+                        2374L, new java.math.BigDecimal("1187.0000"),
+                        null, null, null
+                ));
+
+        mockMvc.perform(get("/api/v1/orders/approval-1/status")
+                        .header("Authorization", "Bearer "
+                                + jwtProvider.createAccessToken(42L, Role.USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.approvalId").value("approval-1"))
+                .andExpect(jsonPath("$.data.status").value("FILLED"))
+                .andExpect(jsonPath("$.data.stateVersion").value(3));
+
+        verify(orderSnapshotService).getByApprovalId(42L, "approval-1");
     }
 
     private OrderExecutionResponse executionResponse() {

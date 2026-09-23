@@ -41,6 +41,8 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
 
     Optional<Message> findByBusinessKey(String businessKey);
 
+    Optional<Message> findByBusinessKeyAndDeletedFalse(String businessKey);
+
     /**
      * Inserts an order-system message only for an active, user-owned chat.  The
      * partial unique business-key index makes concurrent retries idempotent.

@@ -17,6 +17,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -113,6 +114,88 @@ public class OrderNotificationOutbox {
         outbox.nextAttemptAt = now;
         outbox.createdAt = now;
         return outbox;
+    }
+
+    public void claim(UUID claimToken, String lockedBy, Instant lockedUntil, Instant now) {
+        if (status != OrderNotificationOutboxStatus.PENDING) {
+            throw new IllegalStateException("only pending notification can be claimed");
+        }
+        if (claimToken == null || lockedBy == null || lockedBy.isBlank()
+                || lockedUntil == null || now == null || !lockedUntil.isAfter(now)) {
+            throw new IllegalArgumentException("notification claim fields are required");
+        }
+        status = OrderNotificationOutboxStatus.PUBLISHING;
+        this.claimToken = claimToken;
+        this.lockedBy = lockedBy;
+        this.lockedUntil = lockedUntil;
+        this.attemptCount = (attemptCount == null ? 0 : attemptCount) + 1;
+        this.publishedAt = null;
+        this.failedAt = null;
+    }
+
+    /** Returns an expired publishing lease to the durable pending state. */
+    public void recoverExpired(Instant now) {
+        if (status != OrderNotificationOutboxStatus.PUBLISHING) {
+            throw new IllegalStateException("only publishing notification can be recovered");
+        }
+        if (now == null || lockedUntil == null || lockedUntil.isAfter(now)) {
+            throw new IllegalStateException("notification lease has not expired");
+        }
+        status = OrderNotificationOutboxStatus.PENDING;
+        claimToken = null;
+        lockedBy = null;
+        lockedUntil = null;
+        nextAttemptAt = now;
+        publishedAt = null;
+        failedAt = null;
+    }
+
+    public boolean isClaimedBy(UUID token) {
+        return status == OrderNotificationOutboxStatus.PUBLISHING
+                && token != null && token.equals(claimToken);
+    }
+
+    public void markPublished(UUID token, Instant now) {
+        requireCurrentClaim(token);
+        publishedAt = Objects.requireNonNull(now, "publishedAt");
+        claimToken = null;
+        lockedBy = null;
+        lockedUntil = null;
+        failedAt = null;
+        lastErrorCode = null;
+        status = OrderNotificationOutboxStatus.PUBLISHED;
+    }
+
+    public void releaseForRetry(UUID token, Instant retryAt, String errorCode) {
+        requireCurrentClaim(token);
+        if (retryAt == null) {
+            throw new IllegalArgumentException("retryAt is required");
+        }
+        status = OrderNotificationOutboxStatus.PENDING;
+        claimToken = null;
+        lockedBy = null;
+        lockedUntil = null;
+        nextAttemptAt = retryAt;
+        lastErrorCode = errorCode;
+        publishedAt = null;
+        failedAt = null;
+    }
+
+    public void markFailed(UUID token, Instant failedAt, String errorCode) {
+        requireCurrentClaim(token);
+        this.failedAt = Objects.requireNonNull(failedAt, "failedAt");
+        claimToken = null;
+        lockedBy = null;
+        lockedUntil = null;
+        publishedAt = null;
+        lastErrorCode = errorCode;
+        status = OrderNotificationOutboxStatus.FAILED;
+    }
+
+    private void requireCurrentClaim(UUID token) {
+        if (!isClaimedBy(token)) {
+            throw new IllegalStateException("notification claim is stale");
+        }
     }
 
     @PrePersist

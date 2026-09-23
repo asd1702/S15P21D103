@@ -22,6 +22,8 @@ public class SseController {
 
     @GetMapping(value = "/subscribe", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> subscribe(Authentication authentication) {
+        // SSE has no replay buffer; clients should fetch each active order snapshot
+        // after reconnect to recover any event published while disconnected.
         Long userId = Long.parseLong(authentication.getName());
         SseEmitter emitter = sseEmitterRegistry.subscribe(userId);
 
