@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import BottomNav from "./components/BottomNav/BottomNav";
 import ToastProvider from "./components/Toast/ToastProvider";
+import { useKeyboardOpen } from "./hooks/useKeyboardOpen";
 import { useVisualViewport } from "./hooks/useVisualViewport";
 
 /**
@@ -24,13 +25,27 @@ export default function MobileShell({ children }: { children: ReactNode }) {
   const showTabs = isMobile && TABBED_ROUTES.some((route) => pathname.startsWith(route));
 
   useVisualViewport();
+  const keyboardOpen = useKeyboardOpen();
 
-  // 탭바가 깔린 화면에서는 본문이 그만큼 아래를 비워야 마지막 줄이 가려지지 않는다.
+  /*
+   * 탭바가 깔린 화면에서는 본문이 그만큼 아래를 비워야 마지막 줄이 가려지지 않는다.
+   *
+   * 키보드가 열리면 탭바를 숨기므로 그 공간도 함께 접는다. 접지 않으면 채팅
+   * 입력창이 (사라진) 탭바 높이만큼 키보드 위에 떠서 사이가 비어 보인다.
+   * 숨김 자체는 <html data-keyboard> 를 보고 탭바 CSS 가 처리한다.
+   */
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--tabbar-space", showTabs ? "var(--bottom-nav-space)" : "0px");
-    return () => root.style.setProperty("--tabbar-space", "0px");
-  }, [showTabs]);
+    root.dataset.keyboard = keyboardOpen ? "open" : "closed";
+    root.style.setProperty(
+      "--tabbar-space",
+      showTabs && !keyboardOpen ? "var(--bottom-nav-space)" : "0px",
+    );
+    return () => {
+      root.style.setProperty("--tabbar-space", "0px");
+      delete root.dataset.keyboard;
+    };
+  }, [showTabs, keyboardOpen]);
 
   return (
     <ToastProvider>
