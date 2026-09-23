@@ -43,7 +43,7 @@ public interface KisOrderClient {
 
         public enum Status {
             SUBMITTED,
-            REJECTED,
+            BROKER_REJECTED,
             UNKNOWN
         }
 
@@ -51,8 +51,8 @@ public interface KisOrderClient {
             return new KisOrderResult(Status.SUBMITTED, externalOrderId, null);
         }
 
-        public static KisOrderResult rejected(String failureCode) {
-            return new KisOrderResult(Status.REJECTED, null, failureCode);
+        public static KisOrderResult brokerRejected(String failureCode) {
+            return new KisOrderResult(Status.BROKER_REJECTED, null, failureCode);
         }
 
         public static KisOrderResult unknown(String failureCode) {

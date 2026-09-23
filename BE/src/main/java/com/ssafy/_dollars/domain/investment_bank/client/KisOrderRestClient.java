@@ -2,6 +2,8 @@ package com.ssafy._dollars.domain.investment_bank.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
@@ -29,11 +32,16 @@ public class KisOrderRestClient implements KisOrderClient {
 
     private static final String DEMO_BASE_URL = "https://openapivts.koreainvestment.com:29443";
     private static final String ORDER_PATH = "/uapi/domestic-stock/v1/trading/order-cash";
-    private static final String REAL_BUY_TR_ID = "TTTC0802U";
-    private static final String REAL_SELL_TR_ID = "TTTC0801U";
-    private static final String DEMO_BUY_TR_ID = "VTTC0802U";
-    private static final String DEMO_SELL_TR_ID = "VTTC0801U";
+    private static final String REAL_BUY_TR_ID = "TTTC0012U";
+    private static final String REAL_SELL_TR_ID = "TTTC0011U";
+    private static final String DEMO_BUY_TR_ID = "VTTC0012U";
+    private static final String DEMO_SELL_TR_ID = "VTTC0011U";
+    private static final String KRX_EXCHANGE_ID = "KRX";
     private static final List<String> AMBIGUOUS_CODES = List.of("EGW00201", "EGW00133", "EGW00123");
+    // APBK0013 is the only order-business rejection code already established by this adapter's tests.
+    // New codes must be added only after their KIS semantics are verified.
+    private static final List<String> DEFINITIVE_ORDER_REJECTION_CODES = List.of("APBK0013");
+    private static final ObjectMapper DIAGNOSTIC_OBJECT_MAPPER = new ObjectMapper();
 
     private final Map<String, KisEnvironment> environments;
 
@@ -73,7 +81,8 @@ public class KisOrderRestClient implements KisOrderClient {
     public KisOrderResult placeOrder(KisOrderRequest request) {
         KisEnvironment environment = environments.get(request.tradingEnvironment());
         if (environment == null) {
-            return KisOrderResult.rejected("INVALID_ENVIRONMENT");
+            // Dispatch was already authorized by the caller; fail closed as ambiguous.
+            return KisOrderResult.unknown("KIS_ORDER_INVALID_ENVIRONMENT");
         }
 
         String transactionId = request.side() == OrderSide.BUY
@@ -81,8 +90,9 @@ public class KisOrderRestClient implements KisOrderClient {
                 : environment.sellTransactionId();
         long startedAt = System.nanoTime();
         KisOrderResponse response;
+        int httpStatus;
         try {
-            response = environment.client().post()
+            ResponseEntity<KisOrderResponse> responseEntity = environment.client().post()
                     .uri(ORDER_PATH)
                     .contentType(MediaType.APPLICATION_JSON)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + request.accessToken())
@@ -96,48 +106,73 @@ public class KisOrderRestClient implements KisOrderClient {
                             "PDNO", request.symbol(),
                             "ORD_DVSN", orderDivision(request.orderType()),
                             "ORD_QTY", String.valueOf(request.quantity()),
-                            "ORD_UNPR", orderUnitPrice(request)
+                            "ORD_UNPR", orderUnitPrice(request),
+                            "EXCG_ID_DVSN_CD", KRX_EXCHANGE_ID,
+                            "SLL_TYPE", "",
+                            "CNDT_PRIC", ""
                     ))
                     .retrieve()
-                    .body(KisOrderResponse.class);
+                    .toEntity(KisOrderResponse.class);
+            response = responseEntity.getBody();
+            httpStatus = responseEntity.getStatusCode().value();
         } catch (HttpStatusCodeException exception) {
             String body = exception.getResponseBodyAsString();
+            KisDiagnosticMetadata metadata = diagnosticMetadata(body);
+            int status = exception.getStatusCode().value();
             if (containsAmbiguousCode(body) || exception.getStatusCode().value() == HttpStatus.REQUEST_TIMEOUT.value()
-                    || exception.getStatusCode().value() == 401
-                    || exception.getStatusCode().value() == 429
+                    || status == 401
+                    || status == 429
                     || exception instanceof HttpServerErrorException) {
+                logDiagnostic(startedAt, status, metadata, exception, "UNKNOWN");
                 logFailure(startedAt, "UNKNOWN");
                 return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
             }
             if (exception instanceof HttpClientErrorException) {
-                logFailure(startedAt, "REJECTED");
-                return KisOrderResult.rejected("KIS_ORDER_REJECTED");
+                String rejectionCode = status == HttpStatus.BAD_REQUEST.value()
+                        ? definitiveBusinessRejectionCode(body)
+                        : null;
+                if (rejectionCode != null) {
+                    logDiagnostic(startedAt, status, metadata, exception, "REJECTED");
+                    logFailure(startedAt, "REJECTED");
+                    return KisOrderResult.brokerRejected(rejectionCode);
+                }
+                logDiagnostic(startedAt, status, metadata, exception, "UNKNOWN");
+                logFailure(startedAt, "UNKNOWN");
+                return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
             }
+            logDiagnostic(startedAt, exception.getStatusCode().value(), metadata, exception, "UNKNOWN");
             logFailure(startedAt, "UNKNOWN");
             return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
         } catch (RestClientException exception) {
+            logDiagnostic(startedAt, null, KisDiagnosticMetadata.empty(), exception, "UNKNOWN");
             logFailure(startedAt, "UNKNOWN");
             return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
         }
 
         if (response == null) {
+            logDiagnostic(startedAt, httpStatus, KisDiagnosticMetadata.empty(), null, "UNKNOWN");
             logFailure(startedAt, "UNKNOWN");
             return KisOrderResult.unknown("KIS_ORDER_EMPTY_RESPONSE");
         }
         if (!"0".equals(response.returnCode())) {
-            if (containsAmbiguousCode(response.messageCode())) {
-                logFailure(startedAt, "UNKNOWN");
-                return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
+            String rejectionCode = definitiveBusinessRejectionCode(response);
+            if (rejectionCode != null) {
+                logDiagnostic(startedAt, httpStatus, diagnosticMetadata(response), null, "REJECTED");
+                logFailure(startedAt, "REJECTED");
+                return KisOrderResult.brokerRejected(rejectionCode);
             }
-            logFailure(startedAt, "REJECTED");
-            return KisOrderResult.rejected(safeFailureCode(response.messageCode(), "KIS_ORDER_REJECTED"));
+            logDiagnostic(startedAt, httpStatus, diagnosticMetadata(response), null, "UNKNOWN");
+            logFailure(startedAt, "UNKNOWN");
+            return KisOrderResult.unknown("KIS_ORDER_AMBIGUOUS");
         }
 
         String externalOrderId = response.output() == null ? null : response.output().orderNumber();
         if (externalOrderId == null || externalOrderId.isBlank()) {
+            logDiagnostic(startedAt, httpStatus, diagnosticMetadata(response), null, "UNKNOWN");
             logFailure(startedAt, "UNKNOWN");
             return KisOrderResult.unknown("KIS_ORDER_MISSING_ORDER_ID");
         }
+        logDiagnostic(startedAt, httpStatus, diagnosticMetadata(response), null, "SUBMITTED");
         logSuccess(startedAt);
         return KisOrderResult.submitted(externalOrderId);
     }
@@ -154,11 +189,75 @@ public class KisOrderRestClient implements KisOrderClient {
         return value != null && AMBIGUOUS_CODES.stream().anyMatch(value::contains);
     }
 
-    private static String safeFailureCode(String value, String fallback) {
-        if (value == null || value.isBlank()) {
-            return fallback;
+    private static String definitiveBusinessRejectionCode(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return null;
         }
-        return value.matches("[A-Za-z0-9_-]{1,64}") ? value : fallback;
+        try {
+            return definitiveBusinessRejectionCode(
+                    DIAGNOSTIC_OBJECT_MAPPER.readValue(responseBody, KisOrderResponse.class));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String definitiveBusinessRejectionCode(KisOrderResponse response) {
+        if (response == null || !"1".equals(response.returnCode())) {
+            return null;
+        }
+        String messageCode = safeDiagnosticCode(response.messageCode());
+        if (messageCode == null
+                || containsAmbiguousCode(messageCode)
+                || !DEFINITIVE_ORDER_REJECTION_CODES.contains(messageCode)) {
+            return null;
+        }
+        return messageCode;
+    }
+
+    private void logDiagnostic(
+            long startedAt,
+            Integer httpStatus,
+            KisDiagnosticMetadata metadata,
+            Throwable exception,
+            String result
+    ) {
+        log.atDebug()
+                .addKeyValue("event", "external_api_debug")
+                .addKeyValue("target", "KIS")
+                .addKeyValue("operation", "ORDER_CASH")
+                .addKeyValue("httpStatus", httpStatus)
+                .addKeyValue("rtCd", metadata.returnCode())
+                .addKeyValue("msgCd", metadata.messageCode())
+                .addKeyValue("exceptionType", exception == null ? null : exception.getClass().getSimpleName())
+                .addKeyValue("result", result)
+                .addKeyValue("elapsedMs", elapsedMs(startedAt))
+                .log("KIS order request diagnostic");
+    }
+
+    private static KisDiagnosticMetadata diagnosticMetadata(KisOrderResponse response) {
+        return new KisDiagnosticMetadata(
+                safeDiagnosticCode(response.returnCode()),
+                safeDiagnosticCode(response.messageCode())
+        );
+    }
+
+    private static KisDiagnosticMetadata diagnosticMetadata(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return KisDiagnosticMetadata.empty();
+        }
+        try {
+            JsonNode root = DIAGNOSTIC_OBJECT_MAPPER.readTree(responseBody);
+            return new KisDiagnosticMetadata(
+                    safeDiagnosticCode(root.path("rt_cd").asText(null)),
+                    safeDiagnosticCode(root.path("msg_cd").asText(null))
+            );
+        } catch (Exception ignored) {
+            return KisDiagnosticMetadata.empty();
+        }
+    }
+
+    private static String safeDiagnosticCode(String value) {
+        return value != null && value.matches("[A-Za-z0-9_-]{1,64}") ? value : null;
     }
 
     private void logSuccess(long startedAt) {
@@ -203,6 +302,13 @@ public class KisOrderRestClient implements KisOrderClient {
     }
 
     private record KisEnvironment(RestClient client, String buyTransactionId, String sellTransactionId) {
+    }
+
+    private record KisDiagnosticMetadata(String returnCode, String messageCode) {
+
+        private static KisDiagnosticMetadata empty() {
+            return new KisDiagnosticMetadata(null, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

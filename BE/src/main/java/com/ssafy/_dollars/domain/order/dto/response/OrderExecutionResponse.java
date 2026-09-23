@@ -15,9 +15,17 @@ public record OrderExecutionResponse(
         return new OrderExecutionResponse(
                 execution.getApprovalId(),
                 execution.getExecutionId(),
-                execution.getStatus(),
+                apiStatus(execution.getStatus()),
                 execution.getExternalOrderId(),
                 execution.getFailureCode()
         );
+    }
+
+    private static OrderExecutionStatus apiStatus(OrderExecutionStatus status) {
+        // Keep the existing FE contract while the database/domain retain precise failure sources.
+        return switch (status) {
+            case PRECONDITION_FAILED, BROKER_REJECTED -> OrderExecutionStatus.REJECTED;
+            default -> status;
+        };
     }
 }

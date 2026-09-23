@@ -76,6 +76,26 @@ ib:
   kis:
     connect-timeout: ${KIS_CONNECT_TIMEOUT:3s}
     read-timeout: ${KIS_READ_TIMEOUT:10s}
+    order-reconciliation:
+      lease-duration: ${KIS_ORDER_RECONCILIATION_LEASE_DURATION:2m}
+      retry-base-delay: ${KIS_ORDER_RECONCILIATION_RETRY_BASE_DELAY:2s}
+      retry-max-delay: ${KIS_ORDER_RECONCILIATION_RETRY_MAX_DELAY:1m}
+      rate-limit-delay: ${KIS_ORDER_RECONCILIATION_RATE_LIMIT_DELAY:30s}
+      not-found-delay: ${KIS_ORDER_RECONCILIATION_NOT_FOUND_DELAY:2s}
+      settle-probe-delay: ${KIS_ORDER_RECONCILIATION_SETTLE_PROBE_DELAY:2s}
+      settle-probe-max-count: ${KIS_ORDER_RECONCILIATION_SETTLE_PROBE_MAX_COUNT:2}
+      final-probe-delay: ${KIS_ORDER_RECONCILIATION_FINAL_PROBE_DELAY:5s}
+      scheduler:
+        enabled: ${ORDER_RECONCILIATION_SCHEDULER_ENABLED:true}
+        poll-delay: ${ORDER_RECONCILIATION_POLL_DELAY:1s}
+        poll-initial-delay: ${ORDER_RECONCILIATION_POLL_INITIAL_DELAY:5s}
+        lease-recovery-delay: ${ORDER_RECONCILIATION_LEASE_RECOVERY_DELAY:10s}
+        lease-recovery-initial-delay: ${ORDER_RECONCILIATION_LEASE_RECOVERY_INITIAL_DELAY:10s}
+        repair-delay: ${ORDER_RECONCILIATION_REPAIR_DELAY:30s}
+        repair-initial-delay: ${ORDER_RECONCILIATION_REPAIR_INITIAL_DELAY:15s}
+        max-claims-per-tick: ${ORDER_RECONCILIATION_MAX_CLAIMS_PER_TICK:1}
+        lease-recovery-batch-size: ${ORDER_RECONCILIATION_LEASE_RECOVERY_BATCH_SIZE:50}
+        repair-batch-size: ${ORDER_RECONCILIATION_REPAIR_BATCH_SIZE:50}
 
 account:
   coordination:

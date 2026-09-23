@@ -44,7 +44,9 @@ def make_approval() -> OrderApproval:
     ("route", "expected"),
     [
         ("order", "order_guardrail"),
-        ("general", "general_agent"),
+        ("general", "general_reply"),
+        ("finance_education", "finance_education_agent"),
+        ("unsupported", "unsupported_reply"),
         ("portfolio", "portfolio_guardrail"),
         ("stock_analysis", "stock_analysis_intent"),
     ],

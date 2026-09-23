@@ -11,9 +11,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from mcp.types import CallToolResult, TextContent
 from mcp.types import Tool as MCPTool
 
+from app.config import get_settings
 from app.graph.builder import build_graph
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.nodes.portfolio_narrative import create_portfolio_narrative_node
+from app.graph.nodes.scope import GENERAL_REPLY, THANKS_REPLY, UNSUPPORTED_REPLY
 from app.graph.state import (
     OrderIntent,
     PortfolioIntent,
@@ -41,6 +43,14 @@ class FakeLLM:
 
 async def general_router(state):
     return {"route": "general"}
+
+
+async def finance_education_router(state):
+    return {"route": "finance_education"}
+
+
+async def unsupported_router(state):
+    return {"route": "unsupported"}
 
 
 async def stock_router(state):
@@ -79,7 +89,9 @@ def test_graph_compiles_with_feature_nodes():
 
     assert {
         "router",
-        "general_agent",
+        "general_reply",
+        "finance_education_agent",
+        "unsupported_reply",
         "order_agent",
         "order_guardrail",
         "order_guardrail_reply",
@@ -113,9 +125,11 @@ def test_graph_compiles_with_feature_nodes():
     assert "stock_analysis_tools" not in nodes
 
 
-async def test_general_graph_appends_response(monkeypatch):
-    fake = FakeLLM()
-    monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
+async def test_general_graph_replies_without_llm(monkeypatch):
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("일반 안내에서 LLM을 호출하면 안 됩니다.")
+
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", fail_if_called)
 
     graph = build_graph(router=general_router)
     result = await graph.ainvoke(
@@ -123,9 +137,62 @@ async def test_general_graph_appends_response(monkeypatch):
         context=request_context(),
     )
 
-    assert result["messages"][-1].text == "pong"
-    assert result["iteration"] == 1
+    assert result["messages"][-1].text == GENERAL_REPLY
+    assert result["iteration"] == 0
     assert result["route"] == "general"
+
+
+async def test_general_thanks_uses_a_deterministic_reply():
+    graph = build_graph(router=general_router)
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="고마워!")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == THANKS_REPLY
+    assert result["route"] == "general"
+
+
+async def test_unsupported_graph_replies_without_llm_or_tool(monkeypatch):
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("서비스 범위 밖 요청에서 LLM을 호출하면 안 됩니다.")
+
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", fail_if_called)
+    graph = build_graph(router=unsupported_router)
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="BFS를 파이썬으로 알려줘")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert result["messages"][-1].text == UNSUPPORTED_REPLY
+    assert result["iteration"] == 0
+    assert result["route"] == "unsupported"
+    assert result.get("approval") is None
+    assert not any(
+        isinstance(message, (AIMessage, ToolMessage)) and getattr(message, "tool_calls", ())
+        for message in result["messages"]
+    )
+
+
+async def test_finance_education_uses_utility_model_and_natural_language_history(monkeypatch):
+    fake = FakeLLM([AIMessage(content="PER은 주가수익비율입니다.")])
+    requested_models: list[str | None] = []
+
+    def fake_get_llm(model=None):
+        requested_models.append(model)
+        return fake
+
+    monkeypatch.setattr("app.graph.nodes.agent.get_llm", fake_get_llm)
+    graph = build_graph(router=finance_education_router)
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="PER이 뭐야?")], "iteration": 0},
+        context=request_context(),
+    )
+
+    assert requested_models == [get_settings().llm_model_utility]
+    assert result["messages"][-1].text == "PER은 주가수익비율입니다."
+    assert result["route"] == "finance_education"
     assert fake.calls[0][0].type == "system"
 
 
@@ -418,10 +485,10 @@ async def test_portfolio_graph_calls_intent_tool_once_without_agent_llm(
     assert_tool_calls_are_answered(result["messages"])
 
 
-async def test_portfolio_turns_keep_history_valid_for_next_llm_call(monkeypatch):
-    fake = FakeLLM([AIMessage(content="무엇을 더 도와드릴까요?")])
+async def test_portfolio_turns_send_only_natural_history_to_education_llm(monkeypatch):
+    fake = FakeLLM([AIMessage(content="PER은 주가수익비율입니다.")])
     monkeypatch.setattr("app.graph.nodes.agent.get_llm", lambda *a, **kw: fake)
-    routes = iter(["portfolio", "portfolio", "general"])
+    routes = iter(["portfolio", "portfolio", "finance_education"])
     intents = iter(
         [
             PortfolioIntent(kind="BALANCE", origin_utterance="잔고 알려줘"),
@@ -445,7 +512,7 @@ async def test_portfolio_turns_keep_history_valid_for_next_llm_call(monkeypatch)
     config = {"configurable": {"thread_id": "portfolio-thread"}}
 
     replies = []
-    for utterance in ("잔고 알려줘", "분석도 해줘", "고마워"):
+    for utterance in ("잔고 알려줘", "분석도 해줘", "PER이 뭐야?"):
         result = await graph.ainvoke(
             {"messages": [HumanMessage(content=utterance)], "iteration": 0},
             config=config,
@@ -456,18 +523,12 @@ async def test_portfolio_turns_keep_history_valid_for_next_llm_call(monkeypatch)
     assert calls == ["get_account_balance", "analyze_portfolio"]
     assert "예수금: 1,000,000원" in replies[0]
     assert "현금 비중 20.0%" in replies[1]
-    assert replies[2] == "무엇을 더 도와드릴까요?"
-    # 이후 턴의 agent LLM이 받는 대화 기록이 메시지 순서 제약을 지켜야 한다.
-    [general_input] = fake.calls
-    history = general_input[1:]
-    assert_tool_calls_are_answered(history)
-    call_ids = [
-        call["id"]
-        for message in history
-        if isinstance(message, AIMessage)
-        for call in message.tool_calls
-    ]
-    assert len(set(call_ids)) == 2
+    assert replies[2] == "PER은 주가수익비율입니다."
+    # 교육 모델에는 계좌 Tool 호출/결과를 보내지 않고 자연어 대화만 전달한다.
+    [education_input] = fake.calls
+    history = education_input[1:]
+    assert [message.type for message in history] == ["human", "ai", "human", "ai", "human"]
+    assert not any(isinstance(message, ToolMessage) for message in history)
 
 
 async def test_unknown_portfolio_intent_stops_before_account_tool(monkeypatch):
