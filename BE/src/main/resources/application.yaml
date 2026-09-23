@@ -64,14 +64,6 @@ jwt:
   access-exp-ms: 1800000
   refresh-exp-ms: 1209600000
 
-order:
-  fill-tracking:
-    enabled: ${ORDER_FILL_TRACKING_ENABLED:false}
-    fixed-delay-ms: ${ORDER_FILL_TRACKING_DELAY_MS:5000}
-    batch-size: ${ORDER_FILL_TRACKING_BATCH_SIZE:20}
-    recheck-interval: ${ORDER_FILL_TRACKING_RECHECK_INTERVAL:10s}
-    lookback: ${ORDER_FILL_TRACKING_LOOKBACK:3d}
-
 ib:
   kis:
     connect-timeout: ${KIS_CONNECT_TIMEOUT:3s}

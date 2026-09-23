@@ -3,6 +3,7 @@ package com.ssafy._dollars.domain.order.service;
 import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
 import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
 import com.ssafy._dollars.domain.order.entity.ApprovalStatus;
+import com.ssafy._dollars.domain.order.entity.Order;
 import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
@@ -10,6 +11,7 @@ import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
 import com.ssafy._dollars.domain.order.entity.OrderExecution;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
 import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
+import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -43,23 +45,27 @@ public class OrderApprovalService {
 
     private final OrderApprovalRepository orderApprovalRepository;
     private final OrderExecutionRepository orderExecutionRepository;
+    private final OrderRepository orderRepository;
     private final Clock clock;
 
     public OrderApprovalService(
             OrderApprovalRepository orderApprovalRepository,
-            OrderExecutionRepository orderExecutionRepository
+            OrderExecutionRepository orderExecutionRepository,
+            OrderRepository orderRepository
     ) {
-        this(orderApprovalRepository, orderExecutionRepository, Clock.systemUTC());
+        this(orderApprovalRepository, orderExecutionRepository, orderRepository, Clock.systemUTC());
     }
 
     @Autowired
     public OrderApprovalService(
             OrderApprovalRepository orderApprovalRepository,
             OrderExecutionRepository orderExecutionRepository,
+            OrderRepository orderRepository,
             Clock clock
     ) {
         this.orderApprovalRepository = orderApprovalRepository;
         this.orderExecutionRepository = orderExecutionRepository;
+        this.orderRepository = orderRepository;
         this.clock = clock;
     }
 
@@ -155,12 +161,20 @@ public class OrderApprovalService {
                 : orderExecutionRepository.findByApprovalIdIn(
                         approvals.stream().map(OrderApproval::getApprovalId).toList()
                 ).stream().collect(Collectors.toMap(OrderExecution::getApprovalId, Function.identity()));
+        // 체결 상태는 대사가 orders 에 적어 둔 값을 쓴다.
+        Map<Long, Order> orders = approvals.isEmpty()
+                ? Map.of()
+                : orderRepository.findByOrderApprovalIdIn(
+                        approvals.stream().map(OrderApproval::getId).toList()
+                ).stream().collect(Collectors.toMap(Order::getOrderApprovalId, Function.identity()));
 
         return approvals.stream()
                 .collect(Collectors.toMap(
                         OrderApproval::getMessageId,
                         approval -> OrderApprovalResponse.of(
-                                approval, now, executions.get(approval.getApprovalId())),
+                                approval, now,
+                                executions.get(approval.getApprovalId()),
+                                orders.get(approval.getId())),
                         (first, second) -> second
                 ));
     }

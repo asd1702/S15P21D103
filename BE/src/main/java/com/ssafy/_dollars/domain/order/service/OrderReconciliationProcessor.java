@@ -1,6 +1,7 @@
 package com.ssafy._dollars.domain.order.service;
 
 import com.ssafy._dollars.domain.investment_bank.client.BrokerOrderInquiryResult;
+import com.ssafy._dollars.domain.order.notification.OrderCardNotificationService;
 import com.ssafy._dollars.domain.order.reconciliation.OrderReconciliationApplyResult;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -17,6 +18,7 @@ public class OrderReconciliationProcessor {
     private final OrderReconciliationReadService readService;
     private final OrderReconciliationApplyTransactionService applyService;
     private final OrderReconciliationFailureTransactionService failureService;
+    private final OrderCardNotificationService cardNotificationService;
     private final Clock clock;
 
     public OrderReconciliationProcessor(
@@ -24,12 +26,14 @@ public class OrderReconciliationProcessor {
             OrderReconciliationReadService readService,
             OrderReconciliationApplyTransactionService applyService,
             OrderReconciliationFailureTransactionService failureService,
+            OrderCardNotificationService cardNotificationService,
             Clock clock
     ) {
         this.contextService = contextService;
         this.readService = readService;
         this.applyService = applyService;
         this.failureService = failureService;
+        this.cardNotificationService = cardNotificationService;
         this.clock = clock;
     }
 
@@ -59,6 +63,10 @@ public class OrderReconciliationProcessor {
             }
             if (applied instanceof OrderReconciliationApplyResult.SuspendedUnsupported unsupported) {
                 return new ReconciliationProcessResult.Suspended(unsupported.orderId(), unsupported.code());
+            }
+            if (applied instanceof OrderReconciliationApplyResult.Applied change && change.userVisibleChange()) {
+                // 대사가 주문 상태를 바꿨을 때만 화면에 알린다. 트랜잭션이 끝난 뒤라 커밋된 값이 나간다.
+                cardNotificationService.notifyOrderChanged(change.orderId());
             }
             return new ReconciliationProcessResult.Applied(applied);
         }

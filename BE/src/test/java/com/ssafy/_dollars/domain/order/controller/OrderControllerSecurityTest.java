@@ -13,7 +13,7 @@ import com.ssafy._dollars.domain.auth.jwt.JwtProvider;
 import com.ssafy._dollars.domain.order.dto.response.OrderExecutionResponse;
 import com.ssafy._dollars.domain.order.service.OrderApprovalService;
 import com.ssafy._dollars.domain.order.service.OrderExecutionService;
-import com.ssafy._dollars.domain.order.service.OrderFillService;
+import com.ssafy._dollars.domain.order.service.OrderCardStatusService;
 import com.ssafy._dollars.domain.user.entity.Role;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -50,7 +50,7 @@ class OrderControllerSecurityTest {
     private OrderExecutionService orderExecutionService;
 
     @MockitoBean
-    private OrderFillService orderFillService;
+    private OrderCardStatusService orderCardStatusService;
 
     @Test
     void missingJwtReturns401WithoutCallingService() throws Exception {
@@ -157,7 +157,7 @@ class OrderControllerSecurityTest {
         mockMvc.perform(get("/api/v1/orders/approval-1/status"))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(orderFillService);
+        verifyNoInteractions(orderCardStatusService);
     }
 
     @Test
@@ -168,7 +168,7 @@ class OrderControllerSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
-        verify(orderFillService).refresh(eq(42L), eq("approval-1"));
+        verify(orderCardStatusService).read(eq(42L), eq("approval-1"));
         verifyNoInteractions(orderExecutionService);
     }
 

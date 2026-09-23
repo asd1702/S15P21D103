@@ -88,31 +88,6 @@ public class OrderHistoryService {
         return new OrderHistoryResponse(orders);
     }
 
-    /**
-     * 주문 한 건의 현재 체결 상태를 증권사에서 읽는다.
-     * 주문을 낸 계좌가 지금 연결된 계좌와 다르면 조회하지 않는다.
-     */
-    public Optional<KisDailyOrder> findOrder(
-            Long userId, Integer accountId, LocalDate orderDate, String orderNumber
-    ) {
-        Optional<Account> connected = accountRepository.findByUserId(userId)
-                .filter(account -> account.getAccountId().equals(accountId));
-        if (connected.isEmpty()) {
-            return Optional.empty();
-        }
-        Account account = connected.get();
-        return withKis(userId, account, (token, credentials) -> orderHistoryClient.findOrder(
-                account.getTradingEnvironment(),
-                token,
-                credentials.appKey(),
-                credentials.secretKey(),
-                credentials.accountNumber(),
-                account.getAccountProductCode(),
-                orderDate.format(KIS_DATE),
-                orderNumber
-        ));
-    }
-
     static OrderHistoryStatus statusOf(KisDailyOrder row) {
         if (row.canceled()) {
             return OrderHistoryStatus.CANCELLED;

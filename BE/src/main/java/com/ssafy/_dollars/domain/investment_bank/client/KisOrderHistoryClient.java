@@ -187,7 +187,7 @@ public class KisOrderHistoryClient {
                             .queryParam("INQR_DVSN_3", "00")
                             .queryParam("PDNO", "")
                             .queryParam("ORD_GNO_BRNO", "")
-                            .queryParam("ODNO", orderNumber)
+                            .queryParam("ODNO", "")
                             .queryParam("INQR_DVSN_1", "")
                             .queryParam("EXCG_ID_DVSN_CD", "KRX")
                             .queryParam("CTX_AREA_FK100", fk)
