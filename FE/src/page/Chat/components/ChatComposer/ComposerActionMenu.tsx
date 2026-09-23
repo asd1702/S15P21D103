@@ -103,6 +103,8 @@ export default function ComposerActionMenu({
   const [holdingsError, setHoldingsError] = useState("");
   /** 목록을 마지막으로 받아 온 시각. 언제 기준인지 알려 주려고 들고 있는다. */
   const [holdingsLoadedAt, setHoldingsLoadedAt] = useState<Date | null>(null);
+  /** 주문에 쓸 수 있는 현금. 매수 금액이 이보다 크면 증권사가 거절한다. */
+  const [orderableCash, setOrderableCash] = useState<number | null>(null);
   const [holdingIntent, setHoldingIntent] = useState<HoldingIntent>("STATUS");
   const [orderStock, setOrderStock] = useState("");
   const [side, setSide] = useState<OrderSide>("BUY");
@@ -189,6 +191,7 @@ export default function ComposerActionMenu({
     try {
       const balance = await getAccountBalance();
       setHoldings(balance.positions);
+      setOrderableCash(balance.summary.cash);
       setHoldingsLoadedAt(new Date());
       setHoldingsState("ready");
     } catch (caught) {
@@ -238,6 +241,7 @@ export default function ComposerActionMenu({
   const openOrderWith = (holding: BalancePosition) => {
     setOrderStock(holding.name);
     setQuantity("1");
+    setPrice("");
     setError("");
     setView("order");
   };
@@ -336,12 +340,42 @@ export default function ComposerActionMenu({
       ? parsedQuantity * parsedPrice
       : null;
 
-  // 매도는 보유 수량을 알아야 확인해 줄 수 있다. 고른 순간 한 번 받아 둔다.
+  /**
+   * 매수 금액이 주문 가능 금액을 넘는지.
+   *
+   * <p>지정가만 본다. 시장가는 체결가를 몰라 금액을 정할 수 없다.</p>
+   */
+  const exceedsCash =
+    side === "BUY" &&
+    limitAmount !== null &&
+    orderableCash !== null &&
+    limitAmount > orderableCash;
+
   const chooseSide = (next: OrderSide) => {
     setSide(next);
     setError("");
-    if (next === "SELL" && (holdingsState === "idle" || holdingsState === "error")) {
+  };
+
+  /**
+   * 주문 화면을 연다.
+   *
+   * <p>계좌를 한 번 확인해 둔다. 매수는 주문 가능 금액을, 매도는 보유 수량을
+   * 알아야 거절될 주문을 미리 알려 줄 수 있다.</p>
+   */
+  const openOrderView = () => {
+    setView("order");
+    setError("");
+    if (holdingsState === "idle" || holdingsState === "error") {
       void loadHoldings();
+    }
+  };
+
+  /** 지정가로 바꾸면 아는 현재가를 채워 둔다. 시세를 찾으러 나가지 않아도 되게 한다. */
+  const chooseOrderType = (next: OrderType) => {
+    setOrderType(next);
+    setError("");
+    if (next === "LIMIT" && price.trim() === "" && matchedHolding !== null) {
+      setPrice(String(matchedHolding.currentPrice));
     }
   };
 
@@ -411,7 +445,7 @@ export default function ComposerActionMenu({
                     <small>현재 대화에서 살펴볼 종목을 골라요</small>
                   </span>
                 </button>
-                <button type="button" onClick={() => setView("order")}>
+                <button type="button" onClick={openOrderView}>
                   <span className={style.actionCopy}>
                     <strong>주문 요청 만들기</strong>
                     <small>매수·매도 조건을 빠짐없이 작성해요</small>
@@ -607,10 +641,7 @@ export default function ComposerActionMenu({
                   <span>주문 유형</span>
                   <select
                     value={orderType}
-                    onChange={(event) => {
-                      setOrderType(event.target.value as OrderType);
-                      setError("");
-                    }}
+                    onChange={(event) => chooseOrderType(event.target.value as OrderType)}
                   >
                     <option value="MARKET">시장가</option>
                     <option value="LIMIT">지정가</option>
@@ -646,11 +677,20 @@ export default function ComposerActionMenu({
                 </p>
               )}
 
-              {side === "SELL" && matchedHolding !== null && (
+              {matchedHolding !== null && (
                 <p className={style.amountNote}>
                   <small>
-                    보유 {matchedHolding.qty.toLocaleString("ko-KR")}주 · 평균{" "}
-                    {matchedHolding.avgPrice.toLocaleString("ko-KR")}원
+                    현재가 {matchedHolding.currentPrice.toLocaleString("ko-KR")}원
+                    {side === "SELL" &&
+                      ` · 보유 ${matchedHolding.qty.toLocaleString("ko-KR")}주 · 평균 ${matchedHolding.avgPrice.toLocaleString("ko-KR")}원`}
+                  </small>
+                </p>
+              )}
+
+              {side === "BUY" && orderableCash !== null && (
+                <p className={style.amountNote}>
+                  <small>
+                    주문 가능 금액 {orderableCash.toLocaleString("ko-KR")}원
                   </small>
                 </p>
               )}
@@ -665,6 +705,12 @@ export default function ComposerActionMenu({
                 <p className={style.amountNote}>
                   주문금액 {limitAmount.toLocaleString("ko-KR")}원
                   <small>수량 × 주문 가격이에요. 수수료는 포함하지 않아요.</small>
+                </p>
+              )}
+
+              {exceedsCash && (
+                <p className={style.warnNote}>
+                  주문 가능 금액보다 커서 주문이 거절될 수 있어요.
                 </p>
               )}
 
