@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./layout/Layout";
 import MobileShell from "./mobile/MobileShell";
+import NotificationCenter from "./components/Notifications/NotificationCenter";
 import RedirectIfAuthenticated from "./components/RedirectIfAuthenticated/RedirectIfAuthenticated";
 import RequireAuth from "./components/RequireAuth/RequireAuth";
 import { useAuthStorageSync } from "./hooks/useAuthStorageSync";
@@ -62,6 +63,8 @@ function App() {
 
   return (
     <MobileShell>
+      {/* 어느 화면에서나 같은 자리에 있어야 해서 라우트 밖에 둔다. */}
+      <NotificationCenter />
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
