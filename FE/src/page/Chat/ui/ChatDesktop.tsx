@@ -11,6 +11,7 @@ import ChatRoomMenu from "../components/ChatRoomMenu/ChatRoomMenu";
 import DeleteChatDialog from "../components/DeleteChatDialog/DeleteChatDialog";
 import ChatSidebar from "../components/ChatSidebar/ChatSidebar";
 import { MESSAGE_MAX_LENGTH, type ChatRoom } from "../api/chatApi";
+import { useActiveChatId } from "../hooks/useActiveChatId";
 import { useChatMessages } from "../hooks/useChatMessages";
 import { useChatRooms } from "../hooks/useChatRooms";
 import { useConversationScroll } from "../hooks/useConversationScroll";
@@ -60,7 +61,8 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(
     () => !window.matchMedia("(max-width: 768px)").matches,
   );
-  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  // URL(/chat/:chatId) 이 진실이다. state 로 두면 새로고침에 방이 날아간다.
+  const [activeChatId, setActiveChatId] = useActiveChatId();
   const [glowRound, setGlowRound] = useState(0);
   const [draft, setDraft] = useState(() =>
     initialDraft.slice(0, MESSAGE_MAX_LENGTH),
@@ -219,7 +221,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
         setRenameError({ chatId: room.chatId, title });
       }
     },
-    [rename, removeRoom, updateRoomTitle],
+    [rename, removeRoom, updateRoomTitle, setActiveChatId],
   );
 
   const retryRename = useCallback(
@@ -255,7 +257,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     setEditing((current) => (current?.chatId === chatId ? null : current));
     setRenameError((current) => (current?.chatId === chatId ? null : current));
     setRoomToDelete(null);
-  }, [roomToDelete, deleteRoom, removeRoom]);
+  }, [roomToDelete, deleteRoom, removeRoom, setActiveChatId]);
 
   const closeDeleteDialog = useCallback(() => {
     setRoomToDelete(null);

@@ -76,6 +76,8 @@ function App() {
         <Route element={<RequireAuth />}>
           <Route path="/mypage" element={<MyPage />} />
           <Route path="/chat" element={<Chat />} />
+          {/* 보고 있는 방을 URL 에 둔다 — 새로고침해도 그 방에 남는다. */}
+          <Route path="/chat/:chatId" element={<Chat />} />
           <Route path="/orders" element={<Orders />} />
         </Route>
 
