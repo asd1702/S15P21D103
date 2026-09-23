@@ -88,6 +88,8 @@ ib:
         max-claims-per-tick: ${ORDER_RECONCILIATION_MAX_CLAIMS_PER_TICK:1}
         lease-recovery-batch-size: ${ORDER_RECONCILIATION_LEASE_RECOVERY_BATCH_SIZE:50}
         repair-batch-size: ${ORDER_RECONCILIATION_REPAIR_BATCH_SIZE:50}
+    order-notification:
+      write-enabled: ${ORDER_NOTIFICATION_WRITE_ENABLED:false}
 
 account:
   coordination:

@@ -24,6 +24,7 @@ import com.ssafy._dollars.domain.order.repository.OrderReconciliationJobReposito
 import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -32,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.UUID;
 
@@ -54,7 +55,32 @@ public class OrderExecutionTransactionService {
     private final CredentialEncryptionKeyRegistry keyRegistry;
     private final KisCredentialCrypto crypto;
     private final Clock clock;
+    private final OrderNotificationTransactionWriter notificationWriter;
 
+    @Autowired
+    public OrderExecutionTransactionService(
+            OrderApprovalRepository orderApprovalRepository,
+            OrderExecutionRepository orderExecutionRepository,
+            OrderRepository orderRepository,
+            OrderReconciliationJobRepository reconciliationJobRepository,
+            AccountRepository accountRepository,
+            CredentialEncryptionKeyRegistry keyRegistry,
+            KisCredentialCrypto crypto,
+            Clock clock,
+            OrderNotificationTransactionWriter notificationWriter
+    ) {
+        this.orderApprovalRepository = orderApprovalRepository;
+        this.orderExecutionRepository = orderExecutionRepository;
+        this.orderRepository = orderRepository;
+        this.reconciliationJobRepository = reconciliationJobRepository;
+        this.accountRepository = accountRepository;
+        this.keyRegistry = keyRegistry;
+        this.crypto = crypto;
+        this.clock = clock;
+        this.notificationWriter = notificationWriter;
+    }
+
+    /** Compatibility constructor for focused unit tests that do not enable notifications. */
     public OrderExecutionTransactionService(
             OrderApprovalRepository orderApprovalRepository,
             OrderExecutionRepository orderExecutionRepository,
@@ -65,14 +91,8 @@ public class OrderExecutionTransactionService {
             KisCredentialCrypto crypto,
             Clock clock
     ) {
-        this.orderApprovalRepository = orderApprovalRepository;
-        this.orderExecutionRepository = orderExecutionRepository;
-        this.orderRepository = orderRepository;
-        this.reconciliationJobRepository = reconciliationJobRepository;
-        this.accountRepository = accountRepository;
-        this.keyRegistry = keyRegistry;
-        this.crypto = crypto;
-        this.clock = clock;
+        this(orderApprovalRepository, orderExecutionRepository, orderRepository,
+                reconciliationJobRepository, accountRepository, keyRegistry, crypto, clock, null);
     }
 
     @Transactional
@@ -90,7 +110,7 @@ public class OrderExecutionTransactionService {
         }
 
         Instant nowInstant = clock.instant();
-        LocalDateTime now = LocalDateTime.ofInstant(nowInstant, ZoneId.systemDefault());
+        LocalDateTime now = LocalDateTime.ofInstant(nowInstant, ZoneOffset.UTC);
         if (approval.isExpired(now)) {
             throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
         }
@@ -195,7 +215,9 @@ public class OrderExecutionTransactionService {
                 ? KisOrderClient.KisOrderResult.unknown("KIS_ORDER_EMPTY_RESULT")
                 : result;
         Instant now = clock.instant();
-        LocalDateTime legacySubmittedAt = LocalDateTime.ofInstant(now, ZoneId.systemDefault());
+        LocalDateTime legacySubmittedAt = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        OrderStatus previousStatus = order.getStatus();
+        long previousStateVersion = order.getStateVersion();
         switch (safeResult.status()) {
             case SUBMITTED -> {
                 if (!canResolveHttpSubmission(execution)) {
@@ -223,6 +245,7 @@ public class OrderExecutionTransactionService {
                 job.trigger(ReconciliationTriggerReason.HTTP_UNKNOWN, now);
             }
         }
+        writeNotifications(order, previousStatus, previousStateVersion, now);
         log.atInfo()
                 .addKeyValue("event", "order_execution_completed")
                 .addKeyValue("executionId", executionId)
@@ -311,6 +334,8 @@ public class OrderExecutionTransactionService {
         if (order == null) {
             return OrderExecutionResponse.from(execution);
         }
+        OrderStatus previousStatus = order.getStatus();
+        long previousStateVersion = order.getStateVersion();
         if (authorizationOutcomeAmbiguous && execution.getDispatchAuthorizedAt() != null) {
             if (execution.markDispatchAbortedBeforeExternalCall(failureCode, now)) {
                 order.markFailed(now);
@@ -320,7 +345,14 @@ public class OrderExecutionTransactionService {
                 order.markFailed(now);
             }
         }
+        writeNotifications(order, previousStatus, previousStateVersion, now);
         return OrderExecutionResponse.from(execution);
+    }
+
+    private void writeNotifications(Order order, OrderStatus previousStatus, long previousStateVersion, Instant now) {
+        if (notificationWriter != null) {
+            notificationWriter.write(order, previousStatus, previousStateVersion, now);
+        }
     }
 
     private static boolean canResolveHttpSubmission(OrderExecution execution) {

@@ -25,6 +25,9 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class OrderNotificationOutbox {
 
+    public static final String EVENT_TYPE_ORDER_STATE_CHANGED = "ORDER_STATE_CHANGED";
+    public static final short PAYLOAD_VERSION = 1;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "order_notification_outbox_id")
@@ -82,6 +85,35 @@ public class OrderNotificationOutbox {
 
     @Column(name = "failed_at")
     private Instant failedAt;
+
+    public static OrderNotificationOutbox pending(
+            UUID eventId,
+            Long orderId,
+            Long userId,
+            Long stateVersion,
+            String eventType,
+            short payloadVersion,
+            JsonNode payload,
+            Instant now
+    ) {
+        if (eventId == null || orderId == null || userId == null || stateVersion == null
+                || eventType == null || payload == null || now == null) {
+            throw new IllegalArgumentException("outbox event fields are required");
+        }
+        OrderNotificationOutbox outbox = new OrderNotificationOutbox();
+        outbox.eventId = eventId;
+        outbox.orderId = orderId;
+        outbox.userId = userId;
+        outbox.stateVersion = stateVersion;
+        outbox.eventType = eventType;
+        outbox.payloadVersion = payloadVersion;
+        outbox.payload = payload;
+        outbox.status = OrderNotificationOutboxStatus.PENDING;
+        outbox.attemptCount = 0;
+        outbox.nextAttemptAt = now;
+        outbox.createdAt = now;
+        return outbox;
+    }
 
     @PrePersist
     private void setPersistenceDefaults() {
