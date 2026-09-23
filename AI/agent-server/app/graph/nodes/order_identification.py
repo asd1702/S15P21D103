@@ -10,6 +10,7 @@ import logging
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.nodes.stock_search import (
     build_search_stock_call,
     render_candidate_choices,
@@ -126,7 +127,7 @@ def render_order_identification_reply(state: GraphState) -> str:
 
 async def order_identification_reply_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """종목이 확정되지 않은 주문을 Tool 호출 없이 안내로 종료한다."""
-    return {"messages": [AIMessage(content=render_order_identification_reply(state))]}
+    return {"messages": [fixed_reply(render_order_identification_reply(state))]}
 
 
 async def order_user_symbol_node(state: GraphState) -> dict:

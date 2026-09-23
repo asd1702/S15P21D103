@@ -10,6 +10,7 @@ from app.clients.llm import get_llm
 from app.config import get_settings
 from app.graph.nodes.news_error import NEWS_ERROR_REPLIES
 from app.graph.nodes.news_search import korea_today
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import GraphState, NewsIntent, NewsSlot
 from app.prompts.news import news_intent_prompt
 
@@ -122,7 +123,7 @@ async def news_guardrail_node(
 
 async def news_guardrail_reply_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """차단된 뉴스 요청에 검색을 실행하지 않고 안내한다."""
-    return {"messages": [AIMessage(content=render_news_guardrail_reply(state))]}
+    return {"messages": [fixed_reply(render_news_guardrail_reply(state))]}
 
 
 def create_news_guardrail_node(

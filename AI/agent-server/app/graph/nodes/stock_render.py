@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from langchain_core.messages import AIMessage
 
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.nodes.stock_error import STOCK_ANALYSIS_ERROR_REPLIES
 from app.graph.state import (
     GraphState,
@@ -389,4 +390,8 @@ async def stock_analysis_render_node(
     state: GraphState,
 ) -> dict[str, list[AIMessage]]:
     """LLM 재호출 없이 최종 종목 분석 응답을 메시지에 추가한다."""
-    return {"messages": [AIMessage(content=render_stock_analysis(state))]}
+    reply = render_stock_analysis(state)
+    # 정성 설명은 LLM이 썼으므로 최종 가드레일 판정을 받는다. 수치만 있으면 코드가 만든 답변이다.
+    if state.get("stock_analysis_narrative") is not None:
+        return {"messages": [AIMessage(content=reply)]}
+    return {"messages": [fixed_reply(reply)]}
