@@ -96,6 +96,12 @@ cnpg-deploy:
     - when: never
 
   resource_group: saddallar-db-migration
+
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/database-topology
+    deployment_tier: development
+
   allow_failure: false
 
   # Requested timeout only. The effective limit is the smaller of this, the
@@ -109,13 +115,15 @@ cnpg-deploy:
     CNPG_SEMANTIC_SECONDS: "300"
 
   before_script:
-    - apk add --no-cache bash python3 py3-yaml
+    - apk add --no-cache bash git python3 py3-yaml
     - command -v kubectl >/dev/null
     - command -v bash >/dev/null
     - command -v python3 >/dev/null
     - kubectl config use-context "$KUBE_CONTEXT"
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" cnpg-deploy
     - bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh"
 
   artifacts:

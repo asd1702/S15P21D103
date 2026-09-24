@@ -71,6 +71,11 @@ mcp-deploy:
 
   resource_group: runtime-deploy
 
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/mcp-server
+    deployment_tier: development
+
   variables:
     ECR_REPOSITORY: "4dollar/mcp-server"
 
@@ -95,6 +100,8 @@ mcp-deploy:
       allow_failure: false
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" mcp-deploy
     - |
       case "$RUNTIME_DEPLOY_MODE" in
         manual|auto)

@@ -71,12 +71,20 @@ kafka-deploy:
     KUBERNETES_SERVICE_ACCOUNT_OVERWRITE: kafka-deployer
 
   resource_group: infra-kafka-deploy
+
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: ci-infra/kafka
+    deployment_tier: development
+
   allow_failure: false
 
   before_script:
-    - apk add --no-cache bash
+    - apk add --no-cache bash git
     - command -v kubectl >/dev/null
     - command -v bash >/dev/null
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" kafka-deploy
     - bash "$CI_PROJECT_DIR/k3s/infra/kafka/scripts/deploy-kafka.sh"

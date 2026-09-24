@@ -105,6 +105,8 @@ Deploy preflight는 context/namespace, 필요한 최소 RBAC(runtime 검증용 J
 
 기한을 넘기면 교정 없이 실패하고 `cnpg-verify-report/` artifact에 진단 번들을 남긴다. 수렴에 실패한 경우에도 판정을 1회 실행해 리포트를 남긴다(성공으로 치지 않음). 로그는 collapsible section으로 나뉘고 마지막 줄은 `RESULT: preflight=…, apply=…, converge=…, semantic=…, replication_mode=…`이다. `replication_mode`는 runtime의 sync/async 모드가 목표와 맞는지만 따로 보여 주는 요약이며 성공 여부를 바꾸지 않는다.
 
+**배포 이력과 오래된 pipeline:** `cnpg-deploy`는 `dev/database-topology`, `database-migrate`는 `dev/database-schema` environment에 배포를 기록한다. 두 job 모두 첫 단계로 `require-latest-desired-state.sh`를 실행한다. 이 pipeline 이후 Dev에서 해당 desired state가 바뀌었다면 아무것도 바꾸지 않고 실패한다. `cnpg-verify`는 read-only이므로 environment가 없다.
+
 **긴급 강등(ha-sync → ha-async):** live가 정확히 ha-sync이고 desired가 정확히 ha-async인 전환만 "Ready/schedulable DB node 3개, 서로 다른 hostname 3개" 조건을 면제한다. instance 수가 같고 새 Pod를 스케줄하지 않는 설정 전용 전환이기 때문이다. 판단은 `cnpg_profiles.is_sync_demotion` 한 곳에서 한다. primary Pod가 Running/Ready여야 하고, 다른 전환과 금지 전환 규칙은 그대로다. 사후 gate는 완화하지 않는다. 실패 대응은 [CNPG deploy failure runbook](../../../docs/runbooks/cnpg-deploy-failure.md)을 따른다.
 
 ### Runtime verifier (`scripts/verify-cnpg-runtime.sh`)
