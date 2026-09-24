@@ -70,6 +70,33 @@ def main():
         kafka_deploy["rules"]
     )
     assert "Dev_infra" not in str(kafka_deploy["rules"])
+    assert kafka_deploy["tags"] == ["k3s-cd"]
+    assert kafka_deploy["variables"] == {
+        "KUBERNETES_SERVICE_ACCOUNT_OVERWRITE": "kafka-deployer"
+    }
+    # The Kafka deploy identity must stay confined to kafka-deploy.
+    for ci_file in sorted(CI_DIR.glob("*.yml")) + [ROOT / ".gitlab-ci.yml"]:
+        text = ci_file.read_text(encoding="utf-8")
+        occurrences = text.count("KUBERNETES_SERVICE_ACCOUNT_OVERWRITE")
+        expected = 1 if ci_file.name == "kafka.yml" else 0
+        assert occurrences == expected, f"{ci_file.name}: service account overwrite"
+
+    deploy_script = (
+        ROOT / "k3s" / "infra" / "kafka" / "scripts" / "deploy-kafka.sh"
+    ).read_text(encoding="utf-8")
+    assert (
+        'EXPECTED_SERVICE_ACCOUNT="system:serviceaccount:gitlab-cd:kafka-deployer"'
+        in deploy_script
+    )
+    whoami = deploy_script.index(
+        "kubectl auth whoami -o jsonpath='{.status.userInfo.username}'"
+    )
+    identity_check = deploy_script.index(
+        '[[ "$current_service_account" == "$EXPECTED_SERVICE_ACCOUNT" ]] || {'
+    )
+    assert whoami < identity_check < deploy_script.index("can_i create statefulsets.apps")
+    assert identity_check < deploy_script.index("kubectl apply --dry-run=server")
+    assert "gitlab-cd-default" not in deploy_script
 
     validate_rules = runtime[".runtime-config-rules"]
     validate_manual = rule_with(validate_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
