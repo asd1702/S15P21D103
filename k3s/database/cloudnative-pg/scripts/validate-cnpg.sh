@@ -85,7 +85,7 @@ base, single, async_profile, sync_profile, dev, root = map(
 base_spec = base["spec"]
 for name, cluster in (("single", single), ("ha-async", async_profile), ("ha-sync", sync_profile)):
     spec = cluster["spec"]
-    for key in ("imageName", "bootstrap", "resources", "storage"):
+    for key in ("imageName", "bootstrap", "managed", "resources", "storage"):
         if spec.get(key) != base_spec.get(key):
             raise AssertionError(f"{name}: common spec.{key} differs from base")
     if spec.get("affinity", {}).get("nodeSelector", {}).get("database") != "postgres":
@@ -98,6 +98,22 @@ if (initdb.get("database"), initdb.get("owner"), initdb.get("secret", {}).get("n
     "saddallar", "saddallar_app", "saddallar-db-app"
 ):
     raise AssertionError("Bootstrap database, owner, or Secret reference changed")
+expected_monitor_role = {
+    "name": "saddallar_monitor",
+    "ensure": "present",
+    "comment": "CNPG runtime verifier (read-only)",
+    "login": True,
+    "inRoles": ["pg_monitor"],
+    "superuser": False,
+    "createdb": False,
+    "createrole": False,
+    "replication": False,
+    "bypassrls": False,
+    "connectionLimit": 3,
+    "passwordSecret": {"name": "saddallar-db-monitor"},
+}
+if base_spec.get("managed") != {"roles": [expected_monitor_role]}:
+    raise AssertionError("managed roles must be exactly the read-only saddallar_monitor role")
 if base_spec.get("storage", {}).get("size") != "10Gi" or base_spec.get("storage", {}).get("storageClass") != "local-path":
     raise AssertionError("Storage size or StorageClass changed")
 
