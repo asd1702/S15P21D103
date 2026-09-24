@@ -96,6 +96,12 @@ cnpg-deploy:
     - when: never
 
   resource_group: saddallar-db-migration
+
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/database-topology
+    deployment_tier: development
+
   allow_failure: false
 
   # Requested timeout only. The effective limit is the smaller of this, the

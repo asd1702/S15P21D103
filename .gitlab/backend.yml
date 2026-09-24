@@ -76,6 +76,11 @@ backend-deploy:
 
   resource_group: runtime-deploy
 
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/backend
+    deployment_tier: development
+
   variables:
     ECR_REPOSITORY: "4dollar/backend"
 
@@ -139,6 +144,11 @@ backend-config-deploy:
     - runtime-validate
 
   resource_group: runtime-deploy
+
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/backend
+    deployment_tier: development
 
   variables:
     ECR_REPOSITORY: "4dollar/backend"

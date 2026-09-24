@@ -196,6 +196,15 @@ database-migrate:
 
   resource_group: saddallar-db-migration
 
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/database-schema
+    deployment_tier: development
+
+  # Flyway Job itself is bounded (activeDeadlineSeconds 240); this bounds the
+  # whole job including the live-topology preflight.
+  timeout: 15m
+
   allow_failure: false
 
   rules:

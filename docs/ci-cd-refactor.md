@@ -34,8 +34,9 @@
 - `changes` 기반 rule은 반드시 pipeline source 조건과 함께 쓴다
   (web/schedule pipeline에서 `rules:changes`는 항상 true).
 - 모든 deploy job에 `environment:` 부여 (배포 이력 + "Prevent outdated deployment jobs").
-- `resource_group`: `dev-database`(cnpg, migrate) / `dev-runtime`(backend, redis, agent, mcp) /
-  `ci-infra-kafka`.
+- `resource_group`: `saddallar-db-migration`(cnpg-deploy, cnpg-verify, database-migrate) /
+  `runtime-deploy`(backend, redis, agent, mcp) / `infra-kafka-deploy`(kafka).
+  이름은 바꾸지 않는다(Phase 2 결정: 이름 변경 중에는 옛 이름과 새 이름의 job이 서로 배제되지 않는 위험이 이득보다 큼).
 - 배포 정책: CNPG·Kafka·Flyway migrate·Redis = 항상 manual, Backend·Agent·MCP = auto
   (마지막 Phase에서 전환).
 - 부하 테스트/HA 실험/reconcile은 web에서만 뜨는 별도 ops pipeline 흐름으로 분리.
@@ -115,7 +116,7 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 ### 알려진 한계와 후속 작업
 
-- **Phase 2 후속 (`access_as: ci_job`)**: agent `runtime-dev`가 `ci_access`만 쓰고 있어 모든 deploy job이 agentk ServiceAccount 권한으로 실행된다. "verifier는 mutation 권한이 없다"를 Kubernetes RBAC로 강제하려면 `access_as: {ci_job: {}}` impersonation과 environment별 RoleBinding이 필요하다. 이 작업은 `environment:` 도입과 함께 한다.
+- **Phase 2 후속 (`access_as: ci_job`)**: agent `runtime-dev`가 `ci_access`만 쓰고 있어 모든 deploy job이 agentk ServiceAccount 권한으로 실행된다. "verifier는 mutation 권한이 없다"를 Kubernetes RBAC로 강제하려면 `access_as: {ci_job: {}}` impersonation과 environment별 RoleBinding이 필요하다. Phase 2에서 설계만 했다: [docs/design/agent-access-as.md](design/agent-access-as.md).
 - ~~Phase 1 전 web pipeline~~ (Phase 1에서 해소): `OPS_TASK=cnpg-verify` web pipeline에는 `cnpg-verify`만 생성된다. DB mutation job은 Dev push에서만 생성되므로 `db-change-guard`의 web/schedule 한계도 더 이상 해당하지 않는다.
 - **긴급 강등 경로 (Phase 2.5 후속 B)**: ha-sync → ha-async 전환만 HA node 수/hostname preflight를 면제한다(`cnpg_profiles.is_sync_demotion`, primary Running/Ready는 필수). 사후 gate는 완화하지 않는다. node가 죽은 상태에서는 job이 실패로 끝나고, RESULT의 `replication_mode`로 sync 해제 반영 여부를 판단한다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
 - **후속 작업: primary node 장애 break-glass 미정**: primary가 있던 node가 죽어 Ready primary가 없으면 강등 경로도 거부된다(failover quorum이 promotion을 막을 수 있음). 누가 어떤 수단으로 조치하고 사후에 Git을 어떻게 맞출지 팀이 정해야 한다. 정해지기 전에는 node 복구를 우선한다.
@@ -153,3 +154,44 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 - **MR 대상**: target이 Dev인 MR만 검증한다. Dev_xx 브랜치로 가는 MR 검증이 필요해지면 후속으로 확장한다.
 - **schedule**: 알려진 `OPS_TASK`가 있을 때만 허용하지만, 현재 schedule에서 도는 job은 없다(drift 검사 Phase에서 추가).
 - **ci-shared 경로**: `.gitlab-ci.yml`, `.gitlab/common.yml` 변경은 여전히 여러 mutation job을 (manual로) 생성한다. deploy trigger에서 ci-shared를 빼는 것은 경로 재구성 Phase의 몫이다.
+
+## Phase 2: 배포 추적성과 outdated 배포 방지 (완료)
+
+### environment
+
+| job | environment | tier |
+| --- | --- | --- |
+| cnpg-deploy | `dev/database-topology` | development |
+| database-migrate | `dev/database-schema` | development |
+| backend-deploy, backend-config-deploy | `dev/backend` (공유) | development |
+| redis-deploy | `dev/redis` | development |
+| agent-deploy / mcp-deploy | `dev/agent-server` / `dev/mcp-server` | development |
+| kafka-deploy | `ci-infra/kafka` | development |
+
+- `action`은 기본값(`start`)이다. 모든 mutation job이 deployment를 기록하고 "Prevent outdated deployment jobs"의 대상이 된다.
+- read-only job(validate, `db-change-guard`, `cnpg-verify`)에는 environment를 두지 않는다. `action: verify`로도 배포 이력은 남지 않지만, `access_as: ci_job` 도입 후에는 environment가 있는 job이 그 environment의 impersonation 그룹(쓰기 권한)을 받기 때문이다.
+- backend의 두 job은 environment를 공유한다. 그래야 옛 normal deploy가 더 새로운 config-only 배포를 되돌리는 것을 outdated 판정이 막는다. config-only web pipeline은 실행 시점의 Dev 최신 SHA에서 돌고 deployment가 그때 생성되므로 outdated로 걸리지 않는다. 같은 SHA의 push pipeline도 예외다. 이 environment 이력의 config-only 배포는 "그 SHA의 설정 + 당시 live 이미지"를 뜻한다.
+- 계약 테스트(`test-ci-pipeline-scenarios.py`)가 위 표와 "read-only job에는 environment 없음"을 강제한다.
+
+### "Prevent outdated deployment jobs"의 한계 (GitLab 소스로 확인)
+
+- 판정: `deployment.id < environment의 마지막 성공 deployment id`면 outdated. **SHA가 같으면 예외.** deployment는 job의 needs가 끝나 실행 가능해질 때 생성된다.
+- 한계 ① 같은 environment에 더 새로운 **성공** 배포가 없으면, 옛 pipeline의 manual job은 막히지 않는다(ec4dc886 kafka 사례).
+- 한계 ② 병렬 pipeline에서 옛 commit이 늦게 실행 가능해지면 deployment ID가 더 커져서 outdated로 판정되지 않는다.
+- 두 한계는 **최신 desired state guard**(각 mutation job이 Dev tip과 비교)로 막는다.
+
+### resource_group
+
+- 이름은 바꾸지 않는다(`saddallar-db-migration`, `runtime-deploy`, `infra-kafka-deploy`).
+- `runtime-deploy`를 쪼갤 수 있는지 검토했다: backend와 redis는 반드시 공유해야 한다(Redis Secret generation 교차 검사, prune이 backend/redis Secret 계열을 삭제). agent/mcp는 정합성상 분리할 수 있지만 얻는 것이 동시 배포뿐이라 공유를 유지한다.
+- 후속 작업: DB 그룹(`saddallar-db-migration`)과 kafka 그룹의 process_mode 정책을 정한다. 현재 GitLab 기본값(`unordered`)이며, 정책 파일과 configure 스크립트는 `runtime-deploy`만 다룬다.
+
+### 원래 계획의 3·4번 점검 (Phase 2.5로 대체됨)
+
+- cnpg-deploy는 수렴 → runtime gate 연속 3회 통과까지 resource_group lock을 쥐고, job timeout 예산 검사 덕분에 도중에 죽지 않는다. 의도를 충족한다.
+- database-migrate: job `timeout: 15m`을 명시했다. Flyway Job은 `activeDeadlineSeconds: 240`이다. 남은 구멍: migration 도중 sync standby를 잃으면 PostgreSQL backend가 SyncRep 대기로 DDL lock을 쥔 채 남는다. 사람이 확인하고 cancel한다([runbook 6.4](runbooks/cnpg-deploy-failure.md)).
+
+### GitLab UI 설정
+
+- Settings → CI/CD → General pipelines → **Prevent outdated deployment jobs**: 켬
+- 같은 곳의 **Allow job retries for rollback deployments**: 끔. 롤백은 Git revert로 한다. 옛 cnpg/kafka 배포를 retry해서 topology를 되돌리는 경로를 없앤다. 가장 최근 배포의 retry는 outdated가 아니므로 계속 가능하다.

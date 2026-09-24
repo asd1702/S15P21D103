@@ -27,6 +27,21 @@ BE = "BE/src/main/java/App.java"
 CNPG = "k3s/database/cloudnative-pg/environments/dev/kustomization.yaml"
 MIGRATION = "database/migrations/V99__example.sql"
 MUTATION_STAGES = {"build", "migrate", "deploy"}
+# Every job that mutates a cluster records a deployment in exactly this
+# environment. Read-only jobs (validate, guard, cnpg-verify) have none: an
+# environment would put them in the deployer's impersonation groups once the
+# agent uses access_as: ci_job.
+EXPECTED_ENVIRONMENTS = {
+    "cnpg-deploy": "dev/database-topology",
+    "database-migrate": "dev/database-schema",
+    "backend-deploy": "dev/backend",
+    "backend-config-deploy": "dev/backend",
+    "redis-deploy": "dev/redis",
+    "agent-deploy": "dev/agent-server",
+    "mcp-deploy": "dev/mcp-server",
+    "kafka-deploy": "ci-infra/kafka",
+}
+READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify"}
 
 
 def mr(*files, target="Dev"):
@@ -183,6 +198,31 @@ def check_mutations_only_in_push_or_explicit_web():
             assert "changes" not in rule, (name, rule)
 
 
+def check_environments():
+    all_jobs = jobs(CONFIG)
+    mutation_jobs = {
+        name for name in all_jobs
+        if stage_of(CONFIG, name) in {"migrate", "deploy"} and name not in READ_ONLY_IN_DEPLOY_STAGE
+    }
+    assert mutation_jobs == set(EXPECTED_ENVIRONMENTS), mutation_jobs ^ set(EXPECTED_ENVIRONMENTS)
+    for name, job in all_jobs.items():
+        environment = job.get("environment")
+        if name in EXPECTED_ENVIRONMENTS:
+            # action defaults to start: the job creates a deployment and is
+            # subject to "Prevent outdated deployment jobs".
+            assert environment == {
+                "name": EXPECTED_ENVIRONMENTS[name],
+                "deployment_tier": "development",
+            }, (name, environment)
+        else:
+            assert environment is None, (name, environment)
+    # Config-only and normal Backend deploys share one deployment history so an
+    # outdated normal deploy cannot undo a newer config-only deploy.
+    assert all_jobs["backend-deploy"]["environment"] == all_jobs["backend-config-deploy"]["environment"]
+    # database-migrate is bounded as a whole (preflight + Flyway Job).
+    assert all_jobs["database-migrate"]["timeout"] == "15m"
+
+
 def main():
     check_expression_semantics()
     check_workflow_itself()
@@ -190,6 +230,7 @@ def main():
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()
     check_mutations_only_in_push_or_explicit_web()
+    check_environments()
     print("CI pipeline scenarios: PASS")
 
 

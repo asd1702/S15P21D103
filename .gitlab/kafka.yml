@@ -71,6 +71,12 @@ kafka-deploy:
     KUBERNETES_SERVICE_ACCOUNT_OVERWRITE: kafka-deployer
 
   resource_group: infra-kafka-deploy
+
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: ci-infra/kafka
+    deployment_tier: development
+
   allow_failure: false
 
   before_script:

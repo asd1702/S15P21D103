@@ -65,7 +65,7 @@ job artifact `cnpg-verify-report/`에 다음이 있다. Secret 값은 포함하�
 
 1. **어느 node가 죽었는지 확인한다.**
    - **replica가 있던 node** → 6.2의 강등 경로를 쓸 수 있다.
-   - **primary가 있던 node** → 6.4. 강등 경로는 preflight에서 거부된다.
+   - **primary가 있던 node** → 6.5. 강등 경로는 preflight에서 거부된다.
 2. standby가 곧 돌아오는지(Pod 재시작, 일시적 네트워크) 본다. 돌아오면 대기 중이던 commit이 풀린다.
 3. 쓰기 중단이 서비스 허용 한도(팀이 정한 값, 예: 5분)를 넘거나 복구 시점이 불명확하면 6.2로 간다.
 
@@ -100,6 +100,34 @@ RESULT: preflight=OK, apply=OK, converge=FAIL, semantic=FAIL(cluster.ready_condi
 2. 원인이 불명확하면 operator 로그와 instance-manager 로그를 먼저 확보하고, 추가 변경 없이 대기할지 판단한다.
 3. SyncRep에서 대기 중인 backend는 `statement_timeout`으로 풀리지 않는다. sync 조건이 해소되거나 명시적으로 cancel해야 풀린다.
 
-### 6.4 primary가 있던 node가 죽은 경우: break-glass 미정
+### 6.4 migration 중 쓰기가 멈춤: SyncRep 대기 backend와 남은 DDL lock
+
+`database-migrate`는 job 전체 15분, Flyway Job은 `activeDeadlineSeconds: 240`으로 제한된다. 그러나 ha-sync + `dataDurability: required`에서 migration 도중 sync standby가 사라지면, Flyway Pod가 제한 시간에 죽어도 **PostgreSQL 쪽 backend는 `SyncRep` 대기로 남는다.** client가 끊겨도, `statement_timeout`이 지나도 풀리지 않는다([사고 기록의 실험](../incidents/2026-09-24-cnpg-ha-sync-not-reloaded.md)). 이 backend가 migration의 DDL lock(`AccessExclusiveLock` 등)을 쥐고 있으면 애플리케이션 쿼리까지 막힌다.
+
+**확인** (운영자, primary에서 superuser로. 예: `kubectl cnpg psql saddallar-db -n saddallar`):
+
+```sql
+-- SyncRep에서 대기 중인 backend
+SELECT pid, usename, application_name, now() - query_start AS waiting, left(query, 80) AS query
+FROM pg_stat_activity WHERE wait_event = 'SyncRep';
+
+-- 그 backend들이 쥔 lock
+SELECT l.pid, l.locktype, l.mode, l.granted, c.relname
+FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation
+WHERE l.pid IN (SELECT pid FROM pg_stat_activity WHERE wait_event = 'SyncRep');
+
+-- 그 lock 때문에 막힌 세션
+SELECT pid, pg_blocking_pids(pid) AS blocked_by, left(query, 80) AS query
+FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;
+```
+
+**판단과 조치** (사람이 결정한다. CI는 하지 않는다):
+
+1. 먼저 standby 복구나 6.2의 강등이 가능한지 본다. sync 조건이 해소되면 대기는 자연히 풀린다.
+2. 기다릴 수 없으면 해당 pid에 `SELECT pg_cancel_backend(<pid>);`를 실행한다. PostgreSQL은 "canceling wait for synchronous replication … the transaction has already committed locally" 경고를 낸다. **즉 migration은 primary에 이미 commit되어 있고**, standby에는 아직 동기적으로 전달되지 않은 상태다.
+3. cancel한 뒤에는 `flyway_schema_history`에서 해당 버전의 `success` 여부를 확인한다. 이미 적용된 migration을 다시 적용하려 하지 않는다. 다음 `database-migrate`는 Flyway가 이력을 보고 판단한다.
+4. `pg_cancel_backend`로 풀리지 않을 때만 `pg_terminate_backend(<pid>)`를 검토한다. 어떤 pid에 무엇을 했는지 기록을 남긴다.
+
+### 6.5 primary가 있던 node가 죽은 경우: break-glass 미정
 
 failover quorum이 켜진 ha-sync에서 primary의 node가 죽으면, CNPG가 quorum 부족으로 promotion을 막을 수 있다. 그러면 Ready primary가 없으므로 6.2의 강등 경로도 preflight에서 거부된다(primary Running/Ready 조건). **이 경우의 break-glass 절차(누가, 어떤 수단으로 promotion 또는 설정 변경을 하고, 사후에 Git을 어떻게 맞추는지)는 정해지지 않았다.** 팀이 결정해서 이 문서에 추가해야 한다. 정해지기 전에는 node 복구를 우선하고, 임의로 live spec을 수정하지 않는다.

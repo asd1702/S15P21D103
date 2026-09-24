@@ -144,6 +144,11 @@ redis-deploy:
 
   resource_group: runtime-deploy
 
+  # Deployment record + "Prevent outdated deployment jobs" scope.
+  environment:
+    name: dev/redis
+    deployment_tier: development
+
   script:
     - chmod +x k3s/runtime/scripts/deploy-redis-runtime.sh
     - ./k3s/runtime/scripts/deploy-redis-runtime.sh
