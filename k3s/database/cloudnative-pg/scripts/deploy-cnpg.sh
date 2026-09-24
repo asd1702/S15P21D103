@@ -1,28 +1,69 @@
 #!/usr/bin/env bash
+# CNPG Dev deploy: preflight -> server dry-run -> apply -> (A) Cluster converge
+# -> (B) runtime semantic verification polling -> (C) stability (3 consecutive
+# passes). Success means PostgreSQL runtime matches the Git target profile, not
+# just that apply succeeded. No corrective mutation (reload, switchover,
+# rollback) is ever attempted; failures stop with diagnostics.
 set -euo pipefail
 umask 077
 
 ROOT_DIR="${CI_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 CNPG_DIR="${ROOT_DIR}/k3s/database/cloudnative-pg"
 ENV_DIR="${CNPG_DIR}/environments/dev"
+VERIFY_SCRIPT="${CNPG_DIR}/scripts/verify-cnpg-runtime.sh"
+REPORT_DIR="${ROOT_DIR}/cnpg-verify-report"
 EXPECTED_CONTEXT="s15-fintech-finance-sub1/S15P21D103:runtime-dev"
 KUBE_CONTEXT="${KUBE_CONTEXT:-}"
 KUBE_NAMESPACE="${KUBE_NAMESPACE:-saddallar}"
-TIMEOUT_SECONDS="${CNPG_DEPLOY_TIMEOUT_SECONDS:-900}"
+# (A) deadline for transitions that change the instance count (single <-> ha-async).
+CONVERGE_TOPOLOGY_SECONDS="${CNPG_CONVERGE_TOPOLOGY_SECONDS:-1200}"
+# (A) deadline for configuration-only transitions (ha-async <-> ha-sync, re-apply).
+CONVERGE_CONFIG_SECONDS="${CNPG_CONVERGE_CONFIG_SECONDS:-300}"
+# (B)+(C) deadline for the semantic verification polling.
+SEMANTIC_SECONDS="${CNPG_SEMANTIC_SECONDS:-300}"
+POLL_INTERVAL_SECONDS="${CNPG_POLL_INTERVAL_SECONDS:-10}"
+# Must stay below the cnpg-deploy GitLab job timeout (45m) minus overhead.
+MAX_WAIT_BUDGET_SECONDS=2400
+REQUIRED_CONSECUTIVE_PASSES=3
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf -- "${TMP_DIR}"' EXIT INT TERM
+
+RESULT_PREFLIGHT="NOT_RUN"
+RESULT_APPLY="NOT_RUN"
+RESULT_CONVERGE="NOT_RUN"
+RESULT_SEMANTIC="NOT_RUN"
+print_result() {
+  local status=$?
+  rm -rf -- "${TMP_DIR}"
+  echo "RESULT: preflight=${RESULT_PREFLIGHT}, apply=${RESULT_APPLY}, converge=${RESULT_CONVERGE}, semantic=${RESULT_SEMANTIC}"
+  exit "${status}"
+}
+trap print_result EXIT
+trap 'exit 130' INT TERM
 
 fail() {
   echo "$1" >&2
   exit 1
 }
 
+section_start() {
+  printf '\e[0Ksection_start:%s:%s[collapsed=%s]\r\e[0K%s\n' "$(date +%s)" "$1" "${3:-false}" "$2"
+}
+section_end() {
+  printf '\e[0Ksection_end:%s:%s\r\e[0K\n' "$(date +%s)" "$1"
+}
+
+section_start cnpg_preflight "CNPG preflight"
+RESULT_PREFLIGHT="FAIL"
 for command_name in kubectl python3; do
   command -v "${command_name}" >/dev/null || fail "${command_name} is required."
 done
 [[ "${KUBE_CONTEXT}" == "${EXPECTED_CONTEXT}" ]] || fail "Refusing deployment outside runtime-dev Agent context."
 [[ "${KUBE_NAMESPACE}" == "saddallar" ]] || fail "Refusing deployment outside namespace saddallar."
-[[ "${TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]] || fail "CNPG_DEPLOY_TIMEOUT_SECONDS must be positive."
+for value_name in CONVERGE_TOPOLOGY_SECONDS CONVERGE_CONFIG_SECONDS SEMANTIC_SECONDS POLL_INTERVAL_SECONDS; do
+  [[ "${!value_name}" =~ ^[1-9][0-9]*$ ]] || fail "${value_name} must be a positive integer."
+done
+(( CONVERGE_TOPOLOGY_SECONDS + SEMANTIC_SECONDS <= MAX_WAIT_BUDGET_SECONDS )) || \
+  fail "Converge + semantic deadlines exceed the ${MAX_WAIT_BUDGET_SECONDS}s budget under the job timeout."
 [[ "$(kubectl config current-context)" == "${KUBE_CONTEXT}" ]] || fail "kubectl current context does not match runtime-dev."
 
 can_i() {
@@ -43,52 +84,24 @@ can_i get persistentvolumeclaims
 can_i list persistentvolumeclaims
 can_i get nodes ""
 can_i list nodes ""
+# Runtime verification runs after apply; refuse to apply if it cannot run.
+can_i get failoverquorums.postgresql.cnpg.io
+can_i create jobs.batch
+can_i get jobs.batch
+can_i delete jobs.batch
+can_i list events
+[[ "$(kubectl --context "${KUBE_CONTEXT}" auth can-i get pods --subresource=log -n "${KUBE_NAMESPACE}")" == "yes" ]] || \
+  fail "Agent RBAC lacks get permission for pods/log."
+kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get secret saddallar-db-monitor -o name >/dev/null || \
+  fail "Secret saddallar-db-monitor is missing; create it as documented in the CNPG README before deploying."
 
 kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" \
   get cluster saddallar-db -o json > "${TMP_DIR}/current.json" || \
   fail "Existing Cluster saddallar-db was not found; this deploy path only updates it."
 kubectl kustomize "${ENV_DIR}" > "${TMP_DIR}/desired.yaml"
 
-DESIRED_DATA="$(python3 - "${TMP_DIR}/desired.yaml" <<'PY'
-import sys
-import yaml
-
-with open(sys.argv[1]) as stream:
-    docs = [doc for doc in yaml.safe_load_all(stream) if doc]
-if len(docs) != 1 or docs[0].get("kind") != "Cluster":
-    raise SystemExit("Expected exactly one rendered CNPG Cluster")
-spec = docs[0].get("spec", {})
-instances = spec.get("instances")
-sync = spec.get("postgresql", {}).get("synchronous")
-affinity = spec.get("affinity", {})
-selector = affinity.get("nodeSelector", {})
-if selector.get("database") != "postgres":
-    raise SystemExit("Every profile must retain database=postgres node selection")
-anti_affinity = (
-    affinity.get("enablePodAntiAffinity") is True
-    and affinity.get("topologyKey") == "kubernetes.io/hostname"
-    and affinity.get("podAntiAffinityType") == "required"
-)
-expected_sync = {"method": "any", "number": 1, "dataDurability": "required", "failoverQuorum": True}
-if instances == 1 and not sync:
-    if selector.get("database-single") != "primary":
-        raise SystemExit("single profile must select database-single=primary")
-    profile = "single"
-elif instances == 3 and not sync:
-    if not anti_affinity:
-        raise SystemExit("HA profiles require hostname pod anti-affinity")
-    profile = "ha-async"
-elif instances == 3 and sync == expected_sync:
-    if not anti_affinity:
-        raise SystemExit("HA profiles require hostname pod anti-affinity")
-    profile = "ha-sync"
-else:
-    raise SystemExit("Unsupported Dev CNPG profile")
-print(profile)
-print(instances)
-print("true" if sync else "false")
-PY
-)" || fail "Could not inspect rendered Dev profile."
+DESIRED_DATA="$(python3 "${CNPG_DIR}/scripts/cnpg_profiles.py" rendered "${TMP_DIR}/desired.yaml")" || \
+  fail "Could not inspect rendered Dev profile."
 mapfile -t DESIRED <<< "${DESIRED_DATA}"
 [[ "${#DESIRED[@]}" -eq 3 ]] || fail "Could not determine active Dev profile."
 DESIRED_PROFILE="${DESIRED[0]}" DESIRED_INSTANCES="${DESIRED[1]}" DESIRED_SYNC="${DESIRED[2]}"
@@ -143,88 +156,107 @@ if [[ "${DESIRED_PROFILE}" == "single" ]]; then
   echo "Verified single placement: designated node=${SINGLE_NODE}, current primary pod=${PRIMARY[0]}, node=${PRIMARY[1]}"
 fi
 
-echo "CNPG preflight passed: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}"
-kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" apply --dry-run=server -k "${ENV_DIR}"
-kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" apply -k "${ENV_DIR}"
+if [[ "${CURRENT[0]}" != "${DESIRED_INSTANCES}" ]]; then
+  TRANSITION="topology"
+  CONVERGE_SECONDS="${CONVERGE_TOPOLOGY_SECONDS}"
+else
+  TRANSITION="configuration"
+  CONVERGE_SECONDS="${CONVERGE_CONFIG_SECONDS}"
+fi
+echo "CNPG preflight passed: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}, transition=${TRANSITION}, converge deadline=${CONVERGE_SECONDS}s"
+RESULT_PREFLIGHT="OK"
+section_end cnpg_preflight
 
-POD_REPORT="${TMP_DIR}/pods.tsv"
-DEADLINE=$((SECONDS + TIMEOUT_SECONDS))
+section_start cnpg_dry_run "Server-side dry-run"
+kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" apply --dry-run=server -k "${ENV_DIR}"
+section_end cnpg_dry_run
+
+section_start cnpg_apply "Apply environments/dev"
+RESULT_APPLY="FAIL"
+kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" apply -k "${ENV_DIR}"
+RESULT_APPLY="OK"
+section_end cnpg_apply
+
+# (A) The Cluster spec carries the target and the instance Pods are
+# Running/Ready with the expected roles on distinct nodes.
+section_start cnpg_converge "(A) Cluster convergence"
+RESULT_CONVERGE="FAIL"
+converged="false"
+DEADLINE=$((SECONDS + CONVERGE_SECONDS))
 while (( SECONDS < DEADLINE )); do
   ACTUAL_CLUSTER="$(kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get cluster saddallar-db -o json 2>/dev/null || true)"
-  if [[ -n "${ACTUAL_CLUSTER}" ]] && python3 -c '
-import json, sys
-spec = json.load(sys.stdin).get("spec", {})
-expected_instances, expected_sync, expected_profile = int(sys.argv[1]), sys.argv[2] == "true", sys.argv[3]
-sync = spec.get("postgresql", {}).get("synchronous")
-if spec.get("instances") != expected_instances:
-    raise SystemExit(1)
-if expected_sync:
-    if sync != {"method": "any", "number": 1, "dataDurability": "required", "failoverQuorum": True}:
-        raise SystemExit(1)
-elif sync:
-    raise SystemExit(1)
-affinity = spec.get("affinity", {})
-selector = affinity.get("nodeSelector", {})
-if selector.get("database") != "postgres":
-    raise SystemExit(1)
-if expected_profile == "single" and selector.get("database-single") != "primary":
-    raise SystemExit(1)
-if expected_instances == 3 and (affinity.get("enablePodAntiAffinity") is not True or affinity.get("topologyKey") != "kubernetes.io/hostname" or affinity.get("podAntiAffinityType") != "required"):
-    raise SystemExit(1)
-' "${DESIRED_INSTANCES}" "${DESIRED_SYNC}" "${DESIRED_PROFILE}" <<< "${ACTUAL_CLUSTER}" \
+  if [[ -n "${ACTUAL_CLUSTER}" ]] \
+    && printf '%s' "${ACTUAL_CLUSTER}" > "${TMP_DIR}/actual.json" \
+    && [[ "$(python3 "${CNPG_DIR}/scripts/cnpg_profiles.py" live "${TMP_DIR}/actual.json" 2>/dev/null | head -n 1)" == "${DESIRED_PROFILE}" ]] \
     && kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" \
       get pods -l 'cnpg.io/cluster=saddallar-db,cnpg.io/podRole=instance' -o json \
       | python3 -c '
 import json, sys
 expected = int(sys.argv[1])
-items = json.load(sys.stdin).get("items", [])
-pods = [p for p in items if p.get("metadata", {}).get("labels", {}).get("cnpg.io/podRole") == "instance"]
+pods = [p for p in json.load(sys.stdin).get("items", [])
+        if p.get("metadata", {}).get("labels", {}).get("cnpg.io/podRole") == "instance"]
 if len(pods) != expected:
     raise SystemExit(1)
-rows, nodes, roles = [], set(), []
+nodes, roles = set(), []
 for pod in pods:
-    metadata, status = pod.get("metadata", {}), pod.get("status", {})
+    status = pod.get("status", {})
     ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))
     node = pod.get("spec", {}).get("nodeName")
-    role = metadata.get("labels", {}).get("cnpg.io/instanceRole", "")
-    claims = [v.get("persistentVolumeClaim", {}).get("claimName") for v in pod.get("spec", {}).get("volumes", []) if v.get("persistentVolumeClaim", {}).get("claimName")]
-    if status.get("phase") != "Running" or not ready or not node or not claims:
+    if status.get("phase") != "Running" or not ready or not node:
         raise SystemExit(1)
-    rows.append("\t".join((metadata.get("name", ""), node, role, ",".join(claims))))
     nodes.add(node)
-    roles.append(role)
-if expected == 3 and (len(nodes) != 3 or roles.count("primary") != 1 or roles.count("replica") != 2):
+    roles.append(pod.get("metadata", {}).get("labels", {}).get("cnpg.io/instanceRole", ""))
+if len(nodes) != expected or roles.count("primary") != 1 or roles.count("replica") != expected - 1:
     raise SystemExit(1)
-if expected == 1 and roles.count("primary") != 1:
-    raise SystemExit(1)
-print("\n".join(rows))
-' "${DESIRED_INSTANCES}" > "${POD_REPORT}"; then
+' "${DESIRED_INSTANCES}"; then
+    converged="true"
     break
   fi
-  sleep 5
+  echo "converge: waiting for Cluster spec=${DESIRED_PROFILE} and ${DESIRED_INSTANCES} Running/Ready instance Pod(s)"
+  sleep "${POLL_INTERVAL_SECONDS}"
 done
+section_end cnpg_converge
 
-[[ -s "${POD_REPORT}" ]] || {
-  kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get cluster saddallar-db -o wide || true
-  kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get pods -l 'cnpg.io/cluster=saddallar-db' -o wide || true
-  fail "CNPG did not converge to ${DESIRED_PROFILE} within ${TIMEOUT_SECONDS}s."
-}
+if [[ "${converged}" != "true" ]]; then
+  bash "${VERIFY_SCRIPT}" --diagnostics-only --report-dir="${REPORT_DIR}" || true
+  fail "CNPG did not converge to ${DESIRED_PROFILE} within ${CONVERGE_SECONDS}s. No corrective action was taken."
+fi
+RESULT_CONVERGE="OK"
 
-while IFS=$'\t' read -r pod_name node_name role pvc_names; do
-  [[ -n "${pod_name}" ]] || continue
-  IFS=',' read -r -a claims <<< "${pvc_names}"
-  for claim in "${claims[@]}"; do
-    [[ -n "${claim}" ]] || continue
-    pvc_phase="$(kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get pvc "${claim}" -o jsonpath='{.status.phase}')"
-    [[ "${pvc_phase}" == "Bound" ]] || fail "Active instance PVC ${claim} is not Bound."
-  done
-  DB_LABEL="$(kubectl --context "${KUBE_CONTEXT}" get node "${node_name}" -o jsonpath='{.metadata.labels.database}')"
-  [[ "${DB_LABEL}" == "postgres" ]] || fail "Instance node ${node_name} lacks database=postgres."
-  if [[ "${DESIRED_PROFILE}" == "single" ]]; then
-    SINGLE_LABEL="$(kubectl --context "${KUBE_CONTEXT}" get node "${node_name}" -o jsonpath='{.metadata.labels.database-single}')"
-    [[ "${SINGLE_LABEL}" == "primary" ]] || fail "Single instance is not on the designated always-on DB node."
+# (B) Poll the read-only runtime verifier against the Git target.
+# (C) Succeed only after REQUIRED_CONSECUTIVE_PASSES passes in a row; any
+# failure resets the streak. Verifier failure is never downgraded.
+section_start cnpg_verify "(B) Runtime semantic verification"
+RESULT_SEMANTIC="FAIL"
+streak=0
+round=0
+last_summary="SUMMARY: FAIL(not run)"
+DEADLINE=$((SECONDS + SEMANTIC_SECONDS))
+while (( SECONDS < DEADLINE )); do
+  round=$((round + 1))
+  if bash "${VERIFY_SCRIPT}" --expect-from=git --no-diagnostics \
+      --report-dir="${REPORT_DIR}" --label="round-${round}" > "${TMP_DIR}/verify.out" 2>&1; then
+    streak=$((streak + 1))
+    echo "verify round ${round}: PASS (${streak}/${REQUIRED_CONSECUTIVE_PASSES})"
+  else
+    streak=0
+    last_summary="$(grep '^SUMMARY:' "${TMP_DIR}/verify.out" | tail -n 1 || true)"
+    [[ -n "${last_summary}" ]] || \
+      last_summary="SUMMARY: FAIL(verifier error: $(tail -n 1 "${TMP_DIR}/verify.out"))"
+    echo "verify round ${round}: ${last_summary#SUMMARY: } (streak reset)"
   fi
-  echo "Verified instance=${pod_name} role=${role} node=${node_name} active PVCs Bound"
-done < "${POD_REPORT}"
+  if (( streak >= REQUIRED_CONSECUTIVE_PASSES )); then
+    break
+  fi
+  sleep "${POLL_INTERVAL_SECONDS}"
+done
+cat "${TMP_DIR}/verify.out"
+section_end cnpg_verify
 
-echo "CNPG post-deploy verification passed: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}"
+if (( streak < REQUIRED_CONSECUTIVE_PASSES )); then
+  RESULT_SEMANTIC="${last_summary#SUMMARY: }"
+  bash "${VERIFY_SCRIPT}" --diagnostics-only --report-dir="${REPORT_DIR}" || true
+  fail "CNPG runtime did not satisfy ${DESIRED_PROFILE} for ${REQUIRED_CONSECUTIVE_PASSES} consecutive checks within ${SEMANTIC_SECONDS}s. No corrective action was taken; see the diagnostics artifact and the CNPG deploy failure runbook."
+fi
+RESULT_SEMANTIC="OK"
+echo "CNPG deploy verified: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}, ${REQUIRED_CONSECUTIVE_PASSES} consecutive runtime passes"

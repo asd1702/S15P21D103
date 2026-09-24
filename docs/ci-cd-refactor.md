@@ -93,3 +93,30 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 - `k3s-cd` runner를 protected로 설정한다. `k3s-ci`는 MR validate가 돌아야 하므로 바꾸지 않는다.
 - `Dev` 브랜치가 protected인지, push/merge 권한이 누구에게 있는지 확인한다.
+
+## Phase 2.5: CNPG deploy 성공 조건을 runtime 기준으로 강화 (완료)
+
+배경: [2026-09-24 사고](incidents/2026-09-24-cnpg-ha-sync-not-reloaded.md). ha-sync 전환은 CI상 성공이었지만 PostgreSQL은 async였다.
+
+### 결정 사항
+
+| # | 결정 |
+| --- | --- |
+| D1 | DB 접근은 일회성 검증 Job → `saddallar-db-rw`. `pods/exec`는 쓰지 않는다. |
+| D2 | 모니터링 계정은 `pg_monitor`만 가진다. `pg_file_settings`는 읽을 수 없으므로 파일/runtime 비교는 구현하지 않는다. 대신 ha-sync에서 `pg_settings.source = 'default'`이면 FAIL로 한다. |
+| D3 | 쓰기 probe는 구현하지 않는다(근거는 사고 기록). |
+| D4 | verifier의 read-only 성질은 kubectl 동사 허용 목록 + 계약 테스트로 강제한다. |
+| D5 | `cnpg-verify`는 Dev의 web pipeline에서 `OPS_TASK == "cnpg-verify"`일 때만 생성되고, manual, `allow_failure: false`다. |
+
+### 역할 분담: 동시 변경 방지
+
+- MR 단계: Phase 5의 infra 격리 검사가 CNPG와 Flyway 동시 변경을 먼저 막는다.
+- Dev push 단계: `db-change-guard`가 한 번 더 막는다. 실패하면 `cnpg-deploy`와 `database-migrate`가 실행되지 않는다.
+
+### 알려진 한계와 후속 작업
+
+- **Phase 2 후속 (`access_as: ci_job`)**: agent `runtime-dev`가 `ci_access`만 쓰고 있어 모든 deploy job이 agentk ServiceAccount 권한으로 실행된다. "verifier는 mutation 권한이 없다"를 Kubernetes RBAC로 강제하려면 `access_as: {ci_job: {}}` impersonation과 environment별 RoleBinding이 필요하다. 이 작업은 `environment:` 도입과 함께 한다.
+- **Phase 1 전 web pipeline**: `cnpg-verify`를 띄우는 web pipeline에서 다른 job도 생성된다(`rules:changes`가 항상 true). 운영자는 `cnpg-verify`만 실행해야 한다. `db-change-guard`도 web pipeline에서는 뜨지 않는다.
+- **긴급 break-glass 미정**: node 장애로 ha-sync standby를 잃으면 ha-async revert도 HA node preflight(Ready DB node 3개)에서 거부된다. 절차는 팀 결정이 필요하다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
+- **검증 Job TLS**: `sslmode=require`로 암호화는 하지만 서버 인증서는 검증하지 않는다. `verify-full`(CNPG CA 마운트)은 후속 검토 대상이다.
+- **root cause 미확정**: reload 누락의 원인은 operator 버전과 instance-manager 로그로 추가 조사가 필요하다.

@@ -92,7 +92,33 @@ kubectl -n saddallar get secret saddallar-db-monitor \
 
 `.gitlab/cnpg.yml`은 MR/Dev의 CNPG 전용 변경을 자동 검증하고, Dev branch에서는 검증 성공 후 manual `cnpg-deploy`를 제공한다. Deploy는 `.k8s-deploy`의 GitLab Kubernetes Agent context `s15-fintech-finance-sub1/S15P21D103:runtime-dev`만 사용한다. Runner 내부 ServiceAccount 접근은 사용하지 않는다.
 
-Deploy preflight는 context/namespace, 필요한 최소 RBAC, 기존 Cluster, 지원 profile, 금지된 direct transition, HA 대상일 때 서로 다른 hostname의 Ready/schedulable DB node 3개, single-node label 유일성 및 Ready/schedulable 상태, single 전환 시 current primary 위치를 확인한다. 이어서 server-side dry-run, `kubectl apply -k`, Cluster instance 수 및 Pod/role/node/active PVC 상태 확인을 실행한다. CNPG deploy와 live Flyway migrate는 기존과 동일한 `resource_group: saddallar-db-migration`을 공유해 겹치지 않게 직렬화한다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
+Deploy preflight는 context/namespace, 필요한 최소 RBAC(runtime 검증용 Job/log 권한 포함), 모니터링 Secret 존재, 기존 Cluster, 지원 profile, 금지된 direct transition, HA 대상일 때 서로 다른 hostname의 Ready/schedulable DB node 3개, single-node label 유일성 및 Ready/schedulable 상태, single 전환 시 current primary 위치를 확인한다. Profile 분류는 `scripts/cnpg_profiles.py` 하나를 deploy와 verifier가 공유한다.
+
+이어서 server-side dry-run → `kubectl apply -k` → (A) Cluster 수렴 → (B) runtime semantic 검증 → (C) 연속 3회 통과 순으로 진행한다. **deploy 성공은 apply 성공이 아니라 PostgreSQL runtime이 목표 profile대로 동작함을 뜻한다.**
+
+| 단계 | 기준 | 기한 |
+| --- | --- | --- |
+| (A) 수렴 | live spec이 목표 profile, instance Pod가 Running/Ready이고 role과 node가 맞음 | instance 수가 바뀌는 전환 `CNPG_CONVERGE_TOPOLOGY_SECONDS`(1200), 설정만 바뀌는 전환 `CNPG_CONVERGE_CONFIG_SECONDS`(300) |
+| (B)(C) 검증 | `verify-cnpg-runtime.sh --expect-from=git` 10초 간격, 연속 3회 PASS. 한 번이라도 FAIL이면 카운터 초기화 | `CNPG_SEMANTIC_SECONDS`(300) |
+
+기한을 넘기면 교정 없이 실패하고 `cnpg-verify-report/` artifact에 진단 번들을 남긴다. 로그는 collapsible section으로 나뉘고 마지막 줄은 `RESULT: preflight=…, apply=…, converge=…, semantic=…`이다. 실패 대응은 [CNPG deploy failure runbook](../../../docs/runbooks/cnpg-deploy-failure.md)을 따른다.
+
+### Runtime verifier (`scripts/verify-cnpg-runtime.sh`)
+
+read-only다. Kubernetes 쪽은 `get`/`logs`/`auth can-i`와 자기 검증 Job의 create/delete만 한다(동사 허용 목록을 계약 테스트로 강제). PostgreSQL 쪽은 digest로 고정한 검증 Job(`scripts/runtime-collector-job.yaml`)이 `saddallar-db-rw`에 `saddallar_monitor`로 접속해 SELECT 한 번을 실행한다. 판정 로직은 `scripts/cnpg_runtime_verify.py`에 있다.
+
+- `--expect-from=git`: Git에서 렌더한 목표 profile 기준. `cnpg-deploy` 사후 검증에만 쓴다.
+- `--expect-from=live`: live Cluster spec에서 도출한 profile 기준. `database-migrate` preflight와 `cnpg-verify`에서 쓴다. spec이 어느 profile에도 해당하지 않으면 FAIL.
+
+Hard gate: Cluster `Ready` condition, `readyInstances`, `currentPrimary == targetPrimary ==` 실제 primary Pod, 1 primary + N-1 replica가 서로 다른 node에 있음, active PVC Bound, node label, 접속한 서버가 primary(`pg_is_in_recovery() = false`, 서버 IP = primary Pod IP), `pg_stat_replication` 집합 = replica 집합 + 전부 streaming, profile별 `synchronous_standby_names`와 `sync_state`. ha-sync에서는 추가로 `source ≠ default`, metadata 조회 성공 + runtime 값과 일치, `FailoverQuorum` status 일치. `status.phase`는 리포트에만 출력한다.
+
+### DB 직렬화와 동시 변경 방지
+
+`cnpg-deploy`, `cnpg-verify`, `database-migrate`는 같은 `resource_group: saddallar-db-migration`을 쓴다(계약 테스트로 강제). `database-migrate`는 migration 전에 `--expect-from=live` preflight를 실행하므로, 같은 pipeline에 CNPG 변경이 있어도 아직 바뀌지 않은 live topology 기준으로 판단한다. Dev push에서 CNPG 경로와 Flyway 경로가 둘 다 바뀌면 `db-change-guard`가 실패하고, 이 job을 needs로 둔 `cnpg-deploy`와 `database-migrate`는 실행되지 않는다. web/schedule pipeline에서는 `rules:changes`가 항상 true라 이 guard가 뜨지 않는다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
+
+### `cnpg-verify` (manual, 재적용 없이 재검증)
+
+사람이 교정 조치를 한 뒤 Dev에서 **Run pipeline**에 `OPS_TASK=cnpg-verify`를 넣고 실행한 pipeline에서만 생성된다. Phase 1(web pipeline 정리) 전까지는 같은 web pipeline에 다른 job도 생성되므로 `cnpg-verify`만 실행한다.
 
 이 `cnpg-deploy` 경로는 기존 `saddallar-db` Cluster만 update한다. Cluster가 없으면 거부하며 새 Cluster 생성은 하지 않는다. Cluster RBAC는 `get`/`patch`만 필수다.
 
