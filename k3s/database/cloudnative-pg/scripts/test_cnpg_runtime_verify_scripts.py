@@ -10,7 +10,17 @@ import yaml
 SCRIPT_DIR = Path(__file__).resolve().parent
 VERIFY = (SCRIPT_DIR / "verify-cnpg-runtime.sh").read_text(encoding="utf-8")
 DEPLOY = (SCRIPT_DIR / "deploy-cnpg.sh").read_text(encoding="utf-8")
-JOB = yaml.safe_load((SCRIPT_DIR / "runtime-collector-job.yaml").read_text(encoding="utf-8"))
+COLLECTOR = (SCRIPT_DIR / "pg-collector.sh").read_text(encoding="utf-8")
+REPO_ROOT = SCRIPT_DIR.parents[3]
+# Every read-only script that talks to the cluster.
+READERS = {"verify-cnpg-runtime.sh": VERIFY, "pg-collector.sh": COLLECTOR}
+JOB = yaml.safe_load((SCRIPT_DIR / "pg-collector-job.yaml").read_text(encoding="utf-8"))
+CNPG_SQL = SCRIPT_DIR / "sql" / "cnpg-runtime.sql"
+
+
+def sql_body(path):
+    return "\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
+                     if not line.strip().startswith("--")).strip()
 
 ALLOWED_KUBE_VERBS = {"auth", "get", "logs", "create", "delete"}
 FORBIDDEN_KUBECTL_VERBS = {
@@ -45,45 +55,67 @@ def kube_verbs(text):
 
 class VerifierAllowlistTest(unittest.TestCase):
     def test_every_kube_call_uses_an_allowed_verb(self):
-        verbs = kube_verbs(VERIFY)
-        self.assertTrue(verbs)
-        for verb, line in verbs:
-            self.assertIn(verb, ALLOWED_KUBE_VERBS, line)
-            if verb == "create":
-                self.assertIn('create -f "${TMP_DIR}/collector-job.yaml"', line)
-            if verb == "delete":
-                self.assertRegex(line, r'delete job "\$\{JOB_NAME\}"')
+        creates = deletes = 0
+        for name, text in READERS.items():
+            for verb, line in kube_verbs(text):
+                self.assertIn(verb, ALLOWED_KUBE_VERBS, (name, line))
+                if verb == "create":
+                    creates += 1
+                    self.assertEqual("pg-collector.sh", name, line)
+                    self.assertIn('create -f "${manifest}"', line)
+                if verb == "delete":
+                    deletes += 1
+                    self.assertEqual("pg-collector.sh", name, line)
+                    self.assertRegex(line, r'delete job "\$\{PG_COLLECTOR_JOB\}"')
+        self.assertEqual((1, 1), (creates, deletes))
 
     def test_direct_kubectl_is_limited_to_context_kustomize_and_the_wrapper(self):
-        for line in code_lines(VERIFY):
-            # kubectl in command position (line start, $(, pipe, &&, ;, if/!).
-            for match in re.finditer(r"(?:^|\$\(|\|\s*|&&\s*|;\s*|\bif\s+|!\s+)kubectl\s+(\S+)", line):
-                self.assertIn(match.group(1), {'--context', 'config', 'kustomize'}, line)
-            self.assertNotRegex(line, r"\bkubectl\s+--context\s+\S+\s+(?!\"\$@\")", line)
+        for name, text in READERS.items():
+            for line in code_lines(text):
+                # kubectl in command position (line start, $(, pipe, &&, ;, if/!).
+                for match in re.finditer(r"(?:^|\$\(|\|\s*|&&\s*|;\s*|\bif\s+|!\s+)kubectl\s+(\S+)", line):
+                    self.assertIn(match.group(1), {'--context', 'config', 'kustomize'}, (name, line))
+                self.assertNotRegex(line, r"\bkubectl\s+--context\s+\S+\s+(?!\"\$@\")", line)
 
     def test_no_mutating_or_corrective_operations(self):
-        for line in code_lines(VERIFY):
-            for verb in FORBIDDEN_KUBECTL_VERBS:
-                self.assertNotRegex(line, rf"\bkube(ctl)?\b[^|;]*\s{re.escape(verb)}\s", line)
-            self.assertNotRegex(line, FORBIDDEN_CORRECTIVE, line)
+        for name, text in READERS.items():
+            for line in code_lines(text):
+                for verb in FORBIDDEN_KUBECTL_VERBS:
+                    self.assertNotRegex(line, rf"\bkube(ctl)?\b[^|;]*\s{re.escape(verb)}\s", (name, line))
+                self.assertNotRegex(line, FORBIDDEN_CORRECTIVE, (name, line))
         for line in code_lines(DEPLOY):
             self.assertNotRegex(line, FORBIDDEN_CORRECTIVE, line)
+
+    def test_readers_use_the_shared_collector(self):
+        for text in (VERIFY,):
+            self.assertIn("pg-collector.sh", text)
+            self.assertIn("pg_collector_preflight", text)
+            self.assertNotIn("PG_COLLECT_JSON_BEGIN", text)  # parsing lives in the library only
 
 
 class CollectorJobTest(unittest.TestCase):
     def container(self):
         return JOB["spec"]["template"]["spec"]["containers"][0]
 
-    def test_collector_sql_is_a_single_select(self):
-        sql = next(e["value"] for e in self.container()["env"] if e["name"] == "COLLECT_SQL")
-        self.assertTrue(sql.lstrip().upper().startswith("SELECT JSON_BUILD_OBJECT("))
-        self.assertNotIn(";", sql)
-        self.assertIsNone(FORBIDDEN_SQL.search(sql.replace("current_setting", "")), sql)
-        self.assertIn("current_setting('cnpg.synchronous_standby_names_metadata', true)", sql)
-        self.assertIn("pg_is_in_recovery()", sql)
-        self.assertIn("inet_server_addr()", sql)
-        self.assertIn("FROM pg_stat_replication", sql)
-        self.assertNotIn("pg_file_settings", sql)
+    def test_collector_sql_files_are_single_selects(self):
+        for path in (CNPG_SQL,):
+            sql = sql_body(path)
+            self.assertTrue(sql.upper().startswith("SELECT JSON_BUILD_OBJECT("), path)
+            self.assertNotIn(";", sql, path)
+            self.assertIsNone(FORBIDDEN_SQL.search(sql.replace("current_setting", "")), (path, sql))
+            self.assertNotIn("pg_file_settings", sql)
+        cnpg = sql_body(CNPG_SQL)
+        self.assertIn("current_setting('cnpg.synchronous_standby_names_metadata', true)", cnpg)
+        self.assertIn("pg_is_in_recovery()", cnpg)
+        self.assertIn("inet_server_addr()", cnpg)
+        self.assertIn("FROM pg_stat_replication", cnpg)
+
+    def test_template_is_filled_only_by_the_collector(self):
+        env = {e["name"]: e.get("value") for e in self.container()["env"]}
+        self.assertEqual("__COLLECT_SQL__", env["COLLECT_SQL"])
+        self.assertEqual("__DATABASE__", env["PGDATABASE"])
+        self.assertEqual("__JOB_NAME__", JOB["metadata"]["name"])
+        self.assertIn('pg_collect cnpg-verify postgres "${SCRIPTS_DIR}/sql/cnpg-runtime.sql"', VERIFY)
 
     def test_job_is_pinned_bounded_and_uses_only_the_monitor_secret(self):
         spec, pod = JOB["spec"], JOB["spec"]["template"]["spec"]
@@ -140,7 +172,7 @@ class DeployUsesVerifierTest(unittest.TestCase):
         # One verify round may start just before the semantic deadline and run
         # for the full collector timeout; the budget must cover it.
         self.assertGreaterEqual(
-            constant(DEPLOY, "ROUND_OVERRUN_SECONDS"), constant(VERIFY, "COLLECTOR_TIMEOUT_SECONDS") + 30
+            constant(DEPLOY, "ROUND_OVERRUN_SECONDS"), constant(COLLECTOR, "PG_COLLECTOR_TIMEOUT_SECONDS") + 30
         )
 
     def test_sync_demotion_exemption_is_shared_and_preflight_only(self):
