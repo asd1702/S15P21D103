@@ -6,29 +6,38 @@
       changes:
         - database/migrations/**/*
         - database/Dockerfile
-        - database/scripts/**/*
         - k3s/database/flyway/**/*
-
         - .gitlab/database.yml
-        - .gitlab/common.yml
-        - .gitlab/backend.yml
-        - .gitlab/agent-server.yml
-        - .gitlab/mcp-server.yml
-        - .gitlab-ci.yml
-
+        - database/scripts/**/*
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
-
-        - AI/agent-server/**/*
-        - k3s/agent-server/**/*
-
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/**/*
-
-        - AI/contracts/**/*
-
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
+        - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - AI/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
+        - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
+        - .gitlab/mcp-server.yml
 
 database-verify:
   stage: test
@@ -60,57 +69,87 @@ database-verify:
       changes:
         - database/migrations/**/*
         - database/Dockerfile
-        - database/scripts/**/*
         - k3s/database/flyway/**/*
-
         - .gitlab/database.yml
-        - .gitlab/common.yml
+        - database/scripts/**/*
+        - BE/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
+        - k3s/ACTIVE_PROFILE
+        - AI/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
         - .gitlab-ci.yml
-
-        - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
-
-        - AI/agent-server/**/*
-        - k3s/agent-server/**/*
-
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/**/*
-
-        - AI/contracts/**/*
-
-        - k3s/ACTIVE_PROFILE
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - database/migrations/**/*
         - database/Dockerfile
-        - database/scripts/**/*
         - k3s/database/flyway/**/*
-
         - .gitlab/database.yml
-        - .gitlab/common.yml
+        - database/scripts/**/*
+        - BE/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
+        - k3s/ACTIVE_PROFILE
+        - AI/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
         - .gitlab-ci.yml
-
-        - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
-
-        - AI/agent-server/**/*
-        - k3s/agent-server/**/*
-
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/**/*
-
-        - AI/contracts/**/*
-
-        - k3s/ACTIVE_PROFILE
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
   before_script:
     - apt-get update
@@ -212,23 +251,38 @@ database-migrate:
       changes:
         - database/migrations/**/*
         - database/Dockerfile
-        - database/scripts/**/*
         - k3s/database/flyway/**/*
         - .gitlab/database.yml
-        - .gitlab/common.yml
-        - .gitlab/backend.yml
-        - .gitlab/agent-server.yml
-        - .gitlab/mcp-server.yml
-        - .gitlab-ci.yml
+        - database/scripts/**/*
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
-        - AI/agent-server/**/*
-        - k3s/agent-server/**/*
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/**/*
-        - AI/contracts/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
+        - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - AI/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
+        - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
+        - .gitlab/mcp-server.yml
       when: manual
       allow_failure: false
 
@@ -236,23 +290,38 @@ database-migrate:
       changes:
         - database/migrations/**/*
         - database/Dockerfile
-        - database/scripts/**/*
         - k3s/database/flyway/**/*
         - .gitlab/database.yml
-        - .gitlab/common.yml
-        - .gitlab/backend.yml
-        - .gitlab/agent-server.yml
-        - .gitlab/mcp-server.yml
-        - .gitlab-ci.yml
+        - database/scripts/**/*
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
-        - AI/agent-server/**/*
-        - k3s/agent-server/**/*
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/**/*
-        - AI/contracts/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
+        - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - AI/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
+        - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
+        - .gitlab/mcp-server.yml
       when: on_success
 
   before_script:

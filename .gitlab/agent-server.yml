@@ -10,18 +10,40 @@ agent-test:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
       changes:
         - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
   before_script:
     - pip install --no-cache-dir uv
@@ -42,9 +64,14 @@ agent-build:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
 
   needs:
@@ -83,18 +110,28 @@ agent-deploy:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - AI/agent-server/**/*
-        - AI/contracts/**/*
-        - k3s/agent-server/**/*
+        - k3s/agent-server/base/**/*
+        - k3s/agent-server/overlays/**/*
+        - k3s/agent-server/env/**/*
         - .gitlab/agent-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: manual
       allow_failure: false

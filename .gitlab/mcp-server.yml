@@ -10,18 +10,40 @@ mcp-test:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
       changes:
         - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
   before_script:
     - pip install --no-cache-dir uv
@@ -42,9 +64,14 @@ mcp-build:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
 
   needs:
@@ -83,18 +110,28 @@ mcp-deploy:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - AI/mcp-server/**/*
-        - AI/contracts/**/*
-        - k3s/mcp-server/**/*
+        - k3s/mcp-server/base/**/*
+        - k3s/mcp-server/overlays/**/*
+        - k3s/mcp-server/env/**/*
         - .gitlab/mcp-server.yml
+        - AI/contracts/**/*
+        - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: manual
       allow_failure: false

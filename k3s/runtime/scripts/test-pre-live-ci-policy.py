@@ -86,9 +86,19 @@ def check_cnpg_runtime_verification(database):
     guard = cnpg["db-change-guard"]
     guard_rule = guard["rules"][0]
     assert guard_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
-    assert {"k3s/database/cloudnative-pg/**/*", "database/migrations/**/*", "k3s/database/flyway/**/*"} <= set(
-        guard_rule["changes"]
-    )
+    assert set(guard_rule["changes"]) == {
+        "k3s/database/cloudnative-pg/kustomization.yaml",
+        "k3s/database/cloudnative-pg/base/**/*",
+        "k3s/database/cloudnative-pg/overlays/**/*",
+        "k3s/database/cloudnative-pg/environments/**/*",
+        ".gitlab/cnpg.yml",
+        "k3s/database/cloudnative-pg/scripts/**/*",
+        "database/migrations/**/*",
+        "database/Dockerfile",
+        "k3s/database/flyway/**/*",
+        ".gitlab/database.yml",
+        "database/scripts/**/*",
+    }
     assert guard["rules"][-1] == {"when": "never"}
     assert guard["variables"]["GIT_DEPTH"] == "0"
     assert guard["script"] == ['bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/db-change-guard.sh"']
@@ -105,10 +115,18 @@ def main():
 
     assert root_ci["variables"]["RUNTIME_DEPLOY_MODE"] == "manual"
 
-    kafka_paths = {
-        "k3s/infra/kafka/**/*",
+    # Phase 3: validate = src/state/ci-own + bootstrap + ci-shared; deploy excludes
+    # ci-shared and the operator-applied bootstrap.
+    kafka_deploy_paths = {
+        "k3s/infra/kafka/kustomization.yaml",
+        "k3s/infra/kafka/workload/**/*",
         ".gitlab/kafka.yml",
-        ".gitlab-ci.yml",
+        "k3s/infra/kafka/scripts/**/*",
+    }
+    kafka_paths = kafka_deploy_paths | {
+        "k3s/infra/kafka/bootstrap/**/*",
+        ".gitlab-ci.yml", ".gitlab/common.yml", ".gitlab/ci-policy.yml", ".gitlab/paths/**/*",
+        "k3s/runtime/gitlab/**/*", "k3s/runtime/scripts/require-latest-desired-state.sh",
     }
     kafka_rules = kafka[".kafka-change-rules"]
     mr_rule = rule_with(
@@ -131,7 +149,7 @@ def main():
     deploy_rule = rule_with(kafka_deploy, 'CI_COMMIT_BRANCH == "Dev"')
     assert deploy_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
     assert_rule(deploy_rule, when="manual", allow_failure=False)
-    assert set(deploy_rule["changes"]) == kafka_paths
+    assert set(deploy_rule["changes"]) == kafka_deploy_paths
     assert 'CI_PIPELINE_SOURCE == "merge_request_event"' not in str(
         kafka_deploy["rules"]
     )
@@ -184,16 +202,17 @@ def main():
     assert 'REDIS_CONFIG_ONLY == "true"' in redis_config_only_rule["if"]
     assert redis_deploy_rules["rules"].index(redis_config_only_rule) == 0
     redis_paths = {
-        "k3s/redis/**/*",
-        "k3s/runtime/overlays/**/*",
-        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
-        "k3s/runtime/scripts/deploy-redis-runtime.sh",
-        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
-        "k3s/runtime/scripts/sync-runtime-config.sh",
-        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        "k3s/redis/base/**/*",
+        "k3s/redis/env/**/*",
         ".gitlab/runtime.yml",
-        ".gitlab/common.yml",
-        ".gitlab-ci.yml",
+        "k3s/redis/scripts/**/*",
+        "k3s/runtime/scripts/deploy-redis-runtime.sh",
+        "k3s/runtime/overlays/**/*",
+        "k3s/runtime/pruning/**/*",
+        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
+        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
+        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        "k3s/runtime/scripts/sync-runtime-config.sh",
         "k3s/ACTIVE_PROFILE",
     }
     redis_auto = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
@@ -202,7 +221,7 @@ def main():
     redis_manual = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
     assert_rule(redis_manual, when="manual", allow_failure=False)
     assert set(redis_manual["changes"]) == redis_paths
-    assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*"} & redis_paths
+    assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab-ci.yml", ".gitlab/common.yml"} & redis_paths
 
     redis = runtime["redis-deploy"]
     assert ".redis-deploy-rules" in redis["extends"]

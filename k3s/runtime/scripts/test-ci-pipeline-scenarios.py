@@ -42,20 +42,60 @@ EXPECTED_ENVIRONMENTS = {
     "kafka-deploy": "ci-infra/kafka",
 }
 READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify"}
-GUARD_PATHS_FILE = Path(__file__).resolve().parents[1] / "gitlab" / "desired-state-paths.txt"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+GUARD_PATHS_FILE = REPO_ROOT / ".gitlab" / "paths" / "desired-state-paths.txt"
+COMPONENTS = __import__("yaml").safe_load((REPO_ROOT / ".gitlab" / "paths" / "components.yml").read_text())
+CI_SHARED = list(COMPONENTS["ci-shared"])
 GUARD_SCRIPT = 'bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" {job}'
 # Paths that change the deployed result beyond rules:changes (image sources,
 # shared contracts, deploy scripts). Each must be in the job's guard section.
 REQUIRED_GUARD_PATHS = {
-    "backend-deploy": {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*"},
-    "backend-config-deploy": {"k3s/backend/**/*", "k3s/runtime/**/*"},
+    "backend-deploy": {"BE/**/*", "k3s/backend/base/**/*", "k3s/runtime/overlays/**/*",
+                       "k3s/runtime/scripts/deploy-backend-runtime.sh", "k3s/redis/base/**/*"},
+    "backend-config-deploy": {"k3s/backend/base/**/*", "k3s/runtime/overlays/**/*", "k3s/redis/base/**/*"},
     "agent-deploy": {"AI/agent-server/**/*", "AI/contracts/**/*", "k3s/runtime/scripts/deploy-ai-runtime.sh"},
     "mcp-deploy": {"AI/mcp-server/**/*", "AI/contracts/**/*", "k3s/runtime/scripts/deploy-ai-runtime.sh"},
     "database-migrate": {"database/migrations/**/*", "database/Dockerfile", "k3s/database/flyway/**/*",
                          "k3s/database/cloudnative-pg/scripts/**/*"},
-    "cnpg-deploy": {"k3s/database/cloudnative-pg/**/*"},
-    "redis-deploy": {"k3s/redis/**/*"},
-    "kafka-deploy": {"k3s/infra/kafka/**/*"},
+    "cnpg-deploy": {"k3s/database/cloudnative-pg/base/**/*", "k3s/database/cloudnative-pg/overlays/**/*",
+                    "k3s/database/cloudnative-pg/environments/**/*"},
+    "redis-deploy": {"k3s/redis/base/**/*"},
+    "kafka-deploy": {"k3s/infra/kafka/workload/**/*"},
+}
+
+# Phase 3 change matrix (Dev push). Every set is exact. Flyway still follows
+# app changes until Phase 4.
+BACKEND_FILE = "BE/src/main/java/App.java"
+CNPG_FILE = "k3s/database/cloudnative-pg/overlays/ha-sync/patch-cluster.yaml"
+KAFKA_FILE = "k3s/infra/kafka/workload/kafka-1-statefulset.yaml"
+REDIS_FILE = "k3s/redis/base/deployment.yaml"
+AGENT_FILE = "AI/agent-server/app/main.py"
+MCP_FILE = "AI/mcp-server/app/main.py"
+APP_FLYWAY = {"database-verify", "flyway-build", "database-migrate"}
+CHANGE_MATRIX = {
+    "Backend only": ([BACKEND_FILE], {
+        "backend-test", "runtime-validate", "backend-build", "backend-deploy"} | APP_FLYWAY),
+    "CNPG manifest only": ([CNPG_FILE], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
+    "Kafka manifest only": ([KAFKA_FILE], {"kafka-validate", "kafka-deploy"}),
+    "Kafka bootstrap only": (["k3s/infra/kafka/bootstrap/rolebinding.yaml"], {"kafka-validate"}),
+    "Redis manifest only": ([REDIS_FILE], {"runtime-validate", "redis-deploy"}),
+    "Flyway migration only": ([MIGRATION], {"db-change-guard"} | APP_FLYWAY),
+    "Agent only": ([AGENT_FILE], {"agent-test", "agent-build", "agent-deploy"} | APP_FLYWAY),
+    "MCP only": ([MCP_FILE], {"mcp-test", "mcp-build", "mcp-deploy"} | APP_FLYWAY),
+    "AI deploy script only": (["k3s/runtime/scripts/deploy-ai-runtime.sh"], {
+        "agent-test", "agent-build", "agent-deploy", "mcp-test", "mcp-build", "mcp-deploy"} | APP_FLYWAY),
+    ".gitlab/common.yml only": ([".gitlab/common.yml"], {
+        "backend-test", "runtime-validate", "agent-test", "mcp-test", "database-verify",
+        "cnpg-validate", "kafka-validate"}),
+    ".gitlab-ci.yml only": ([".gitlab-ci.yml"], {
+        "backend-test", "runtime-validate", "agent-test", "mcp-test", "database-verify",
+        "cnpg-validate", "kafka-validate"}),
+    ".gitlab/cnpg.yml only": ([".gitlab/cnpg.yml"], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
+    "CNPG README only": (["k3s/database/cloudnative-pg/README.md"], set()),
+    "docs only": (["docs/ci-cd-refactor.md"], set()),
+    "several components": ([CNPG_FILE, KAFKA_FILE, BACKEND_FILE], {
+        "cnpg-validate", "db-change-guard", "cnpg-deploy", "kafka-validate", "kafka-deploy",
+        "backend-test", "runtime-validate", "backend-build", "backend-deploy"} | APP_FLYWAY),
 }
 
 
@@ -117,25 +157,22 @@ def check_expression_semantics():
 
 
 def check_requested_scenarios():
-    # (a) BE-only MR: validation only.
-    assert run(mr(BE)) == {"backend-test": "on_success", "database-verify": "on_success"}
-    # (b) CNPG-only MR.
-    assert run(mr(CNPG)) == {"cnpg-validate": "on_success"}
-    # (c) Dev push: build + manual mutations for the changed component only.
-    assert run(push(BE)) == {
-        "backend-test": "on_success",
-        "database-verify": "on_success",
-        "backend-build": "on_success",
-        "flyway-build": "on_success",
-        "runtime-validate": "on_success",
-        "database-migrate": "manual",
-        "backend-deploy": "manual",
-    }
-    assert run(push(CNPG)) == {
-        "cnpg-validate": "on_success",
-        "db-change-guard": "on_success",
-        "cnpg-deploy": "manual",
-    }
+    # Phase 3 change matrix: exact job sets for Dev push, and MR pipelines only
+    # ever validate.
+    for label, (files, expected) in CHANGE_MATRIX.items():
+        created = set(run(push(*files)) or {})
+        assert created == expected, (label, created ^ expected)
+        mr_created = set(run(mr(*files)) or {})
+        assert mr_created == {job for job in expected if stage_of(CONFIG, job) == "test"
+                              and job not in {"runtime-validate", "db-change-guard"}}, (label, mr_created)
+    # The original incident: a CNPG-only change exposes no other mutation.
+    mutations = {j for j in run(push(CNPG_FILE)) if stage_of(CONFIG, j) in {"migrate", "deploy"}}
+    assert mutations == {"cnpg-deploy"}, mutations
+    # Mutations stay manual.
+    assert run(push(BACKEND_FILE))["backend-deploy"] == "manual"
+    assert run(push(CNPG_FILE))["cnpg-deploy"] == "manual"
+    # A documentation-only change triggers nothing.
+    assert run(mr("docs/ci-cd-refactor.md")) is None
     # CNPG + migration in one push: the guard is in the same pipeline and both
     # DB mutation jobs depend on it (it fails at runtime, so neither runs).
     both = run(push(CNPG, MIGRATION))
@@ -143,9 +180,9 @@ def check_requested_scenarios():
     all_jobs = jobs(CONFIG)
     for name in ("cnpg-deploy", "database-migrate"):
         assert {"job": "db-change-guard", "optional": True} in all_jobs[name]["needs"], name
-    # (d) Dev web without variables: no pipeline at all.
+    # Dev web without variables: no pipeline at all.
     assert run(web()) is None
-    # (e) Config-only web flow keeps working and nothing else appears.
+    # Config-only web flow keeps working and nothing else appears.
     assert run(web(RUNTIME_CONFIG_ONLY="true")) == {
         "runtime-validate": "on_success",
         "backend-config-deploy": "on_success",
@@ -155,6 +192,21 @@ def check_requested_scenarios():
         "backend-config-deploy": "on_success",
         "redis-deploy": "on_success",
     }
+
+
+def representative(pattern):
+    return pattern.replace("**/*", "sim/file.txt")
+
+
+def check_ci_shared_never_mutates():
+    # Any shared CI file alone: validation only, never build/migrate/deploy.
+    for pattern in CI_SHARED:
+        path = representative(pattern)
+        for scen in (push(path), mr(path)):
+            created = run(scen) or {}
+            assert not {j for j in created if stage_of(CONFIG, j) in MUTATION_STAGES}, (path, created)
+    everything = run(push(*[representative(p) for p in CI_SHARED]))
+    assert not {j for j in everything if stage_of(CONFIG, j) in MUTATION_STAGES}, everything
 
 
 def check_ops_and_filtered_pipelines():
@@ -170,7 +222,7 @@ def check_ops_and_filtered_pipelines():
     assert run(push(BE, branch="Dev_infra")) is None
     assert run(mr(BE, target="Dev_BE")) is None
     assert run(scenario("web", branch="Dev_infra", variables={"OPS_TASK": "cnpg-verify"})) is None
-    # A Dev push that touches no pipeline path creates no pipeline.
+    # A Dev push that touches no component path creates no pipeline.
     assert run(push("README.md")) is None
 
 
@@ -271,16 +323,20 @@ def check_latest_desired_state_guard():
             assert not missing, (name, missing)
         # Image sources and deploy scripts are compared too.
         assert REQUIRED_GUARD_PATHS[name] <= guarded, (name, REQUIRED_GUARD_PATHS[name] - guarded)
+        # Shared CI files are not desired state: they never block an old pipeline.
+        assert not set(CI_SHARED) & guarded, (name, set(CI_SHARED) & guarded)
+    assert "BE/**/*" not in sections["backend-config-deploy"]
     # Read-only jobs never run the deploy guard.
     for name, job in all_jobs.items():
         if name not in sections:
-            assert "require-latest-desired-state.sh" not in str(job.get("script")), name
+            assert '/k3s/runtime/scripts/require-latest-desired-state.sh"' not in str(job.get("script")), name
 
 
 def main():
     check_expression_semantics()
     check_workflow_itself()
     check_requested_scenarios()
+    check_ci_shared_never_mutates()
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()
     check_mutations_only_in_push_or_explicit_web()
