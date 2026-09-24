@@ -25,10 +25,10 @@ POLL_INTERVAL_SECONDS="${CNPG_POLL_INTERVAL_SECONDS:-10}"
 # Job timeout budget (checked against the effective GitLab job timeout before
 # apply): remaining preflight + dry-run + apply, one verify round that starts
 # just before the semantic deadline (collector timeout 150s + margin), and the
-# failure-path diagnostics bundle.
+# failure path (one judged report round + diagnostics bundle).
 PREP_MARGIN_SECONDS=240
 ROUND_OVERRUN_SECONDS=180
-DIAGNOSTICS_MARGIN_SECONDS=180
+DIAGNOSTICS_MARGIN_SECONDS=360
 REQUIRED_CONSECUTIVE_PASSES=3
 TMP_DIR="$(mktemp -d)"
 
@@ -36,10 +36,13 @@ RESULT_PREFLIGHT="NOT_RUN"
 RESULT_APPLY="NOT_RUN"
 RESULT_CONVERGE="NOT_RUN"
 RESULT_SEMANTIC="NOT_RUN"
+# Whether the runtime replication mode (sync/async) matches the target, from
+# the verifier's REPLICATION-MODE line. Report only; it never decides success.
+RESULT_REPLICATION_MODE="NOT_RUN"
 print_result() {
   local status=$?
   rm -rf -- "${TMP_DIR}"
-  echo "RESULT: preflight=${RESULT_PREFLIGHT}, apply=${RESULT_APPLY}, converge=${RESULT_CONVERGE}, semantic=${RESULT_SEMANTIC}"
+  echo "RESULT: preflight=${RESULT_PREFLIGHT}, apply=${RESULT_APPLY}, converge=${RESULT_CONVERGE}, semantic=${RESULT_SEMANTIC}, replication_mode=${RESULT_REPLICATION_MODE}"
   exit "${status}"
 }
 trap print_result EXIT
@@ -48,6 +51,23 @@ trap 'exit 130' INT TERM
 fail() {
   echo "$1" >&2
   exit 1
+}
+
+replication_mode_of() {
+  local line
+  line="$(grep '^REPLICATION-MODE:' "$1" | tail -n 1 || true)"
+  if [[ -n "${line}" ]]; then
+    printf '%s' "${line#REPLICATION-MODE: }"
+  else
+    printf 'UNKNOWN'
+  fi
+}
+
+summary_of() {
+  local line
+  line="$(grep '^SUMMARY:' "$1" | tail -n 1 || true)"
+  [[ -n "${line}" ]] || line="SUMMARY: FAIL(verifier error: $(tail -n 1 "$1"))"
+  printf '%s' "${line#SUMMARY: }"
 }
 
 section_start() {
@@ -110,11 +130,28 @@ mapfile -t DESIRED <<< "${DESIRED_DATA}"
 DESIRED_PROFILE="${DESIRED[0]}" DESIRED_INSTANCES="${DESIRED[1]}" DESIRED_SYNC="${DESIRED[2]}"
 
 if [[ "${DESIRED_INSTANCES}" == "3" ]]; then
-  DB_NODES="$(kubectl --context "${KUBE_CONTEXT}" get nodes -l database=postgres -o json)" || \
-    fail "Could not inspect database=postgres nodes before HA deployment."
-  printf '%s\n' "${DB_NODES}" > "${TMP_DIR}/db-nodes.json"
-  python3 "${CNPG_DIR}/scripts/cnpg_preflight.py" ha-nodes "${TMP_DIR}/db-nodes.json" || \
-    fail "HA node readiness/schedulability preflight failed."
+  # ha-sync -> ha-async only removes synchronous replication: same instance
+  # count, no new Pod to schedule. It is the emergency path when a DB node is
+  # lost under dataDurability=required, so it must not depend on 3 Ready DB
+  # nodes. The rule lives in cnpg_profiles.is_sync_demotion only.
+  SYNC_DEMOTION="$(python3 "${CNPG_DIR}/scripts/cnpg_profiles.py" demotion \
+    "${TMP_DIR}/current.json" "${TMP_DIR}/desired.yaml")" || \
+    fail "Could not evaluate the ha-sync -> ha-async demotion rule."
+  if [[ "${SYNC_DEMOTION}" == "true" ]]; then
+    PRIMARY_JSON="$(kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" \
+      get pods -l 'cnpg.io/cluster=saddallar-db,cnpg.io/podRole=instance,cnpg.io/instanceRole=primary' -o json)" || \
+      fail "Could not inspect the current primary for the sync demotion."
+    printf '%s\n' "${PRIMARY_JSON}" > "${TMP_DIR}/primary-pods.json"
+    DEMOTION_PRIMARY="$(python3 "${CNPG_DIR}/scripts/cnpg_preflight.py" primary-ready "${TMP_DIR}/primary-pods.json")" || \
+      fail "Emergency sync demotion refused: the current primary is not Running/Ready."
+    echo "EMERGENCY SYNC DEMOTION (ha-sync -> ha-async): DB node count/hostname preflight exempted; primary $(head -n 1 <<< "${DEMOTION_PRIMARY}") is Running/Ready. Post-deploy gates are unchanged."
+  else
+    DB_NODES="$(kubectl --context "${KUBE_CONTEXT}" get nodes -l database=postgres -o json)" || \
+      fail "Could not inspect database=postgres nodes before HA deployment."
+    printf '%s\n' "${DB_NODES}" > "${TMP_DIR}/db-nodes.json"
+    python3 "${CNPG_DIR}/scripts/cnpg_preflight.py" ha-nodes "${TMP_DIR}/db-nodes.json" || \
+      fail "HA node readiness/schedulability preflight failed."
+  fi
 fi
 
 CURRENT_DATA="$(python3 - "${TMP_DIR}/current.json" <<'PY'
@@ -263,7 +300,20 @@ done
 section_end cnpg_converge
 
 if [[ "${converged}" != "true" ]]; then
-  bash "${VERIFY_SCRIPT}" --diagnostics-only --report-dir="${REPORT_DIR}" || true
+  # One judged round for the report only (the job fails regardless): shows
+  # which gates fail and whether the replication mode change reached runtime,
+  # e.g. a sync demotion while a DB node is down.
+  section_start cnpg_verify "Runtime verification report after convergence failure"
+  if bash "${VERIFY_SCRIPT}" --expect-from=git --report-dir="${REPORT_DIR}" \
+      --label=after-converge-failure > "${TMP_DIR}/verify.out" 2>&1; then
+    RESULT_SEMANTIC="PASS(report-only)"
+    bash "${VERIFY_SCRIPT}" --diagnostics-only --report-dir="${REPORT_DIR}" || true
+  else
+    RESULT_SEMANTIC="$(summary_of "${TMP_DIR}/verify.out")"
+  fi
+  RESULT_REPLICATION_MODE="$(replication_mode_of "${TMP_DIR}/verify.out")"
+  cat "${TMP_DIR}/verify.out"
+  section_end cnpg_verify
   fail "CNPG did not converge to ${DESIRED_PROFILE} within ${CONVERGE_SECONDS}s. No corrective action was taken."
 fi
 RESULT_CONVERGE="OK"
@@ -285,11 +335,10 @@ while (( SECONDS < DEADLINE )); do
     echo "verify round ${round}: PASS (${streak}/${REQUIRED_CONSECUTIVE_PASSES})"
   else
     streak=0
-    last_summary="$(grep '^SUMMARY:' "${TMP_DIR}/verify.out" | tail -n 1 || true)"
-    [[ -n "${last_summary}" ]] || \
-      last_summary="SUMMARY: FAIL(verifier error: $(tail -n 1 "${TMP_DIR}/verify.out"))"
+    last_summary="SUMMARY: $(summary_of "${TMP_DIR}/verify.out")"
     echo "verify round ${round}: ${last_summary#SUMMARY: } (streak reset)"
   fi
+  RESULT_REPLICATION_MODE="$(replication_mode_of "${TMP_DIR}/verify.out")"
   if (( streak >= REQUIRED_CONSECUTIVE_PASSES )); then
     break
   fi

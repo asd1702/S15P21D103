@@ -143,6 +143,18 @@ class DeployUsesVerifierTest(unittest.TestCase):
             constant(DEPLOY, "ROUND_OVERRUN_SECONDS"), constant(VERIFY, "COLLECTOR_TIMEOUT_SECONDS") + 30
         )
 
+    def test_sync_demotion_exemption_is_shared_and_preflight_only(self):
+        self.assertIn('cnpg_profiles.py" demotion', DEPLOY)
+        self.assertIn('cnpg_preflight.py" primary-ready', DEPLOY)
+        self.assertIn('cnpg_preflight.py" ha-nodes', DEPLOY)
+        # The rule itself is not re-implemented in the shell script.
+        self.assertNotRegex(DEPLOY, r'==\s*"ha-sync"')
+        self.assertNotRegex(DEPLOY, r'==\s*"ha-async"')
+        # The exemption only affects preflight; nothing after dry-run reads it.
+        dry_run = DEPLOY.index("apply --dry-run=server -k")
+        self.assertTrue(all(m.start() < dry_run for m in re.finditer(r"SYNC_DEMOTION", DEPLOY)))
+        self.assertTrue(all(m.start() < dry_run for m in re.finditer(r"DEMOTION_PRIMARY", DEPLOY)))
+
     def test_profile_classification_is_shared(self):
         self.assertIn('cnpg_profiles.py" rendered', DEPLOY)
         self.assertIn('cnpg_profiles.py" live', DEPLOY)

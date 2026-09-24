@@ -7,11 +7,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cnpg_profiles import EXPECTED_SYNC, ProfileError, classify_profile
+from cnpg_profiles import EXPECTED_SYNC, ProfileError, classify_profile, is_sync_demotion
 from cnpg_runtime_verify import (
     SyncConfig,
+    build_report,
     evaluate,
     parse_sync_standby_names,
+    render_table,
     resolve_expected_profile,
 )
 
@@ -86,6 +88,24 @@ def healthy(profile):
     if sync:
         snapshot["failover_quorum"] = {"status": {
             "method": "ANY", "primary": PRIMARY, "standbyNames": list(REPLICAS), "standbyNumber": 1}}
+    return snapshot
+
+
+def node_down(sync_released=True):
+    """After ha-sync -> ha-async with app-03 (replica saddallar-db-3) down."""
+    snapshot = healthy("ha-async")
+    status = snapshot["cluster"]["status"]
+    status.update(readyInstances=2, phase="Waiting for the instances to become active")
+    status["conditions"][0]["status"] = "False"
+    down = next(p for p in snapshot["pods"]["items"] if p["metadata"]["name"] == "saddallar-db-3")
+    down["status"]["conditions"][0]["status"] = "False"
+    snapshot["pg"]["replication"] = [
+        row for row in snapshot["pg"]["replication"] if row["application_name"] != "saddallar-db-3"]
+    if not sync_released:
+        # Same shape as the reload incident: file changed, runtime still sync.
+        snapshot["pg"]["synchronous_standby_names"] = SSN
+        snapshot["pg"]["settings"][0].update(setting=SSN, source="configuration file")
+        snapshot["pg"]["replication"][0]["sync_state"] = "quorum"
     return snapshot
 
 
@@ -305,6 +325,78 @@ class PostgresGateTest(unittest.TestCase):
         self.assertIn("pg.pending_restart_other", {c.name for c in checks if c.status == "WARN"})
         snapshot["pg"]["pending_restart"] = ["max_wal_senders"]
         self.assertEqual({"pg.pending_restart"}, failed(snapshot, "ha-async"))
+
+
+class SyncDemotionTest(unittest.TestCase):
+    def test_only_ha_sync_to_ha_async_is_a_demotion(self):
+        for live, desired, expected in (
+            ("ha-sync", "ha-async", True),
+            ("ha-async", "ha-async", False),
+            ("ha-async", "ha-sync", False),
+            ("ha-sync", "ha-sync", False),
+            ("single", "ha-async", False),
+            ("ha-async", "single", False),
+        ):
+            self.assertIs(expected, is_sync_demotion(cluster_spec(live), cluster_spec(desired)), (live, desired))
+
+    def test_unknown_live_spec_is_not_a_demotion(self):
+        live = cluster_spec("ha-sync")
+        live["postgresql"]["synchronous"]["number"] = 2
+        self.assertFalse(is_sync_demotion(live, cluster_spec("ha-async")))
+        live = cluster_spec("ha-sync")
+        live["affinity"]["podAntiAffinityType"] = "preferred"
+        self.assertFalse(is_sync_demotion(live, cluster_spec("ha-async")))
+
+
+class ReplicationModeReportTest(unittest.TestCase):
+    def report(self, snapshot, profile):
+        return build_report(evaluate(snapshot, profile), profile, "git", snapshot)
+
+    def test_node_down_after_demotion_fails_overall_but_sync_release_passes(self):
+        snapshot = node_down(sync_released=True)
+        self.assertEqual(
+            {"cluster.ready_condition", "cluster.ready_instances", "pods.topology", "pg.replication_set"},
+            failed(snapshot, "ha-async"),
+        )
+        report = self.report(snapshot, "ha-async")
+        self.assertEqual("FAIL", report["result"])
+        self.assertEqual("PASS", report["replication_mode"]["result"])
+        self.assertEqual("async", report["replication_mode"]["expected"])
+        self.assertEqual({"pg.synchronous_standby_names": "PASS", "pg.sync_state": "PASS"},
+                         report["replication_mode"]["gates"])
+        self.assertEqual("default", report["replication_mode"]["synchronous_standby_names_source"])
+        table = render_table(report)
+        self.assertIn("REPLICATION-MODE: PASS(async)", table)
+        self.assertTrue(table.endswith("SUMMARY: FAIL(cluster.ready_condition,cluster.ready_instances,"
+                                       "pods.topology,pg.replication_set)"))
+
+    def test_node_down_with_sync_still_active_reports_replication_mode_fail(self):
+        snapshot = node_down(sync_released=False)
+        report = self.report(snapshot, "ha-async")
+        self.assertEqual("FAIL", report["replication_mode"]["result"])
+        self.assertIn("pg.synchronous_standby_names", report["replication_mode"]["detail"])
+        self.assertIn("pg.sync_state", report["replication_mode"]["detail"])
+        self.assertIn("REPLICATION-MODE: FAIL(async: not applied at runtime", render_table(report))
+
+    def test_async_source_is_report_only(self):
+        snapshot = healthy("ha-async")
+        snapshot["pg"]["settings"][0]["source"] = "configuration file"
+        self.assertEqual(set(), failed(snapshot, "ha-async"))
+        self.assertEqual("PASS", self.report(snapshot, "ha-async")["replication_mode"]["result"])
+
+    def test_sync_profile_groups_all_sync_gates(self):
+        report = self.report(IncidentReproductionTest().incident(), "ha-sync")
+        self.assertEqual("FAIL", report["replication_mode"]["result"])
+        self.assertEqual(
+            {"pg.synchronous_standby_names", "pg.synchronous_standby_names_source", "pg.sync_state",
+             "pg.sync_metadata", "failover_quorum.status"},
+            set(report["replication_mode"]["gates"]))
+        self.assertEqual("PASS", self.report(healthy("ha-sync"), "ha-sync")["replication_mode"]["result"])
+
+    def test_no_runtime_data_is_not_a_pass(self):
+        snapshot = healthy("ha-async")
+        snapshot["pg"] = {"collect_error": "collector Job failed"}
+        self.assertEqual("FAIL", self.report(snapshot, "ha-async")["replication_mode"]["result"])
 
 
 class ExpectFromTest(unittest.TestCase):
