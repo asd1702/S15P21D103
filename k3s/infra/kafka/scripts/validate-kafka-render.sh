@@ -51,4 +51,48 @@ fi
 grep -q '^kind: Namespace$' "$BOOTSTRAP_RENDERED"
 grep -q '^kind: Role$' "$BOOTSTRAP_RENDERED"
 grep -q '^kind: RoleBinding$' "$BOOTSTRAP_RENDERED"
+grep -q '^kind: ServiceAccount$' "$BOOTSTRAP_RENDERED"
+
+# kafka-deploy runs as the dedicated gitlab-cd/kafka-deployer ServiceAccount.
+BOOTSTRAP_FILE="$BOOTSTRAP_RENDERED" python3 - <<'PY'
+import os
+
+import yaml
+
+with open(os.environ["BOOTSTRAP_FILE"], "r", encoding="utf-8") as stream:
+    documents = [doc for doc in yaml.safe_load_all(stream) if doc]
+
+
+def find(kind, name, namespace):
+    for doc in documents:
+        metadata = doc.get("metadata", {})
+        if (
+            doc.get("kind") == kind
+            and metadata.get("name") == name
+            and metadata.get("namespace") == namespace
+        ):
+            return doc
+    raise AssertionError(f"{kind} {namespace}/{name} is missing from bootstrap")
+
+
+find("ServiceAccount", "kafka-deployer", "gitlab-cd")
+binding = find("RoleBinding", "kafka-deployer", "kafka")
+assert binding["roleRef"] == {
+    "apiGroup": "rbac.authorization.k8s.io",
+    "kind": "Role",
+    "name": "kafka-deployer",
+}, "kafka-deployer RoleBinding must reference the kafka-deployer Role"
+subjects = {
+    (subject.get("kind"), subject.get("namespace"), subject.get("name"))
+    for subject in binding.get("subjects", [])
+}
+assert ("ServiceAccount", "gitlab-cd", "kafka-deployer") in subjects, (
+    "kafka-deployer RoleBinding must bind gitlab-cd/kafka-deployer"
+)
+# default stays only for the documented transition; nothing else may be bound.
+assert subjects <= {
+    ("ServiceAccount", "gitlab-cd", "kafka-deployer"),
+    ("ServiceAccount", "gitlab-cd", "default"),
+}, "kafka-deployer RoleBinding has unexpected subjects"
+PY
 echo "Kafka manifest validation passed without Kubernetes access."
