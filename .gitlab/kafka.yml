@@ -65,6 +65,11 @@ kafka-deploy:
       allow_failure: false
     - when: never
 
+  variables:
+    # Only this job runs as the Kafka deploy identity. The k3s-cd runner must
+    # allow it with service_account_overwrite_allowed = "^kafka-deployer$".
+    KUBERNETES_SERVICE_ACCOUNT_OVERWRITE: kafka-deployer
+
   resource_group: infra-kafka-deploy
   allow_failure: false
 

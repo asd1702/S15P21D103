@@ -8,8 +8,9 @@ The manifest is split by ownership:
 
 ```text
 k3s/infra/kafka/bootstrap/
-  Namespace/kafka and the namespace-scoped CI Role/RoleBinding
-  operator-applied once
+  Namespace/kafka, ServiceAccount gitlab-cd/kafka-deployer, and the
+  namespace-scoped CI Role/RoleBinding
+  operator-applied
 
 k3s/infra/kafka/workload/
   Kafka Services and StatefulSets
@@ -22,18 +23,53 @@ bootstrap RBAC.
 
 ## Bootstrap RBAC
 
-An operator applies `bootstrap/` once, after confirming that the
-`gitlab-cd` namespace and its `default` ServiceAccount exist. The
-`kafka-deployer` Role is namespace-scoped to `kafka` and grants only the
-StatefulSet, Service, Pod read/log, and PVC read permissions required by the
-deployment job. It grants no Secret, Namespace, Node, ClusterRole, or
-ClusterRoleBinding access. The RoleBinding subject is:
+An operator applies `bootstrap/` after confirming that the `gitlab-cd`
+namespace exists. It creates the dedicated `gitlab-cd/kafka-deployer`
+ServiceAccount. The `kafka-deployer` Role is namespace-scoped to `kafka` and
+grants only the StatefulSet, Service, Pod read/log, and PVC read permissions
+required by the deployment job. It grants no Secret, Namespace, Node,
+ClusterRole, or ClusterRoleBinding access. The RoleBinding subject is:
 
 ```text
-system:serviceaccount:gitlab-cd:default
+system:serviceaccount:gitlab-cd:kafka-deployer
 ```
 
+During the migration away from the shared runner identity the RoleBinding
+also keeps `system:serviceaccount:gitlab-cd:default`. That subject is
+transitional and is removed in a follow-up change once the steps below are
+complete.
+
 Bootstrap is deliberately outside the normal CI workload path.
+
+### Runner identity
+
+The `k3s-cd` runner also runs the runtime deployment jobs, so its default
+build-pod ServiceAccount must not carry Kafka permissions. Only
+`kafka-deploy` switches identity, through
+`KUBERNETES_SERVICE_ACCOUNT_OVERWRITE: kafka-deployer`. The runner must allow
+exactly that overwrite in its Helm values (`runners.config`):
+
+```toml
+[runners.kubernetes]
+  # service_account stays unchanged (default)
+  service_account_overwrite_allowed = "^kafka-deployer$"
+```
+
+`deploy-kafka.sh` fails closed unless `kubectl auth whoami` reports
+`system:serviceaccount:gitlab-cd:kafka-deployer`.
+
+### Migration from gitlab-cd/default
+
+1. Apply `bootstrap/` (creates the ServiceAccount; the RoleBinding binds both
+   `kafka-deployer` and `default`, so the existing job keeps working).
+2. Add `service_account_overwrite_allowed = "^kafka-deployer$"` to the
+   `k3s-cd` runner and upgrade the Helm release.
+3. Merge the CI change that sets the overwrite and the whoami preflight, then
+   run the manual `kafka-deploy` job once and confirm the preflight passes.
+4. Follow-up change: remove the `default` subject, re-apply `bootstrap/`, and
+   confirm
+   `kubectl auth can-i patch statefulsets.apps -n kafka --as=system:serviceaccount:gitlab-cd:default`
+   prints `no`.
 
 ## GitLab CI deployment
 
@@ -47,9 +83,9 @@ push on Dev_infra with Kafka changes
 
 `kafka-deploy` uses the `infra-kafka-deploy` resource group and does not use
 the runtime GitLab Agent context, `KUBE_CONTEXT`, or a kubeconfig File
-Variable. Its Pod uses the mounted
-`system:serviceaccount:gitlab-cd:default` token and CA certificate to create a
-temporary kubeconfig targeting the in-cluster Kubernetes API. The temporary
+Variable. Its Pod runs as `system:serviceaccount:gitlab-cd:kafka-deployer`
+and uses the mounted token and CA certificate to create a temporary
+kubeconfig targeting the in-cluster Kubernetes API. The temporary
 kubeconfig and rendered workload YAML are removed on every exit path.
 
 The pinned `line/kubectl-kustomize:1.36.1-5.8.1` image remains unchanged.
@@ -58,7 +94,8 @@ The pinned `line/kubectl-kustomize:1.36.1-5.8.1` image remains unchanged.
 `bash`. `kafka-deploy` installs `bash` only; it does not add a Python
 dependency.
 
-Before mutation, the job checks the namespace-scoped `kafka-deployer` Role,
+Before mutation, the job verifies its ServiceAccount identity, checks the
+namespace-scoped `kafka-deployer` Role,
 renders the workload graph, performs a server-side dry-run, and only then
 applies the Services and StatefulSets. It verifies StatefulSet readiness,
 three Ready Pods, NodePorts, and three Bound PVCs without reading Secret data.
