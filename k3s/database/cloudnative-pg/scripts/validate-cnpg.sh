@@ -32,6 +32,15 @@ if grep -Fq 'can_i create clusters.postgresql.cnpg.io' "${CNPG_DIR}/scripts/depl
   exit 1
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_preflight.py"
+for script in verify-cnpg-runtime.sh db-change-guard.sh test-cnpg-deploy-verify.sh test-db-change-guard.sh; do
+  bash -n "${CNPG_DIR}/scripts/${script}"
+done
+# Runtime verifier: verdict unit tests, static read-only contract, and fake
+# kubectl behaviour tests of the verifier and the deploy converge loop.
+PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify_scripts.py"
+PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-deploy-verify.sh"
+bash "${CNPG_DIR}/scripts/test-db-change-guard.sh"
 
 render() {
   local name="$1"

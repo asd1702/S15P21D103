@@ -28,6 +28,71 @@ def assert_rule(rule, *, when, allow_failure=None):
         assert rule.get("allow_failure") is allow_failure, rule
 
 
+def check_cnpg_runtime_verification(database):
+    cnpg = load_yaml("cnpg.yml")
+    deploy, verify, migrate = cnpg["cnpg-deploy"], cnpg["cnpg-verify"], database["database-migrate"]
+    verifier = "k3s/database/cloudnative-pg/scripts/verify-cnpg-runtime.sh"
+    guard_need = {"job": "db-change-guard", "optional": True}
+
+    # All DB mutation/verification jobs share one lock.
+    groups = {job.get("resource_group") for job in (deploy, verify, migrate)}
+    assert groups == {"saddallar-db-migration"}, groups
+
+    # cnpg-deploy: verification runs inside the job, never downgraded.
+    assert deploy["script"] == [
+        'bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh"'
+    ]
+    assert deploy["allow_failure"] is False
+    assert deploy["timeout"] == "45m"
+    assert guard_need in deploy["needs"] and "cnpg-validate" in deploy["needs"]
+    assert deploy["artifacts"]["when"] == "always"
+    assert deploy["variables"] == {
+        "CNPG_CONVERGE_TOPOLOGY_SECONDS": "1200",
+        "CNPG_CONVERGE_CONFIG_SECONDS": "300",
+        "CNPG_SEMANTIC_SECONDS": "300",
+    }
+
+    # cnpg-verify: web + OPS_TASK only, manual, blocking, live expectation.
+    assert verify["rules"] == [
+        {
+            "if": '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TASK == "cnpg-verify"',
+            "when": "manual",
+            "allow_failure": False,
+        },
+        {"when": "never"},
+    ]
+    assert verify["allow_failure"] is False
+    assert verify["needs"] == []
+    assert verify["script"] == [f'bash "$CI_PROJECT_DIR/{verifier}" --expect-from=live --label=cnpg-verify']
+
+    # database-migrate: live-topology preflight strictly before the migration.
+    migrate_script = migrate["script"]
+    preflight = next(i for i, line in enumerate(migrate_script) if verifier in line)
+    migration = next(i for i, line in enumerate(migrate_script) if "run-k8s-migration.sh" in line)
+    assert preflight < migration
+    assert "--expect-from=live" in migrate_script[preflight]
+    assert "--expect-from=git" not in "\n".join(migrate_script)
+    assert "|| true" not in migrate_script[preflight]
+    assert guard_need in migrate["needs"]
+    assert 'kubectl config use-context "$KUBE_CONTEXT"' in migrate["before_script"]
+
+    # Only cnpg-deploy verifies against the Git target.
+    for name in ("cnpg.yml", "database.yml", "backend.yml", "runtime.yml", "agent-server.yml", "mcp-server.yml"):
+        text = (CI_DIR / name).read_text(encoding="utf-8")
+        assert "--expect-from=git" not in text, name
+
+    # Guard: Dev push only (changes is meaningless on web/schedule), both path sets.
+    guard = cnpg["db-change-guard"]
+    guard_rule = guard["rules"][0]
+    assert guard_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+    assert {"k3s/database/cloudnative-pg/**/*", "database/migrations/**/*", "k3s/database/flyway/**/*"} <= set(
+        guard_rule["changes"]
+    )
+    assert guard["rules"][-1] == {"when": "never"}
+    assert guard["variables"]["GIT_DEPTH"] == "0"
+    assert guard["script"] == ['bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/db-change-guard.sh"']
+
+
 def main():
     root_ci = yaml.safe_load((ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     runtime = load_yaml("runtime.yml")
@@ -201,6 +266,8 @@ def main():
         rule_with(db_migrate, 'RUNTIME_DEPLOY_MODE == "auto"'),
         when="on_success",
     )
+
+    check_cnpg_runtime_verification(database)
 
     policy = dict(
         line.split("=", 1)
