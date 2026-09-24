@@ -116,9 +116,40 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 ### 알려진 한계와 후속 작업
 
 - **Phase 2 후속 (`access_as: ci_job`)**: agent `runtime-dev`가 `ci_access`만 쓰고 있어 모든 deploy job이 agentk ServiceAccount 권한으로 실행된다. "verifier는 mutation 권한이 없다"를 Kubernetes RBAC로 강제하려면 `access_as: {ci_job: {}}` impersonation과 environment별 RoleBinding이 필요하다. 이 작업은 `environment:` 도입과 함께 한다.
-- **Phase 1 전 web pipeline**: `cnpg-verify`를 띄우는 web pipeline에서 다른 job도 생성된다(`rules:changes`가 항상 true). 운영자는 `cnpg-verify`만 실행해야 한다. `db-change-guard`도 web pipeline에서는 뜨지 않는다.
+- ~~Phase 1 전 web pipeline~~ (Phase 1에서 해소): `OPS_TASK=cnpg-verify` web pipeline에는 `cnpg-verify`만 생성된다. DB mutation job은 Dev push에서만 생성되므로 `db-change-guard`의 web/schedule 한계도 더 이상 해당하지 않는다.
 - **긴급 강등 경로 (Phase 2.5 후속 B)**: ha-sync → ha-async 전환만 HA node 수/hostname preflight를 면제한다(`cnpg_profiles.is_sync_demotion`, primary Running/Ready는 필수). 사후 gate는 완화하지 않는다. node가 죽은 상태에서는 job이 실패로 끝나고, RESULT의 `replication_mode`로 sync 해제 반영 여부를 판단한다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
 - **후속 작업: primary node 장애 break-glass 미정**: primary가 있던 node가 죽어 Ready primary가 없으면 강등 경로도 거부된다(failover quorum이 promotion을 막을 수 있음). 누가 어떤 수단으로 조치하고 사후에 Git을 어떻게 맞출지 팀이 정해야 한다. 정해지기 전에는 node 복구를 우선한다.
 - **검증 Job TLS**: `sslmode=require`로 암호화는 하지만 서버 인증서는 검증하지 않는다. `verify-full`(CNPG CA 마운트)은 후속 검토 대상이다.
 - **Job timeout 예산 (Phase 2.5 후속 A)**: 실제 적용 timeout은 `CI_JOB_TIMEOUT`이다. gitlab-runner가 job payload의 `RunnerInfo.Timeout`으로 채우며, Pod `activeDeadlineSeconds`와 같은 값이다. `timeout: 45m` 키워드는 요청값일 뿐이다. `deploy-cnpg.sh`는 apply 전에 최악의 경우 필요한 시간을 남은 timeout과 비교한다. instance 수가 바뀌는 전환에는 약 35분이 필요하므로 프로젝트 Timeout(1h로 변경함)과 runner Maximum job timeout을 40분 이상으로 둔다. `cnpg-verify`와 `database-migrate` preflight는 한 회차가 최대 약 3분이라 예산 검사를 두지 않는다.
 - **root cause 미확정**: reload 누락의 원인은 operator 버전과 instance-manager 로그로 추가 조사가 필요하다.
+
+## Phase 1: workflow:rules 정리와 MR 검증 활성화 (완료)
+
+### pipeline 종류
+
+| pipeline | 조건 (`workflow:rules`) | 생성되는 job |
+| --- | --- | --- |
+| MR → Dev | `merge_request_event` + target `Dev` | 변경 경로에 해당하는 validate/test만 (backend/agent/mcp-test, database-verify, cnpg/kafka-validate) |
+| Dev push | `Dev` + `push` | validate/test, build, guard, migrate/deploy(manual) |
+| Dev web, config-only | `RUNTIME_CONFIG_ONLY=true` | runtime-validate, backend-config-deploy, (`REDIS_CONFIG_ONLY=true`이면) redis-deploy |
+| Dev web/schedule, ops | 알려진 `OPS_TASK`만 (현재 `cnpg-verify`) | 해당 ops job만 |
+| 그 외 | feature branch push, 변수 없는 web, 알 수 없는 `OPS_TASK`, ops와 config-only 동시 지정, Dev 외 브랜치로 가는 MR | pipeline 없음 |
+
+- 모든 `rules:changes`는 `$CI_PIPELINE_SOURCE == "push"`(Dev) 또는 `merge_request_event`(target Dev)와 함께 쓴다. web/schedule에서는 changes가 항상 true이므로 changes 기반 job이 생성되지 않는다.
+- build/migrate/deploy job은 MR pipeline에서 생성되지 않는다(계약 테스트로 강제).
+- `$CI_OPEN_MERGE_REQUESTS` 규칙은 두지 않는다. feature branch push는 pipeline을 만들지 않으므로 중복이 없고, 이 규칙은 Dev에서 열린 MR이 있을 때 Dev push pipeline(배포)을 막는다.
+- 쓰이지 않던 `.runtime-deploy-rules` 템플릿을 삭제했다.
+
+### 검증 방법
+
+- `k3s/runtime/scripts/ci_pipeline_sim.py`: CI 설정을 merge하고 workflow/job rule을 오프라인으로 평가한다. GitLab CI Lint API는 MR, web, schedule pipeline과 변수를 시뮬레이션하지 못하기 때문이다.
+- `k3s/runtime/scripts/test-ci-pipeline-scenarios.py`: 시나리오별 생성 job, 모든 경로에 대한 불변식(MR에서 build/migrate/deploy 없음, runtime-validate는 MR 제외, needs 충족, mutation은 manual)을 검사한다.
+- 교차 검증: "Dev push + 모든 경로 변경" 결과(19 job, `when` 포함)가 Lint API dry-run(ref=Dev)과 일치했다. ref=Dev_infra dry-run은 서버가 workflow:rules로 거부했고, 시뮬레이터 결과와 같았다.
+
+### 결정과 후속 작업
+
+- **변수 없는 Dev web pipeline**: 생성하지 않는다. 전체 재검증 ops task `OPS_TASK=validate-all`은 후속 후보다.
+- **runtime-validate는 MR 제외**: protected 운영 secret File Variable(`BACKEND_PROD_SECRET_ENV`, `REDIS_PROD_SECRET_ENV`)을 읽으므로 Dev push와 config-only web에서만 돈다. 후속 작업: secret 없이 도는 정적 검증 버전을 만들어 MR에서 실행한다.
+- **MR 대상**: target이 Dev인 MR만 검증한다. Dev_xx 브랜치로 가는 MR 검증이 필요해지면 후속으로 확장한다.
+- **schedule**: 알려진 `OPS_TASK`가 있을 때만 허용하지만, 현재 schedule에서 도는 job은 없다(drift 검사 Phase에서 추가).
+- **ci-shared 경로**: `.gitlab-ci.yml`, `.gitlab/common.yml` 변경은 여전히 여러 mutation job을 (manual로) 생성한다. deploy trigger에서 ci-shared를 빼는 것은 경로 재구성 Phase의 몫이다.
