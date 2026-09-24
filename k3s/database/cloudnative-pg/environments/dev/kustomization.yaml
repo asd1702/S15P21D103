@@ -3,4 +3,4 @@ kind: Kustomization
 
 # Change this Git-tracked path to switch the Dev desired profile.
 resources:
-  - ../../overlays/ha-async
+  - ../../overlays/ha-sync
