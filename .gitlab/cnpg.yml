@@ -1,0 +1,75 @@
+.cnpg-change-rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - k3s/database/cloudnative-pg/**/*
+        - .gitlab/cnpg.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+      when: on_success
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+      changes:
+        - k3s/database/cloudnative-pg/**/*
+        - .gitlab/cnpg.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+      when: on_success
+
+    - when: never
+
+cnpg-validate:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: line/kubectl-kustomize:1.36.1-5.8.1
+    entrypoint: [""]
+
+  extends:
+    - .cnpg-change-rules
+
+  before_script:
+    - apk add --no-cache bash python3 py3-yaml
+    - command -v kubectl >/dev/null
+    - command -v bash >/dev/null
+    - command -v python3 >/dev/null
+
+  script:
+    - bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/validate-cnpg.sh"
+
+cnpg-deploy:
+  extends:
+    - .k8s-deploy
+
+  needs:
+    - cnpg-validate
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+      changes:
+        - k3s/database/cloudnative-pg/**/*
+        - .gitlab/cnpg.yml
+        - .gitlab/common.yml
+        - .gitlab-ci.yml
+      when: manual
+      allow_failure: false
+    - when: never
+
+  resource_group: saddallar-db-migration
+  allow_failure: false
+
+  variables:
+    CNPG_DEPLOY_TIMEOUT_SECONDS: "900"
+
+  before_script:
+    - apk add --no-cache bash python3 py3-yaml
+    - command -v kubectl >/dev/null
+    - command -v bash >/dev/null
+    - command -v python3 >/dev/null
+    - kubectl config use-context "$KUBE_CONTEXT"
+
+  script:
+    - bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh"
