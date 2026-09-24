@@ -76,7 +76,9 @@ mcp-build:
 
   needs:
     - mcp-test
-    - database-verify
+    # Only when this pipeline also validates migrations (Phase 4).
+    - job: database-verify
+      optional: true
 
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
@@ -94,7 +96,11 @@ mcp-deploy:
 
   needs:
     - mcp-build
-    - database-migrate
+    # Phase 4: wait for database-migrate only when this pipeline has it.
+    - job: database-migrate
+      optional: true
+    # Live schema must equal the repository before the rollout.
+    - db-schema-check
 
   resource_group: runtime-deploy
 

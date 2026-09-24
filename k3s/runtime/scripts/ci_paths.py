@@ -57,12 +57,10 @@ class Paths:
             paths += self.own(used, categories, seen + (name,))
         return _dedupe(paths)
 
-    def deploy_set(self, name, *, coupled=True, categories=CATEGORIES):
-        paths = self.own(name, categories)
-        if coupled:
-            for other in self.components[name].get("app-coupled", []):
-                paths += self.deploy_set(other, coupled=False)
-        return _dedupe(paths)
+    def deploy_set(self, name, *, categories=CATEGORIES):
+        if "app-coupled" in self.components[name]:
+            raise ValueError(f"{name}: app-coupled was removed in Phase 4; use validate-uses")
+        return self.own(name, categories)
 
     def changes(self, job):
         """The rules:changes list a job must use."""
@@ -76,6 +74,8 @@ class Paths:
         for name in spec["components"]:
             paths += self.deploy_set(name)
             if cls == "validate":
+                for other in self.components[name].get("validate-uses", []):
+                    paths += self.deploy_set(other)
                 paths += self.components[name].get("validate-extra", [])
         if cls == "validate":
             paths += self.ci_shared
@@ -99,7 +99,7 @@ class Paths:
     def db_guard_sets(self):
         spec = next(s for s in self.jobs.values() if s.get("class") == "db-change-guard")
         return {
-            key: _dedupe(sum((self.deploy_set(name, coupled=False) for name in names), []))
+            key: _dedupe(sum((self.deploy_set(name) for name in names), []))
             for key, names in spec["sets"].items()
         }
 

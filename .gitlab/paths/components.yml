@@ -12,10 +12,10 @@
 #   build    = src + state + ci-own   (image tag is CI_COMMIT_SHA, so a
 #                                      state-only change must rebuild too)
 #   deploy   = src + state + ci-own   (ci-shared never exposes mutations)
-# `uses` adds another component's src/state/ci-own. `app-coupled` adds other
-# components' deploy paths (Flyway until Phase 4 separates it: delete that key).
-# `validate-extra` / `guard-extra` extend only validation / the latest
-# desired-state guard. Paths not listed anywhere (READMEs, docs, tests and
+# `uses` adds another component's src/state/ci-own. `validate-uses` adds other
+# components' deploy paths to validation only (database-verify checks Backend
+# entities against the migrated schema). `validate-extra` / `guard-extra`
+# extend only validation / the latest desired-state guard. Paths not listed anywhere (READMEs, docs, tests and
 # tooling) trigger nothing.
 
 ci-shared:
@@ -110,8 +110,9 @@ components:
     ci-own:
       - .gitlab/database.yml
       - database/scripts/**/*
-    # Phase 4: remove this key to stop app changes from triggering Flyway.
-    app-coupled: [backend, agent-server, mcp-server]
+    # Phase 4: app changes no longer build/migrate Flyway, but the schema
+    # smoke test (Hibernate validate of Backend entities) still runs for them.
+    validate-uses: [backend]
     # database-migrate runs the CNPG runtime verifier as its preflight.
     guard-extra:
       - k3s/database/cloudnative-pg/scripts/**/*
@@ -157,6 +158,8 @@ jobs:
   database-verify:       {components: [flyway], class: validate}
   flyway-build:          {components: [flyway], class: build}
   database-migrate:      {components: [flyway], class: deploy, guard: true}
+  # Read-only live schema version gate for the deploys that read the app schema.
+  db-schema-check:       {components: [backend, mcp-server], class: deploy}
   cnpg-validate:         {components: [cnpg], class: validate}
   cnpg-deploy:           {components: [cnpg], class: deploy, guard: true}
   kafka-validate:        {components: [kafka], class: validate}

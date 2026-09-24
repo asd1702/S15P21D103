@@ -113,7 +113,11 @@ backend-deploy:
 
   needs:
     - backend-build
-    - database-migrate
+    # Phase 4: wait for database-migrate only when this pipeline has it.
+    - job: database-migrate
+      optional: true
+    # Live schema must equal the repository before the rollout.
+    - db-schema-check
     - runtime-validate
 
   resource_group: runtime-deploy

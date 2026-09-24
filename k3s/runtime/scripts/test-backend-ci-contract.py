@@ -127,10 +127,13 @@ def main():
 
     normal_job = backend["backend-deploy"]
     assert normal_job["resource_group"] == "runtime-deploy"
-    assert set(normal_job["needs"]) >= {
+    normal_job_needs = {need if isinstance(need, str) else str(need) for need in normal_job["needs"]}
+    assert normal_job_needs >= {
         "backend-build",
-        "database-migrate",
         "runtime-validate",
+        "db-schema-check",
+        # Phase 4: optional, so an app-only pipeline deploys without a migrate.
+        str({"job": "database-migrate", "optional": True}),
     }
     assert "redis-deploy" not in normal_job["needs"]
     # Backend deploy follows the runtime overlay and its own deploy scripts,
@@ -163,8 +166,12 @@ def main():
     assert "rollout restart" not in "\n".join(
         str(value) for value in runtime.values()
     )
-    # Until Phase 4 separates Flyway, migrate still follows Backend runtime paths.
-    assert "k3s/runtime/overlays/**/*" in rules_text(database["database-migrate"])
+    # Phase 4: migrate follows only Flyway's own paths, never application changes.
+    for app_path in ("BE/**/*", "k3s/backend/base/**/*", "k3s/runtime/overlays/**/*", "AI/contracts/**/*"):
+        assert app_path not in rules_text(database["database-migrate"]), app_path
+        assert app_path not in rules_text(database["flyway-build"]), app_path
+    # database-verify still runs the Backend schema smoke test on BE changes.
+    assert "BE/**/*" in rules_text(database["database-verify"])
     for rule in database["database-migrate"]["rules"]:
         assert '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"], rule
 

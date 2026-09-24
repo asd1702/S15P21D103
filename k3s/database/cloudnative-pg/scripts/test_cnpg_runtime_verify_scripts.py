@@ -12,10 +12,13 @@ VERIFY = (SCRIPT_DIR / "verify-cnpg-runtime.sh").read_text(encoding="utf-8")
 DEPLOY = (SCRIPT_DIR / "deploy-cnpg.sh").read_text(encoding="utf-8")
 COLLECTOR = (SCRIPT_DIR / "pg-collector.sh").read_text(encoding="utf-8")
 REPO_ROOT = SCRIPT_DIR.parents[3]
+SCHEMA_CHECK = (REPO_ROOT / "k3s" / "database" / "flyway" / "scripts" / "verify-schema-version.sh").read_text(
+    encoding="utf-8")
 # Every read-only script that talks to the cluster.
-READERS = {"verify-cnpg-runtime.sh": VERIFY, "pg-collector.sh": COLLECTOR}
+READERS = {"verify-cnpg-runtime.sh": VERIFY, "pg-collector.sh": COLLECTOR, "verify-schema-version.sh": SCHEMA_CHECK}
 JOB = yaml.safe_load((SCRIPT_DIR / "pg-collector-job.yaml").read_text(encoding="utf-8"))
 CNPG_SQL = SCRIPT_DIR / "sql" / "cnpg-runtime.sql"
+FLYWAY_SQL = REPO_ROOT / "k3s" / "database" / "flyway" / "sql" / "flyway-history.sql"
 
 
 def sql_body(path):
@@ -87,7 +90,7 @@ class VerifierAllowlistTest(unittest.TestCase):
             self.assertNotRegex(line, FORBIDDEN_CORRECTIVE, line)
 
     def test_readers_use_the_shared_collector(self):
-        for text in (VERIFY,):
+        for text in (VERIFY, SCHEMA_CHECK):
             self.assertIn("pg-collector.sh", text)
             self.assertIn("pg_collector_preflight", text)
             self.assertNotIn("PG_COLLECT_JSON_BEGIN", text)  # parsing lives in the library only
@@ -98,7 +101,7 @@ class CollectorJobTest(unittest.TestCase):
         return JOB["spec"]["template"]["spec"]["containers"][0]
 
     def test_collector_sql_files_are_single_selects(self):
-        for path in (CNPG_SQL,):
+        for path in (CNPG_SQL, FLYWAY_SQL):
             sql = sql_body(path)
             self.assertTrue(sql.upper().startswith("SELECT JSON_BUILD_OBJECT("), path)
             self.assertNotIn(";", sql, path)
@@ -109,6 +112,9 @@ class CollectorJobTest(unittest.TestCase):
         self.assertIn("pg_is_in_recovery()", cnpg)
         self.assertIn("inet_server_addr()", cnpg)
         self.assertIn("FROM pg_stat_replication", cnpg)
+        flyway = sql_body(FLYWAY_SQL)
+        self.assertIn("FROM flyway_schema_history", flyway)
+        self.assertIn("pg_is_in_recovery()", flyway)
 
     def test_template_is_filled_only_by_the_collector(self):
         env = {e["name"]: e.get("value") for e in self.container()["env"]}
@@ -116,6 +122,8 @@ class CollectorJobTest(unittest.TestCase):
         self.assertEqual("__DATABASE__", env["PGDATABASE"])
         self.assertEqual("__JOB_NAME__", JOB["metadata"]["name"])
         self.assertIn('pg_collect cnpg-verify postgres "${SCRIPTS_DIR}/sql/cnpg-runtime.sql"', VERIFY)
+        self.assertIn('pg_collect flyway-schema "${DATABASE}"', SCHEMA_CHECK)
+        self.assertIn('DATABASE="saddallar"', SCHEMA_CHECK)
 
     def test_job_is_pinned_bounded_and_uses_only_the_monitor_secret(self):
         spec, pod = JOB["spec"], JOB["spec"]["template"]["spec"]

@@ -76,7 +76,9 @@ agent-build:
 
   needs:
     - agent-test
-    - database-verify
+    # Only when this pipeline also validates migrations (Phase 4).
+    - job: database-verify
+      optional: true
 
   script:
     - export IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}"
@@ -94,7 +96,9 @@ agent-deploy:
 
   needs:
     - agent-build
-    - database-migrate
+    # Phase 4: wait for database-migrate only when this pipeline has it.
+    - job: database-migrate
+      optional: true
 
   resource_group: runtime-deploy
 

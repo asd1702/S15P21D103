@@ -35,7 +35,8 @@ def check_cnpg_runtime_verification(database):
     guard_need = {"job": "db-change-guard", "optional": True}
 
     # All DB mutation/verification jobs share one lock.
-    groups = {job.get("resource_group") for job in (deploy, verify, migrate)}
+    schema_check = database["db-schema-check"]
+    groups = {job.get("resource_group") for job in (deploy, verify, migrate, schema_check)}
     assert groups == {"saddallar-db-migration"}, groups
 
     # cnpg-deploy: verification runs inside the job, never downgraded.
@@ -71,6 +72,15 @@ def check_cnpg_runtime_verification(database):
     preflight = next(i for i, line in enumerate(migrate_script) if verifier in line)
     migration = next(i for i, line in enumerate(migrate_script) if "run-k8s-migration.sh" in line)
     assert preflight < migration
+    # Phase 4: migrate succeeds only if the live history then equals the repo.
+    schema_verifier = "k3s/database/flyway/scripts/verify-schema-version.sh"
+    postcheck = next(i for i, line in enumerate(migrate_script) if schema_verifier in line)
+    assert migration < postcheck == len(migrate_script) - 1
+    assert "|| true" not in migrate_script[postcheck]
+    # db-schema-check: read-only, blocking, waits for migrate when present.
+    assert schema_check["needs"] == [{"job": "database-migrate", "optional": True}]
+    assert schema_check["allow_failure"] is False and "environment" not in schema_check
+    assert schema_check["script"] == [f'bash "$CI_PROJECT_DIR/{schema_verifier}" --label=db-schema-check']
     assert "--expect-from=live" in migrate_script[preflight]
     assert "--expect-from=git" not in "\n".join(migrate_script)
     assert "|| true" not in migrate_script[preflight]
@@ -236,10 +246,13 @@ def main():
         when="on_success",
     )
     assert backend_deploy["resource_group"] == "runtime-deploy"
-    assert set(backend_deploy["needs"]) >= {
+    backend_deploy_needs = {need if isinstance(need, str) else str(need) for need in backend_deploy["needs"]}
+    assert backend_deploy_needs >= {
         "backend-build",
-        "database-migrate",
         "runtime-validate",
+        "db-schema-check",
+        # Phase 4: optional, so an app-only pipeline deploys without a migrate.
+        str({"job": "database-migrate", "optional": True}),
     }
     assert "redis-deploy" not in backend_deploy["needs"]
 
