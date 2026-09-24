@@ -29,6 +29,7 @@ stages:
 
 include:
   - local: '.gitlab/common.yml'
+  - local: '.gitlab/ci-policy.yml'
   - local: '.gitlab/database.yml'
   - local: '.gitlab/cnpg.yml'
   - local: '.gitlab/runtime.yml'

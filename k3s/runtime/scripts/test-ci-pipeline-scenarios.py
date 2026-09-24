@@ -63,8 +63,8 @@ REQUIRED_GUARD_PATHS = {
     "kafka-deploy": {"k3s/infra/kafka/workload/**/*"},
 }
 
-# Phase 3 change matrix (Dev push). Every set is exact. Flyway still follows
-# app changes until Phase 4.
+# Phase 3 change matrix (Dev push). Every set is exact. ci-policy-check runs in
+# every MR/Dev push pipeline. Flyway still follows app changes until Phase 4.
 BACKEND_FILE = "BE/src/main/java/App.java"
 CNPG_FILE = "k3s/database/cloudnative-pg/overlays/ha-sync/patch-cluster.yaml"
 KAFKA_FILE = "k3s/infra/kafka/workload/kafka-1-statefulset.yaml"
@@ -161,18 +161,20 @@ def check_requested_scenarios():
     # ever validate.
     for label, (files, expected) in CHANGE_MATRIX.items():
         created = set(run(push(*files)) or {})
-        assert created == expected, (label, created ^ expected)
+        assert created == expected | {"ci-policy-check"}, (label, created ^ (expected | {"ci-policy-check"}))
         mr_created = set(run(mr(*files)) or {})
         assert mr_created == {job for job in expected if stage_of(CONFIG, job) == "test"
-                              and job not in {"runtime-validate", "db-change-guard"}}, (label, mr_created)
+                              and job not in {"runtime-validate", "db-change-guard"}} | {"ci-policy-check"}, (
+            label, mr_created)
     # The original incident: a CNPG-only change exposes no other mutation.
     mutations = {j for j in run(push(CNPG_FILE)) if stage_of(CONFIG, j) in {"migrate", "deploy"}}
     assert mutations == {"cnpg-deploy"}, mutations
     # Mutations stay manual.
     assert run(push(BACKEND_FILE))["backend-deploy"] == "manual"
     assert run(push(CNPG_FILE))["cnpg-deploy"] == "manual"
-    # A documentation-only change triggers nothing.
-    assert run(mr("docs/ci-cd-refactor.md")) is None
+    # A documentation-only MR still gets a pipeline (ci-policy-check only), so
+    # "Pipelines must succeed" never blocks it for lack of a pipeline.
+    assert run(mr("docs/ci-cd-refactor.md")) == {"ci-policy-check": "on_success"}
     # CNPG + migration in one push: the guard is in the same pipeline and both
     # DB mutation jobs depend on it (it fails at runtime, so neither runs).
     both = run(push(CNPG, MIGRATION))
@@ -204,9 +206,34 @@ def check_ci_shared_never_mutates():
         path = representative(pattern)
         for scen in (push(path), mr(path)):
             created = run(scen) or {}
+            assert "ci-policy-check" in created, (path, created)
             assert not {j for j in created if stage_of(CONFIG, j) in MUTATION_STAGES}, (path, created)
     everything = run(push(*[representative(p) for p in CI_SHARED]))
     assert not {j for j in everything if stage_of(CONFIG, j) in MUTATION_STAGES}, everything
+
+
+def check_ci_policy_check():
+    all_jobs = jobs(CONFIG)
+    policy = all_jobs["ci-policy-check"]
+    assert all("changes" not in rule for rule in policy["rules"]), policy["rules"]
+    assert policy["image"]["name"].startswith("alpine:3.20@sha256:"), policy["image"]
+    assert policy["tags"] == ["k3s-ci"] and "environment" not in policy
+    script = "\n".join(policy["script"])
+    for fragment in ("ci_paths.py check", "test-ci-pipeline-scenarios.py", "test-pre-live-ci-policy.py",
+                     "test-require-latest-desired-state.sh"):
+        assert fragment in script, fragment
+    for forbidden in ("kubectl", "KUBE_CONTEXT", "SECRET", "curl", "wget", "glab"):
+        assert forbidden not in script, forbidden
+    # Never a precondition of a mutation: policy failures are stopped at MR time.
+    for name, job in all_jobs.items():
+        needs = [need if isinstance(need, str) else need["job"] for need in job.get("needs", []) or []]
+        assert "ci-policy-check" not in needs, name
+    # Present in every MR into Dev and every Dev push; absent from web/ops.
+    for path in representative_files() + ["README.md", "docs/x.md"]:
+        assert "ci-policy-check" in (run(mr(path)) or {}), path
+        assert "ci-policy-check" in (run(push(path)) or {}), path
+    assert "ci-policy-check" not in run(web(OPS_TASK="cnpg-verify"))
+    assert "ci-policy-check" not in run(web(RUNTIME_CONFIG_ONLY="true"))
 
 
 def check_ops_and_filtered_pipelines():
@@ -222,8 +249,8 @@ def check_ops_and_filtered_pipelines():
     assert run(push(BE, branch="Dev_infra")) is None
     assert run(mr(BE, target="Dev_BE")) is None
     assert run(scenario("web", branch="Dev_infra", variables={"OPS_TASK": "cnpg-verify"})) is None
-    # A Dev push that touches no component path creates no pipeline.
-    assert run(push("README.md")) is None
+    # A Dev push that touches no component path runs only the policy check.
+    assert run(push("README.md")) == {"ci-policy-check": "on_success"}
 
 
 def check_invariants_for_every_path():
@@ -337,6 +364,7 @@ def main():
     check_workflow_itself()
     check_requested_scenarios()
     check_ci_shared_never_mutates()
+    check_ci_policy_check()
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()
     check_mutations_only_in_push_or_explicit_web()
