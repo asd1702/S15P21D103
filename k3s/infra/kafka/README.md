@@ -76,10 +76,15 @@ exactly that overwrite in its Helm values (`runners.config`):
 The root pipeline includes `.gitlab/kafka.yml`:
 
 ```text
-push on Dev_infra with Kafka changes
+MR into Dev with Kafka changes
+  -> kafka-validate (test, offline render only)
+
+push on Dev with Kafka changes
   -> kafka-validate (test, offline render only)
   -> kafka-deploy (manual, k3s-cd runner)
 ```
+
+Web and schedule pipelines never create Kafka jobs.
 
 `kafka-deploy` uses the `infra-kafka-deploy` resource group and does not use
 the runtime GitLab Agent context, `KUBE_CONTEXT`, or a kubeconfig File

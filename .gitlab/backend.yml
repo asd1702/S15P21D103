@@ -13,10 +13,15 @@ backend-test:
     APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+      changes:
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/runtime/**/*
+        - .gitlab/backend.yml
+        - k3s/ACTIVE_PROFILE
 
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
@@ -37,10 +42,7 @@ backend-build:
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: never
-
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
@@ -78,10 +80,7 @@ backend-deploy:
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: never
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
@@ -90,7 +89,7 @@ backend-deploy:
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - BE/**/*
         - k3s/backend/**/*

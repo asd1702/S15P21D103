@@ -118,11 +118,11 @@ Hard gate: Cluster `Ready` condition, `readyInstances`, `currentPrimary == targe
 
 ### DB 직렬화와 동시 변경 방지
 
-`cnpg-deploy`, `cnpg-verify`, `database-migrate`는 같은 `resource_group: saddallar-db-migration`을 쓴다(계약 테스트로 강제). `database-migrate`는 migration 전에 `--expect-from=live` preflight를 실행하므로, 같은 pipeline에 CNPG 변경이 있어도 아직 바뀌지 않은 live topology 기준으로 판단한다. Dev push에서 CNPG 경로와 Flyway 경로가 둘 다 바뀌면 `db-change-guard`가 실패하고, 이 job을 needs로 둔 `cnpg-deploy`와 `database-migrate`는 실행되지 않는다. web/schedule pipeline에서는 `rules:changes`가 항상 true라 이 guard가 뜨지 않는다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
+`cnpg-deploy`, `cnpg-verify`, `database-migrate`는 같은 `resource_group: saddallar-db-migration`을 쓴다(계약 테스트로 강제). `database-migrate`는 migration 전에 `--expect-from=live` preflight를 실행하므로, 같은 pipeline에 CNPG 변경이 있어도 아직 바뀌지 않은 live topology 기준으로 판단한다. Dev push에서 CNPG 경로와 Flyway 경로가 둘 다 바뀌면 `db-change-guard`가 실패하고, 이 job을 needs로 둔 `cnpg-deploy`와 `database-migrate`는 실행되지 않는다. `cnpg-deploy`와 `database-migrate`는 Dev push pipeline에서만 생성되므로, `rules:changes`로 판정할 수 없는 web/schedule pipeline에는 guard가 필요한 DB mutation job이 존재하지 않는다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
 
 ### `cnpg-verify` (manual, 재적용 없이 재검증)
 
-사람이 교정 조치를 한 뒤 Dev에서 **Run pipeline**에 `OPS_TASK=cnpg-verify`를 넣고 실행한 pipeline에서만 생성된다. Phase 1(web pipeline 정리) 전까지는 같은 web pipeline에 다른 job도 생성되므로 `cnpg-verify`만 실행한다.
+사람이 교정 조치를 한 뒤 Dev에서 **Run pipeline**에 `OPS_TASK=cnpg-verify`를 넣고 실행한 pipeline에서만 생성되며, 그 pipeline에는 이 job 하나만 생긴다.
 
 이 `cnpg-deploy` 경로는 기존 `saddallar-db` Cluster만 update한다. Cluster가 없으면 거부하며 새 Cluster 생성은 하지 않는다. Cluster RBAC는 `get`/`patch`만 필수다.
 

@@ -1,3 +1,26 @@
+# Which pipelines exist at all. Job rules then decide what runs inside them.
+#
+# - MR into Dev: validation only (no build/migrate/deploy job matches it).
+# - Dev push: the only pipeline that builds, migrates and deploys.
+# - web/schedule on Dev: operator flows only, selected by an explicit
+#   variable; changes-based rules never match them.
+# - Anything else (feature branch pushes, web without a known task): none.
+#
+# There is deliberately no $CI_OPEN_MERGE_REQUESTS rule: feature branch pushes
+# never create pipelines anyway, and such a rule would suppress Dev push
+# pipelines (and deploys) whenever an MR from Dev is open.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+    # An ops task and the config-only flow are never mixed.
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK && $RUNTIME_CONFIG_ONLY'
+      when: never
+    # Known ops tasks only. Add new tasks here explicitly.
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK == "cnpg-verify"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
+    - when: never
+
 stages:
   - test
   - build

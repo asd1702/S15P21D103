@@ -119,7 +119,7 @@ def main():
     assert set(mr_rule["changes"]) == kafka_paths
 
     dev_validate_rule = rule_with(kafka_rules, 'CI_COMMIT_BRANCH == "Dev"')
-    assert 'CI_PIPELINE_SOURCE != "merge_request_event"' in dev_validate_rule["if"]
+    assert dev_validate_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
     assert_rule(dev_validate_rule, when="on_success")
     assert set(dev_validate_rule["changes"]) == kafka_paths
     assert "Dev_infra" not in str(kafka_rules)
@@ -128,7 +128,7 @@ def main():
     assert kafka_deploy["resource_group"] == "infra-kafka-deploy"
     assert kafka_deploy["needs"] == ["kafka-validate"]
     deploy_rule = rule_with(kafka_deploy, 'CI_COMMIT_BRANCH == "Dev"')
-    assert 'CI_PIPELINE_SOURCE != "merge_request_event"' in deploy_rule["if"]
+    assert deploy_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
     assert_rule(deploy_rule, when="manual", allow_failure=False)
     assert set(deploy_rule["changes"]) == kafka_paths
     assert 'CI_PIPELINE_SOURCE == "merge_request_event"' not in str(
@@ -167,14 +167,15 @@ def main():
     validate_manual = rule_with(validate_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
     assert_rule(validate_manual, when="on_success")
 
-    deploy_rules = runtime[".runtime-deploy-rules"]
-    deploy_manual = rule_with(deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
-    assert_rule(deploy_manual, when="manual", allow_failure=False)
-    deploy_auto = rule_with(deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
-    assert_rule(deploy_auto, when="on_success")
-    config_only_rule = rule_with(deploy_rules, "RUNTIME_CONFIG_ONLY")
-    assert_rule(config_only_rule, when="on_success")
-    assert deploy_rules["rules"].index(config_only_rule) == 0
+    # The unused .runtime-deploy-rules template was removed (Phase 1); the
+    # config-only flow is asserted on the jobs that implement it.
+    assert ".runtime-deploy-rules" not in runtime
+    validate_config_only = rule_with(validate_rules, "RUNTIME_CONFIG_ONLY")
+    assert_rule(validate_config_only, when="on_success")
+    assert validate_rules["rules"].index(validate_config_only) == 0
+    for rule in validate_rules["rules"]:
+        assert "merge_request_event" not in rule["if"], rule  # protected secrets
+        assert '$CI_PIPELINE_SOURCE == "push"' in rule["if"] or "RUNTIME_CONFIG_ONLY" in rule["if"], rule
 
     redis_deploy_rules = runtime[".redis-deploy-rules"]
     redis_config_only_rule = rule_with(redis_deploy_rules, "RUNTIME_CONFIG_ONLY")
@@ -241,19 +242,22 @@ def main():
             when="on_success",
         )
 
-    # Test/build remain automatic. The config-only web pipeline still skips
-    # those unnecessary jobs.
+    # Test/build remain automatic on Dev push. Tests also validate MRs into
+    # Dev; builds never run in MR pipelines. Neither matches a web pipeline,
+    # so the config-only flow skips them (see test-ci-pipeline-scenarios.py).
     for job_name in ("backend-test", "backend-build"):
-        assert_rule(
-            rule_with(backend[job_name], "RUNTIME_CONFIG_ONLY"),
-            when="never",
-        )
         branch_rule = next(
             rule
             for rule in backend[job_name]["rules"]
-            if rule.get("if") == '$CI_COMMIT_BRANCH == "Dev"'
+            if rule.get("if") == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
         )
         assert branch_rule.get("when", "on_success") == "on_success"
+        assert "RUNTIME_CONFIG_ONLY" not in str(backend[job_name]["rules"])
+    assert_rule(
+        rule_with(backend["backend-test"], 'CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'),
+        when=None,
+    )
+    assert "merge_request_event" not in str(backend["backend-build"]["rules"])
 
     db_migrate = database["database-migrate"]
     assert db_migrate["resource_group"] == "saddallar-db-migration"

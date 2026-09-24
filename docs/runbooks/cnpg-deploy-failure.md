@@ -52,7 +52,7 @@ job artifact `cnpg-verify-report/`에 다음이 있다. Secret 값은 포함하�
 ## 5. 교정 후 재검증 (재적용 없음)
 
 1. Dev 브랜치에서 **Run pipeline**을 실행하고 변수 `OPS_TASK=cnpg-verify`를 넣는다.
-2. 생성된 pipeline에서 manual `cnpg-verify` job만 실행한다. Phase 1 전까지는 web pipeline에서 다른 job도 함께 생성되므로 다른 manual job은 누르지 않는다.
+2. 생성된 pipeline에는 manual `cnpg-verify` job 하나만 생긴다(`workflow:rules`와 job rule로 보장, `test-ci-pipeline-scenarios.py`). 이 job을 실행한다.
 3. `cnpg-verify`는 live Cluster spec에서 도출한 profile 기준으로 검증하고, DB `resource_group`을 공유해 migrate/deploy와 겹치지 않는다. 통과해야 복구 완료로 본다.
 
 ## 6. 긴급: ha-sync + `dataDurability: required`에서 쓰기가 멈춤

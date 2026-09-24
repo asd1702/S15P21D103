@@ -5,7 +5,7 @@
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
@@ -18,7 +18,7 @@
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - BE/**/*
         - k3s/backend/**/*
@@ -30,43 +30,6 @@
         - .gitlab-ci.yml
         - k3s/ACTIVE_PROFILE
       when: on_success
-
-# runtime-validate is pure validation and may run automatically in either
-# deployment mode. Jobs that mutate the runtime cluster use the separate
-# .runtime-deploy-rules policy below.
-.runtime-deploy-rules:
-  rules:
-    # This rule must precede the mode rules because GitLab evaluates rules in
-    # order. The web pipeline itself is the explicit operator action.
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: on_success
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
-      changes:
-        - BE/**/*
-        - k3s/backend/**/*
-        - k3s/redis/**/*
-        - k3s/runtime/**/*
-        - .gitlab/runtime.yml
-        - .gitlab/backend.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
-        - k3s/ACTIVE_PROFILE
-      when: on_success
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
-      changes:
-        - BE/**/*
-        - k3s/backend/**/*
-        - k3s/redis/**/*
-        - k3s/runtime/**/*
-        - .gitlab/runtime.yml
-        - .gitlab/backend.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: false
 
 # Redis is deployed only when its rendered resource set, its secret delivery,
 # or its deployment definition changes. Backend changes intentionally do not
@@ -77,7 +40,7 @@
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true" && $REDIS_CONFIG_ONLY == "true"'
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - k3s/redis/**/*
         - k3s/runtime/overlays/**/*
@@ -92,7 +55,7 @@
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - k3s/redis/**/*
         - k3s/runtime/overlays/**/*
@@ -108,6 +71,9 @@
       when: manual
       allow_failure: false
 
+# runtime-validate is pure validation and may run automatically in either
+# deployment mode. It reads protected runtime secret File Variables, so it runs
+# only in Dev push and config-only web pipelines, never in MR pipelines.
 runtime-validate:
   stage: test
 

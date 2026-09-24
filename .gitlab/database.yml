@@ -1,9 +1,8 @@
+# Release paths shared by the Flyway verify/build jobs. Build runs only in the
+# Dev push pipeline; database-verify additionally validates MRs into Dev.
 .runtime-release-rules:
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: never
-
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - database/migrations/**/*
         - database/Dockerfile
@@ -56,8 +55,62 @@ database-verify:
     APPKEY_ENC_CURRENT_KEY_ID: "v1"
     APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
-  extends:
-    - .runtime-release-rules
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+      changes:
+        - database/migrations/**/*
+        - database/Dockerfile
+        - database/scripts/**/*
+        - k3s/database/flyway/**/*
+
+        - .gitlab/database.yml
+        - .gitlab/common.yml
+        - .gitlab/backend.yml
+        - .gitlab/agent-server.yml
+        - .gitlab/mcp-server.yml
+        - .gitlab-ci.yml
+
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/runtime/**/*
+
+        - AI/agent-server/**/*
+        - k3s/agent-server/**/*
+
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/**/*
+
+        - AI/contracts/**/*
+
+        - k3s/ACTIVE_PROFILE
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+      changes:
+        - database/migrations/**/*
+        - database/Dockerfile
+        - database/scripts/**/*
+        - k3s/database/flyway/**/*
+
+        - .gitlab/database.yml
+        - .gitlab/common.yml
+        - .gitlab/backend.yml
+        - .gitlab/agent-server.yml
+        - .gitlab/mcp-server.yml
+        - .gitlab-ci.yml
+
+        - BE/**/*
+        - k3s/backend/**/*
+        - k3s/runtime/**/*
+
+        - AI/agent-server/**/*
+        - k3s/agent-server/**/*
+
+        - AI/mcp-server/**/*
+        - k3s/mcp-server/**/*
+
+        - AI/contracts/**/*
+
+        - k3s/ACTIVE_PROFILE
 
   before_script:
     - apt-get update
@@ -146,10 +199,7 @@ database-migrate:
   allow_failure: false
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
-      when: never
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - database/migrations/**/*
         - database/Dockerfile
@@ -173,7 +223,7 @@ database-migrate:
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - database/migrations/**/*
         - database/Dockerfile

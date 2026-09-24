@@ -7,7 +7,15 @@ mcp-test:
   image: python:3.14-slim
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+      changes:
+        - AI/mcp-server/**/*
+        - AI/contracts/**/*
+        - k3s/mcp-server/**/*
+        - .gitlab/mcp-server.yml
+        - k3s/ACTIVE_PROFILE
+
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
@@ -31,7 +39,7 @@ mcp-build:
     ECR_REPOSITORY: "4dollar/mcp-server"
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
@@ -67,7 +75,7 @@ mcp-deploy:
     ECR_REPOSITORY: "4dollar/mcp-server"
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*
@@ -76,7 +84,7 @@ mcp-deploy:
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - AI/mcp-server/**/*
         - AI/contracts/**/*

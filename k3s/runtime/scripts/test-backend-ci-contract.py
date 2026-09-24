@@ -136,16 +136,27 @@ def main():
     assert "\n[[" not in normal_script
     assert "<<<" not in normal_script
 
+    # The config-only web flow must not run test/build/deploy: every rule of
+    # these jobs is limited to Dev push (or, for tests, an MR into Dev), so a
+    # web pipeline can never match them.
     for job_name in ("backend-test", "backend-build", "backend-deploy"):
-        assert "RUNTIME_CONFIG_ONLY" in rules_text(backend[job_name])
         assert "k3s/runtime/**/*" in rules_text(backend[job_name])
+        for rule in backend[job_name]["rules"]:
+            assert (
+                '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"]
+                or rule["if"] == '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+            ), (job_name, rule)
+            assert "web" not in rule["if"], (job_name, rule)
+    assert all("merge_request_event" not in rule["if"] for rule in backend["backend-build"]["rules"])
+    assert all("merge_request_event" not in rule["if"] for rule in backend["backend-deploy"]["rules"])
 
     assert "backend-runtime-rollout" not in runtime
     assert "rollout restart" not in "\n".join(
         str(value) for value in runtime.values()
     )
-    assert "RUNTIME_CONFIG_ONLY" in rules_text(database["database-migrate"])
     assert "k3s/runtime/**/*" in rules_text(database["database-migrate"])
+    for rule in database["database-migrate"]["rules"]:
+        assert '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"], rule
 
     required_fragments = (
         "BACKEND_IMAGE",
