@@ -30,6 +30,64 @@ kubectl label node <ALWAYS_ON_DB_NODE> database-single=primary --overwrite
 
 선택 node에는 기존 `database=postgres` label도 있어야 하고, `database-single=primary`는 cluster 안에서 이 node 하나에만 있어야 한다. `single` deploy는 유일한 designated node가 `Ready=True`이고 schedulable이며, 현재 Ready primary도 바로 그 node에 있을 때만 진행한다. app-02/app-03으로 자동 fallback하거나 primary를 자동으로 옮기지 않는다.
 
+## Runtime 검증용 모니터링 계정 (`saddallar_monitor`)
+
+`base/cluster.yaml`의 `spec.managed.roles`에 read-only 검증 계정을 선언한다. 모든 profile이 이 선언을 그대로 상속하며 `validate-cnpg.sh`가 속성을 고정 검사한다.
+
+| 속성 | 값 |
+| --- | --- |
+| 이름 | `saddallar_monitor` |
+| `login` | `true` |
+| `inRoles` | `pg_monitor`만 |
+| `superuser` / `createdb` / `createrole` / `replication` / `bypassrls` | 모두 `false` |
+| `connectionLimit` | `3` |
+| 비밀번호 | Secret `saddallar-db-monitor` (Git에 없음) |
+
+`pg_monitor`로 `pg_stat_replication` 전체 컬럼, `pg_settings`(source/pending_restart 포함), `SHOW`/`current_setting()`, `pg_conf_load_time()`을 읽을 수 있다. `pg_file_settings`는 읽을 수 없으며 권한을 넓히지 않는다. `pg_reload_conf()`, `ALTER SYSTEM`, 설정 변경, 테이블 생성은 거부된다. managed role은 instance manager가 SQL로 반영한다. operator는 instance ServiceAccount의 Kubernetes Role에 `saddallar-db-monitor` Secret 읽기 권한을 추가하며, Pod template은 managed role을 참조하지 않는다(CNPG v1.30.1 `pkg/specs/roles.go`).
+
+### Secret 생성 (운영자, 1회)
+
+Secret은 `cnpg-deploy`로 managed role 선언을 반영하기 **전에** 만든다. Secret이 없으면 operator가 role 비밀번호를 설정하지 못한다. CNPG 요구사항: 타입 `kubernetes.io/basic-auth`, `username` 키 값은 role 이름과 같아야 하며, `cnpg.io/reload: "true"` 라벨이 있어야 비밀번호 변경이 즉시 반영된다.
+
+runtime-dev cluster context에서 실행한다. 비밀번호는 출력하지 않는다.
+
+```bash
+kubectl config current-context   # runtime-dev cluster인지 확인
+
+MONITOR_PASSWORD="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)"
+kubectl -n saddallar create secret generic saddallar-db-monitor \
+  --type=kubernetes.io/basic-auth \
+  --from-literal=username=saddallar_monitor \
+  --from-literal=password="${MONITOR_PASSWORD}"
+unset MONITOR_PASSWORD
+kubectl -n saddallar label secret saddallar-db-monitor cnpg.io/reload=true
+```
+
+값을 출력하지 않고 확인한다.
+
+```bash
+# 기대값: kubernetes.io/basic-auth true
+kubectl -n saddallar get secret saddallar-db-monitor \
+  -o jsonpath='{.type} {.metadata.labels.cnpg\.io/reload}{"\n"}'
+# 기대값: saddallar_monitor (username만 디코딩, password는 조회하지 않음)
+kubectl -n saddallar get secret saddallar-db-monitor \
+  -o jsonpath='{.data.username}' | base64 -d; echo
+```
+
+### 반영과 확인
+
+1. managed role 선언이 포함된 커밋을 Dev에 반영하고 manual `cnpg-deploy`를 실행한다.
+2. operator가 role을 반영했는지 확인한다. `reconciled`에 `saddallar_monitor`가 있고 `cannotReconcile`이 비어 있어야 한다.
+
+   ```bash
+   kubectl -n saddallar get cluster saddallar-db \
+     -o jsonpath='{.status.managedRolesStatus}{"\n"}'
+   ```
+
+3. 이 확인이 끝난 뒤에만 runtime verifier(`verify-cnpg-runtime.sh`)를 사용하는 CI 변경을 Dev에 반영한다. 순서가 바뀌면 `database-migrate` preflight와 `cnpg-deploy` semantic 검증이 fail-closed로 실패한다.
+
+비밀번호를 교체할 때는 같은 방식으로 새 값을 만들어 Secret의 `password`만 갱신한다(`kubectl -n saddallar create secret generic saddallar-db-monitor ... --dry-run=client -o yaml | kubectl apply -f -` 후 라벨 재확인).
+
 ## GitLab CI/CD
 
 `.gitlab/cnpg.yml`은 MR/Dev의 CNPG 전용 변경을 자동 검증하고, Dev branch에서는 검증 성공 후 manual `cnpg-deploy`를 제공한다. Deploy는 `.k8s-deploy`의 GitLab Kubernetes Agent context `s15-fintech-finance-sub1/S15P21D103:runtime-dev`만 사용한다. Runner 내부 ServiceAccount 접근은 사용하지 않는다.
