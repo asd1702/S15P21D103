@@ -80,13 +80,7 @@ db-change-guard:
         - k3s/database/cloudnative-pg/base/**/*
         - k3s/database/cloudnative-pg/overlays/**/*
         - k3s/database/cloudnative-pg/environments/**/*
-        - .gitlab/cnpg.yml
-        - k3s/database/cloudnative-pg/scripts/**/*
         - database/migrations/**/*
-        - database/Dockerfile
-        - k3s/database/flyway/**/*
-        - .gitlab/database.yml
-        - database/scripts/**/*
       when: on_success
     - when: never
 

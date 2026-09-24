@@ -57,12 +57,10 @@ class Paths:
             paths += self.own(used, categories, seen + (name,))
         return _dedupe(paths)
 
-    def deploy_set(self, name, *, coupled=True, categories=CATEGORIES):
-        paths = self.own(name, categories)
-        if coupled:
-            for other in self.components[name].get("app-coupled", []):
-                paths += self.deploy_set(other, coupled=False)
-        return _dedupe(paths)
+    def deploy_set(self, name, *, categories=CATEGORIES):
+        if "app-coupled" in self.components[name]:
+            raise ValueError(f"{name}: app-coupled was removed in Phase 4; use validate-uses")
+        return self.own(name, categories)
 
     def changes(self, job):
         """The rules:changes list a job must use."""
@@ -76,6 +74,8 @@ class Paths:
         for name in spec["components"]:
             paths += self.deploy_set(name)
             if cls == "validate":
+                for other in self.components[name].get("validate-uses", []):
+                    paths += self.deploy_set(other)
                 paths += self.components[name].get("validate-extra", [])
         if cls == "validate":
             paths += self.ci_shared
@@ -97,11 +97,19 @@ class Paths:
         return [job for job, spec in self.jobs.items() if spec.get("guard")]
 
     def db_guard_sets(self):
+        """Paths that change DB state, per side (not CI definitions or scripts)."""
         spec = next(s for s in self.jobs.values() if s.get("class") == "db-change-guard")
-        return {
-            key: _dedupe(sum((self.deploy_set(name, coupled=False) for name in names), []))
-            for key, names in spec["sets"].items()
-        }
+        sets = {}
+        for key, side in spec["sets"].items():
+            owned = self.own(side["component"], tuple(side.get("categories", CATEGORIES)))
+            only = side.get("only")
+            if only is not None:
+                outside = [path for path in only if path not in owned]
+                if outside:
+                    raise ValueError(f"db-change-guard {key}: {outside} are not paths of {side['component']}")
+                owned = list(only)
+            sets[key] = _dedupe(owned)
+        return sets
 
 
 def render_sections(title, sections):

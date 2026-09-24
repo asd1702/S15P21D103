@@ -11,8 +11,8 @@
 #       (database-migrate preflight, cnpg-verify).
 #
 # Kubernetes access goes through kube() and is limited to: auth can-i, get,
-# logs, create -f of the collector Job, and delete of that Job. The contract
-# test in test_cnpg_runtime_verify_scripts.py enforces this allowlist.
+# logs, and (in pg-collector.sh) create -f / delete of the collector Job. The
+# contract test in test_cnpg_runtime_verify_scripts.py enforces this allowlist.
 set +xv
 set -euo pipefail
 umask 077
@@ -25,7 +25,6 @@ KUBE_CONTEXT="${KUBE_CONTEXT:-}"
 NAMESPACE="saddallar"
 CLUSTER="saddallar-db"
 INSTANCE_SELECTOR="cnpg.io/cluster=${CLUSTER},cnpg.io/podRole=instance"
-COLLECTOR_TIMEOUT_SECONDS=150
 
 EXPECT_FROM=""
 MODE="verify"
@@ -66,11 +65,10 @@ kube() {
 }
 
 TMP_DIR="$(mktemp -d)"
-JOB_NAME=""
+# shellcheck source=pg-collector.sh
+source "${SCRIPTS_DIR}/pg-collector.sh"
 cleanup() {
-  if [[ -n "${JOB_NAME}" ]]; then
-    kube -n "${NAMESPACE}" delete job "${JOB_NAME}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  fi
+  pg_collector_cleanup
   rm -rf -- "${TMP_DIR}"
 }
 trap cleanup EXIT INT TERM
@@ -98,9 +96,7 @@ can_i get pods/log
 can_i list persistentvolumeclaims
 can_i list events
 can_i list nodes ""
-can_i create jobs.batch
-can_i get jobs.batch
-can_i delete jobs.batch
+pg_collector_preflight
 
 collect_kubernetes() {
   kube -n "${NAMESPACE}" get cluster "${CLUSTER}" -o json > "${TMP_DIR}/cluster.json"
@@ -111,54 +107,10 @@ collect_kubernetes() {
     --ignore-not-found -o json > "${TMP_DIR}/failover-quorum.json"
 }
 
-# Runs the read-only collector Job and writes pg.json. A collection failure is
-# recorded as collect_error; the verdict turns that into a hard FAIL.
+# PostgreSQL runtime facts from the primary; a collection failure becomes
+# collect_error, which the verdict turns into a hard FAIL.
 collect_postgres() {
-  local suffix status_line succeeded failed deadline
-  suffix="$(printf '%s' "${CI_JOB_ID:-local}-${RANDOM}${RANDOM}" | tr -cd 'a-z0-9-' | cut -c1-30)"
-  JOB_NAME="cnpg-verify-${suffix}"
-  sed -e "s|__JOB_NAME__|${JOB_NAME}|g" \
-    "${SCRIPTS_DIR}/runtime-collector-job.yaml" > "${TMP_DIR}/collector-job.yaml"
-  if ! kube -n "${NAMESPACE}" create -f "${TMP_DIR}/collector-job.yaml" >/dev/null; then
-    printf '{"collect_error": "could not create collector Job"}\n' > "${TMP_DIR}/pg.json"
-    return 0
-  fi
-
-  deadline=$((SECONDS + COLLECTOR_TIMEOUT_SECONDS))
-  succeeded="" failed=""
-  while (( SECONDS < deadline )); do
-    status_line="$(kube -n "${NAMESPACE}" get job "${JOB_NAME}" \
-      -o jsonpath='{.status.succeeded} {.status.failed}' 2>/dev/null || true)"
-    read -r succeeded failed <<< "${status_line}"
-    [[ "${succeeded:-0}" -ge 1 || "${failed:-0}" -ge 1 ]] && break
-    sleep 2
-  done
-
-  kube -n "${NAMESPACE}" logs "job/${JOB_NAME}" -c collect > "${TMP_DIR}/collector.log" 2>/dev/null || true
-  kube -n "${NAMESPACE}" delete job "${JOB_NAME}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  JOB_NAME=""
-
-  python3 - "${TMP_DIR}/collector.log" "${succeeded:-0}" > "${TMP_DIR}/pg.json" <<'PY'
-import json
-import re
-import sys
-
-log_path, succeeded = sys.argv[1], sys.argv[2]
-lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
-payload = None
-if "CNPG_VERIFY_JSON_BEGIN" in lines and "CNPG_VERIFY_JSON_END" in lines:
-    body = lines[lines.index("CNPG_VERIFY_JSON_BEGIN") + 1:lines.index("CNPG_VERIFY_JSON_END")]
-    if len(body) == 1:
-        try:
-            payload = json.loads(body[0])
-        except ValueError:
-            payload = None
-if payload is None or succeeded in ("", "0"):
-    # Error text only; never echo lines that could carry credentials.
-    tail = [line for line in lines if not re.search(r"(?i)pass|secret|token", line)][-3:]
-    payload = {"collect_error": "collector Job did not return runtime facts: " + " | ".join(tail)}
-print(json.dumps(payload))
-PY
+  pg_collect cnpg-verify postgres "${SCRIPTS_DIR}/sql/cnpg-runtime.sql" "${TMP_DIR}/pg.json"
 }
 
 build_snapshot() {

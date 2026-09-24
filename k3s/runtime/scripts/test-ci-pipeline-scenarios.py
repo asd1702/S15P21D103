@@ -41,7 +41,7 @@ EXPECTED_ENVIRONMENTS = {
     "mcp-deploy": "dev/mcp-server",
     "kafka-deploy": "ci-infra/kafka",
 }
-READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify"}
+READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify", "db-schema-check"}
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUARD_PATHS_FILE = REPO_ROOT / ".gitlab" / "paths" / "desired-state-paths.txt"
 COMPONENTS = __import__("yaml").safe_load((REPO_ROOT / ".gitlab" / "paths" / "components.yml").read_text())
@@ -63,39 +63,55 @@ REQUIRED_GUARD_PATHS = {
     "kafka-deploy": {"k3s/infra/kafka/workload/**/*"},
 }
 
-# Phase 3 change matrix (Dev push). Every set is exact. ci-policy-check runs in
-# every MR/Dev push pipeline. Flyway still follows app changes until Phase 4.
+# Change matrix (Dev push). Every set is exact. Phase 4: Flyway builds and
+# migrates only for its own paths; database-verify still validates Backend
+# entities; db-schema-check gates the deploys that read the app schema.
 BACKEND_FILE = "BE/src/main/java/App.java"
 CNPG_FILE = "k3s/database/cloudnative-pg/overlays/ha-sync/patch-cluster.yaml"
 KAFKA_FILE = "k3s/infra/kafka/workload/kafka-1-statefulset.yaml"
 REDIS_FILE = "k3s/redis/base/deployment.yaml"
 AGENT_FILE = "AI/agent-server/app/main.py"
 MCP_FILE = "AI/mcp-server/app/main.py"
-APP_FLYWAY = {"database-verify", "flyway-build", "database-migrate"}
+BACKEND_JOBS = {"backend-test", "database-verify", "runtime-validate", "backend-build", "db-schema-check",
+                "backend-deploy"}
+FLYWAY_JOBS = {"database-verify", "db-change-guard", "flyway-build", "database-migrate"}
 CHANGE_MATRIX = {
-    "Backend only": ([BACKEND_FILE], {
-        "backend-test", "runtime-validate", "backend-build", "backend-deploy"} | APP_FLYWAY),
+    "Backend only": ([BACKEND_FILE], BACKEND_JOBS),
     "CNPG manifest only": ([CNPG_FILE], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
     "Kafka manifest only": ([KAFKA_FILE], {"kafka-validate", "kafka-deploy"}),
     "Kafka bootstrap only": (["k3s/infra/kafka/bootstrap/rolebinding.yaml"], {"kafka-validate"}),
     "Redis manifest only": ([REDIS_FILE], {"runtime-validate", "redis-deploy"}),
-    "Flyway migration only": ([MIGRATION], {"db-change-guard"} | APP_FLYWAY),
-    "Agent only": ([AGENT_FILE], {"agent-test", "agent-build", "agent-deploy"} | APP_FLYWAY),
-    "MCP only": ([MCP_FILE], {"mcp-test", "mcp-build", "mcp-deploy"} | APP_FLYWAY),
+    "Flyway migration only": ([MIGRATION], FLYWAY_JOBS),
+    "Backend + Flyway": ([BACKEND_FILE, MIGRATION], BACKEND_JOBS | FLYWAY_JOBS),
+    "Agent only": ([AGENT_FILE], {"agent-test", "agent-build", "agent-deploy"}),
+    "MCP only": ([MCP_FILE], {"mcp-test", "mcp-build", "db-schema-check", "mcp-deploy"}),
+    "MCP + Flyway": ([MCP_FILE, MIGRATION], {"mcp-test", "mcp-build", "db-schema-check", "mcp-deploy"} | FLYWAY_JOBS),
     "AI deploy script only": (["k3s/runtime/scripts/deploy-ai-runtime.sh"], {
-        "agent-test", "agent-build", "agent-deploy", "mcp-test", "mcp-build", "mcp-deploy"} | APP_FLYWAY),
+        "agent-test", "agent-build", "agent-deploy", "mcp-test", "mcp-build", "db-schema-check", "mcp-deploy"}),
     ".gitlab/common.yml only": ([".gitlab/common.yml"], {
         "backend-test", "runtime-validate", "agent-test", "mcp-test", "database-verify",
         "cnpg-validate", "kafka-validate"}),
     ".gitlab-ci.yml only": ([".gitlab-ci.yml"], {
         "backend-test", "runtime-validate", "agent-test", "mcp-test", "database-verify",
         "cnpg-validate", "kafka-validate"}),
-    ".gitlab/cnpg.yml only": ([".gitlab/cnpg.yml"], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
+    ".gitlab/cnpg.yml only": ([".gitlab/cnpg.yml"], {"cnpg-validate", "cnpg-deploy"}),
+    "CNPG scripts only": (["k3s/database/cloudnative-pg/scripts/verify-cnpg-runtime.sh"], {"cnpg-validate", "cnpg-deploy"}),
+    # db-change-guard compares only DB-state paths (CNPG manifests, migration
+    # files). Shapes of the Phase 3/4 CI refactor commits: no guard job, or a
+    # guard that passes; database-migrate is still created for the migration.
+    "Phase 3 commit shape": ([".gitlab/cnpg.yml", "k3s/database/cloudnative-pg/scripts/db-change-guard.sh",
+                              "k3s/database/cloudnative-pg/scripts/validate-cnpg.sh", ".gitlab/database.yml"],
+                             {"cnpg-validate", "cnpg-deploy", "database-verify", "flyway-build", "database-migrate"}),
+    "Phase 4 commit shape": (["k3s/database/cloudnative-pg/scripts/pg-collector.sh", ".gitlab/database.yml",
+                              "database/migrations/V202609251200__grant_monitor_read_flyway_history.sql"],
+                             {"cnpg-validate", "cnpg-deploy"} | FLYWAY_JOBS),
+    "CNPG environments/dev + migration": ([CNPG_FILE.replace("overlays/ha-sync/patch-cluster.yaml",
+                                                            "environments/dev/kustomization.yaml"), MIGRATION],
+                                          {"cnpg-validate", "cnpg-deploy"} | FLYWAY_JOBS),
     "CNPG README only": (["k3s/database/cloudnative-pg/README.md"], set()),
     "docs only": (["docs/ci-cd-refactor.md"], set()),
     "several components": ([CNPG_FILE, KAFKA_FILE, BACKEND_FILE], {
-        "cnpg-validate", "db-change-guard", "cnpg-deploy", "kafka-validate", "kafka-deploy",
-        "backend-test", "runtime-validate", "backend-build", "backend-deploy"} | APP_FLYWAY),
+        "cnpg-validate", "db-change-guard", "cnpg-deploy", "kafka-validate", "kafka-deploy"} | BACKEND_JOBS),
 }
 
 
@@ -200,6 +216,49 @@ def representative(pattern):
     return pattern.replace("**/*", "sim/file.txt")
 
 
+def depends_on(created, job, target):
+    """True if `job` transitively needs `target` within this pipeline."""
+    all_jobs, seen, stack = jobs(CONFIG), set(), [job]
+    while stack:
+        current = stack.pop()
+        for need in all_jobs[current].get("needs", []) or []:
+            name = need if isinstance(need, str) else need["job"]
+            if name in created and name not in seen:
+                if name == target:
+                    return True
+                seen.add(name)
+                stack.append(name)
+    return False
+
+
+def check_flyway_separation():
+    all_jobs = jobs(CONFIG)
+    # App changes never build or migrate Flyway, and app deploys only wait for
+    # database-migrate when the same pipeline has it.
+    for files in ([BACKEND_FILE], [AGENT_FILE], [MCP_FILE]):
+        assert not {"flyway-build", "database-migrate"} & set(run(push(*files))), files
+    for name in ("backend-deploy", "agent-deploy", "mcp-deploy"):
+        assert {"job": "database-migrate", "optional": True} in all_jobs[name]["needs"], name
+    for name in ("agent-build", "mcp-build"):
+        assert {"job": "database-verify", "optional": True} in all_jobs[name]["needs"], name
+    assert "database-verify" in all_jobs["backend-build"]["needs"]  # BE always runs the schema smoke test
+    migrate_needs = [n if isinstance(n, str) else n["job"] for n in all_jobs["database-migrate"]["needs"]]
+    assert not {"backend-build", "agent-build", "mcp-build", "runtime-validate"} & set(migrate_needs)
+    # Schema gate before the deploys that read the application schema.
+    for name in ("backend-deploy", "mcp-deploy"):
+        assert "db-schema-check" in all_jobs[name]["needs"], name
+    assert "db-schema-check" not in str(all_jobs["agent-deploy"]["needs"])
+    # Backend/MCP + Flyway: migrate -> schema check -> deploy is enforced by needs.
+    for app_file, deploy in ((BACKEND_FILE, "backend-deploy"), (MCP_FILE, "mcp-deploy")):
+        created = run(push(app_file, MIGRATION))
+        assert depends_on(created, "db-schema-check", "database-migrate")
+        assert depends_on(created, deploy, "db-schema-check")
+        assert depends_on(created, deploy, "database-migrate")
+    # Without migration changes the gate still runs, with nothing to wait for.
+    created = run(push(BACKEND_FILE))
+    assert "db-schema-check" in created and not depends_on(created, "backend-deploy", "database-migrate")
+
+
 def check_ci_shared_never_mutates():
     # Any shared CI file alone: validation only, never build/migrate/deploy.
     for pattern in CI_SHARED:
@@ -266,7 +325,7 @@ def check_invariants_for_every_path():
         push_jobs = run(push(path)) or {}
         # Mutations stay manual in manual mode.
         for job, when in push_jobs.items():
-            if stage_of(CONFIG, job) in {"migrate", "deploy"}:
+            if stage_of(CONFIG, job) in {"migrate", "deploy"} and job not in READ_ONLY_IN_DEPLOY_STAGE:
                 assert when == "manual", (path, job, when)
     # Everything at once (the Lint dry-run equivalent) is also consistent.
     everything = run(push(*files))
@@ -279,7 +338,7 @@ def check_mutations_only_in_push_or_explicit_web():
         "redis-deploy": "REDIS_CONFIG_ONLY",
     }
     for name, job in jobs(CONFIG).items():
-        if stage_of(CONFIG, name) not in {"migrate", "deploy"} or name == "cnpg-verify":
+        if stage_of(CONFIG, name) not in {"migrate", "deploy"} or name in READ_ONLY_IN_DEPLOY_STAGE:
             continue
         for rule in job["rules"]:
             condition = rule.get("if", "")
@@ -364,6 +423,7 @@ def main():
     check_workflow_itself()
     check_requested_scenarios()
     check_ci_shared_never_mutates()
+    check_flyway_separation()
     check_ci_policy_check()
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()

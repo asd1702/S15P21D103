@@ -1,13 +1,15 @@
-# Rendered by verify-cnpg-runtime.sh (__JOB_NAME__ only). Read-only: the
-# collector runs one SELECT as saddallar_monitor (pg_monitor) and prints a
-# single JSON line between markers. It never writes, reloads, or alters.
+# Generic read-only PostgreSQL collector Job, rendered by pg-collector.sh
+# (job name, database, SQL file). It runs one checked-in SELECT as
+# saddallar_monitor and prints a single JSON line between markers. It never
+# writes, reloads, or alters. Used by the CNPG runtime verifier and the
+# Flyway schema version check.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: __JOB_NAME__
   namespace: saddallar
   labels:
-    app.kubernetes.io/name: cnpg-runtime-verifier
+    app.kubernetes.io/name: pg-read-collector
     app.kubernetes.io/managed-by: gitlab-ci
 spec:
   backoffLimit: 0
@@ -16,7 +18,7 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: cnpg-runtime-verifier
+        app.kubernetes.io/name: pg-read-collector
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -38,22 +40,22 @@ spec:
             - -c
             - |
               set -eu
-              echo CNPG_VERIFY_JSON_BEGIN
+              echo PG_COLLECT_JSON_BEGIN
               psql -X -A -t -v ON_ERROR_STOP=1 -c "$COLLECT_SQL"
-              echo CNPG_VERIFY_JSON_END
+              echo PG_COLLECT_JSON_END
           env:
             - name: PGHOST
               value: saddallar-db-rw
             - name: PGPORT
               value: "5432"
             - name: PGDATABASE
-              value: postgres
+              value: __DATABASE__
             - name: PGSSLMODE
               value: require
             - name: PGCONNECT_TIMEOUT
               value: "5"
             - name: PGAPPNAME
-              value: cnpg-runtime-verifier
+              value: __APPNAME__
             - name: PGUSER
               valueFrom:
                 secretKeyRef:
@@ -65,30 +67,8 @@ spec:
                   name: saddallar-db-monitor
                   key: password
             - name: COLLECT_SQL
-              # current_setting(..., true) returns NULL for an unrecognized
-              # parameter; the verdict treats that NULL as the SQLSTATE 42704
-              # failure the instance manager hits.
-              value: >-
-                SELECT json_build_object(
-                'in_recovery', pg_is_in_recovery(),
-                'server_addr', host(inet_server_addr()),
-                'conf_load_time', pg_conf_load_time(),
-                'collected_at', now(),
-                'server_version_num', current_setting('server_version_num'),
-                'synchronous_standby_names', current_setting('synchronous_standby_names'),
-                'sync_metadata', current_setting('cnpg.synchronous_standby_names_metadata', true),
-                'settings', (SELECT coalesce(json_agg(json_build_object(
-                'name', name, 'setting', setting, 'source', source,
-                'sourcefile', sourcefile, 'pending_restart', pending_restart) ORDER BY name), '[]'::json)
-                FROM pg_settings WHERE name IN ('synchronous_standby_names', 'synchronous_commit')),
-                'pending_restart', (SELECT coalesce(json_agg(name ORDER BY name), '[]'::json)
-                FROM pg_settings WHERE pending_restart),
-                'replication', (SELECT coalesce(json_agg(json_build_object(
-                'application_name', application_name, 'state', state,
-                'sync_state', sync_state, 'sync_priority', sync_priority,
-                'write_lag', write_lag::text, 'flush_lag', flush_lag::text,
-                'replay_lag', replay_lag::text) ORDER BY application_name), '[]'::json)
-                FROM pg_stat_replication))
+              # Filled by pg-collector.sh from a checked-in SQL file.
+              value: __COLLECT_SQL__
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

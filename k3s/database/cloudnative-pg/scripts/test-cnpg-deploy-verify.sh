@@ -84,7 +84,7 @@ case "${args}" in
     echo created ;;
   *" get job "*) echo "1 " ;;
   *" logs job/"*)
-    echo CNPG_VERIFY_JSON_BEGIN; cat "${FAKE_DIR}/pg.json"; echo; echo CNPG_VERIFY_JSON_END ;;
+    echo PG_COLLECT_JSON_BEGIN; cat "${FAKE_DIR}/pg.json"; echo; echo PG_COLLECT_JSON_END ;;
   *" delete job "*) echo "deleted" ;;
   *" get events "*) echo "LAST SEEN TYPE REASON" ;;
   *" logs "*) echo '{"level":"error","msg":"SQLSTATE 42704"}' ;;
