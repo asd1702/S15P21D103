@@ -94,7 +94,20 @@ CHANGE_MATRIX = {
     ".gitlab-ci.yml only": ([".gitlab-ci.yml"], {
         "backend-test", "runtime-validate", "agent-test", "mcp-test", "database-verify",
         "cnpg-validate", "kafka-validate"}),
-    ".gitlab/cnpg.yml only": ([".gitlab/cnpg.yml"], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
+    ".gitlab/cnpg.yml only": ([".gitlab/cnpg.yml"], {"cnpg-validate", "cnpg-deploy"}),
+    "CNPG scripts only": (["k3s/database/cloudnative-pg/scripts/verify-cnpg-runtime.sh"], {"cnpg-validate", "cnpg-deploy"}),
+    # db-change-guard compares only DB-state paths (CNPG manifests, migration
+    # files). Shapes of the Phase 3/4 CI refactor commits: no guard job, or a
+    # guard that passes; database-migrate is still created for the migration.
+    "Phase 3 commit shape": ([".gitlab/cnpg.yml", "k3s/database/cloudnative-pg/scripts/db-change-guard.sh",
+                              "k3s/database/cloudnative-pg/scripts/validate-cnpg.sh", ".gitlab/database.yml"],
+                             {"cnpg-validate", "cnpg-deploy", "database-verify", "flyway-build", "database-migrate"}),
+    "Phase 4 commit shape": (["k3s/database/cloudnative-pg/scripts/pg-collector.sh", ".gitlab/database.yml",
+                              "database/migrations/V202609251200__grant_monitor_read_flyway_history.sql"],
+                             {"cnpg-validate", "cnpg-deploy"} | FLYWAY_JOBS),
+    "CNPG environments/dev + migration": ([CNPG_FILE.replace("overlays/ha-sync/patch-cluster.yaml",
+                                                            "environments/dev/kustomization.yaml"), MIGRATION],
+                                          {"cnpg-validate", "cnpg-deploy"} | FLYWAY_JOBS),
     "CNPG README only": (["k3s/database/cloudnative-pg/README.md"], set()),
     "docs only": (["docs/ci-cd-refactor.md"], set()),
     "several components": ([CNPG_FILE, KAFKA_FILE, BACKEND_FILE], {

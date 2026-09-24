@@ -164,5 +164,11 @@ jobs:
   cnpg-deploy:           {components: [cnpg], class: deploy, guard: true}
   kafka-validate:        {components: [kafka], class: validate}
   kafka-deploy:          {components: [kafka], class: deploy, guard: true}
-  # CNPG topology vs Flyway migration mutation targets (without app coupling).
-  db-change-guard:       {class: db-change-guard, sets: {cnpg: [cnpg], flyway: [flyway]}}
+  # CNPG topology vs Flyway migration: compare only paths that change DB state
+  # (CNPG manifests; migration files). CI definitions, scripts, the Flyway image
+  # and Job manifest do not, so a CI refactor never trips the guard.
+  db-change-guard:
+    class: db-change-guard
+    sets:
+      cnpg: {component: cnpg, categories: [state]}
+      flyway: {component: flyway, only: [database/migrations/**/*]}

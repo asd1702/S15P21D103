@@ -120,7 +120,7 @@ Hard gate: Cluster `Ready` condition, `readyInstances`, `currentPrimary == targe
 
 ### DB 직렬화와 동시 변경 방지
 
-`cnpg-deploy`, `cnpg-verify`, `database-migrate`는 같은 `resource_group: saddallar-db-migration`을 쓴다(계약 테스트로 강제). `database-migrate`는 migration 전에 `--expect-from=live` preflight를 실행하므로, 같은 pipeline에 CNPG 변경이 있어도 아직 바뀌지 않은 live topology 기준으로 판단한다. Dev push에서 CNPG 경로와 Flyway 경로가 둘 다 바뀌면 `db-change-guard`가 실패하고, 이 job을 needs로 둔 `cnpg-deploy`와 `database-migrate`는 실행되지 않는다. `cnpg-deploy`와 `database-migrate`는 Dev push pipeline에서만 생성되므로, `rules:changes`로 판정할 수 없는 web/schedule pipeline에는 guard가 필요한 DB mutation job이 존재하지 않는다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
+`cnpg-deploy`, `cnpg-verify`, `database-migrate`는 같은 `resource_group: saddallar-db-migration`을 쓴다(계약 테스트로 강제). `database-migrate`는 migration 전에 `--expect-from=live` preflight를 실행하므로, 같은 pipeline에 CNPG 변경이 있어도 아직 바뀌지 않은 live topology 기준으로 판단한다. Dev push에서 DB 상태를 바꾸는 경로가 양쪽 다 바뀌면, 즉 CNPG manifest(`kustomization.yaml`, `base/`, `overlays/`, `environments/`)와 migration 파일(`database/migrations/**`)이 함께 바뀌면 `db-change-guard`가 실패하고, 이 job을 needs로 둔 `cnpg-deploy`와 `database-migrate`는 실행되지 않는다. `cnpg-deploy`와 `database-migrate`는 Dev push pipeline에서만 생성되므로, `rules:changes`로 판정할 수 없는 web/schedule pipeline에는 guard가 필요한 DB mutation job이 존재하지 않는다. CNPG profile 변경은 Flyway build/migration path에 포함하지 않는다.
 
 ### `cnpg-verify` (manual, 재적용 없이 재검증)
 

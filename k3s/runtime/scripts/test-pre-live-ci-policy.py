@@ -96,18 +96,15 @@ def check_cnpg_runtime_verification(database):
     guard = cnpg["db-change-guard"]
     guard_rule = guard["rules"][0]
     assert guard_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+    # Only paths that change DB state: CNPG manifests and migration files.
+    # CI definitions, scripts, the Flyway image and Job manifest never trip it
+    # (Phase 3 merge pipeline #221612 was a false positive on ci-own paths).
     assert set(guard_rule["changes"]) == {
         "k3s/database/cloudnative-pg/kustomization.yaml",
         "k3s/database/cloudnative-pg/base/**/*",
         "k3s/database/cloudnative-pg/overlays/**/*",
         "k3s/database/cloudnative-pg/environments/**/*",
-        ".gitlab/cnpg.yml",
-        "k3s/database/cloudnative-pg/scripts/**/*",
         "database/migrations/**/*",
-        "database/Dockerfile",
-        "k3s/database/flyway/**/*",
-        ".gitlab/database.yml",
-        "database/scripts/**/*",
     }
     assert guard["rules"][-1] == {"when": "never"}
     assert guard["variables"]["GIT_DEPTH"] == "0"

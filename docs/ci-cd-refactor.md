@@ -226,7 +226,10 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 - `uses`로 공유 pseudo-component(`runtime-shared`, `ai-shared`, `profile`)를 참조한다. Flyway의 `app-coupled`는 Phase 4에서 삭제할 한 줄이다.
 - **D2 (목표 구조와의 차이):** 이미지 component의 build는 state도 포함한다. deploy가 이미지 태그로 `CI_COMMIT_SHA`를 쓰므로, state만 바뀐 push에도 그 SHA의 이미지가 있어야 하기 때문이다. 후속 작업: 내용 기반 이미지 태그.
 - **D4:** 최신 desired state guard 경로 = deploy trigger ∪ guard-extra. ci-shared는 제외한다(CI 파일 수정이 옛 pipeline을 막지 않음). `rules:changes` ⊆ guard 계약은 유지한다.
-- **D5:** db-change-guard는 cnpg와 flyway의 src ∪ state ∪ ci-own(app coupling 제외)을 비교한다.
+- **D5 (Phase 4 merge 전 수정):** db-change-guard는 **DB 상태를 실제로 바꾸는 경로만** 비교한다. CNPG = `state`(`k3s/database/cloudnative-pg`의 `kustomization.yaml`, `base/`, `overlays/`, `environments/`), Flyway = `database/migrations/**`만.
+  - 처음 결정은 src ∪ state ∪ ci-own이었다. 그 결과 Phase 3 merge pipeline #221612(590cfa64)에서 CI 리팩터링 커밋(`.gitlab/cnpg.yml`, CNPG 스크립트, `.gitlab/database.yml`)을 "CNPG + Flyway 동시 변경"으로 오판해 guard가 실패했다. Phase 4 커밋도 같은 모양이라, 그대로였다면 `database-migrate`가 돌지 않아 GRANT가 적용되지 않고 `db-schema-check`가 계속 실패했을 것이다.
+  - Flyway 쪽 판단 근거: `database/Dockerfile`(Flyway 이미지 버전과 설정)과 `k3s/database/flyway/flyway-job.yaml`(Job 실행 방식)은 **어떤 migration을 적용할지 바꾸지 않는다.** 스키마와 데이터를 바꾸는 것은 migration 파일뿐이다. 이미지나 Job 변경은 새 migration 없이 `migrate`를 돌려도 DB가 바뀌지 않는다. 따라서 제외한다. Flyway 메이저 버전 업그레이드는 이력 테이블 형식을 바꿀 수 있지만, topology 변경과 겹치는 위험은 migration 파일 변경과 성격이 다르다. 그런 업그레이드는 별도 pipeline으로 다룬다(운영 판단).
+  - `ci_paths.py`는 `only:` 목록이 component 경로의 부분집합인지 검사한다. 테스트: 시나리오(Phase 3/4 커밋 모양, CNPG 스크립트만, environments/dev + migration), guard 동작 테스트(1)~(5).
 - **D6:** README와 문서는 trigger가 없다. Kafka `bootstrap/**`은 validate만 trigger한다.
 
 ### 공유 경로 소유
