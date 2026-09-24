@@ -1,6 +1,6 @@
 .cnpg-change-rules:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
       changes:
         - k3s/database/cloudnative-pg/**/*
         - .gitlab/cnpg.yml
@@ -8,7 +8,7 @@
         - .gitlab-ci.yml
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - k3s/database/cloudnative-pg/**/*
         - .gitlab/cnpg.yml
@@ -42,7 +42,8 @@ cnpg-validate:
 
 # Dev push only: fail when CNPG and Flyway are both mutation targets in one
 # push. cnpg-deploy and database-migrate need this job, so neither runs.
-# web/schedule pipelines are not covered (rules:changes is always true there).
+# Those DB mutation jobs exist only in Dev push pipelines, so web/schedule
+# pipelines (where changes cannot be judged) never need this guard.
 db-change-guard:
   stage: test
 
@@ -84,7 +85,7 @@ cnpg-deploy:
       optional: true
 
   rules:
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE != "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - k3s/database/cloudnative-pg/**/*
         - .gitlab/cnpg.yml
@@ -125,8 +126,7 @@ cnpg-deploy:
 
 # Read-only re-verification after a human corrective action, without
 # re-applying. Run pipeline on Dev with OPS_TASK=cnpg-verify, then start this
-# job. Until web pipelines are cleaned up (Phase 1), other jobs are also created
-# in that pipeline; only start this one.
+# job. workflow:rules admits that pipeline and no other job matches it.
 cnpg-verify:
   extends:
     - .k8s-deploy
