@@ -77,6 +77,7 @@ variables:
   extends: .k8s-deploy
 
   before_script:
-    - apk add --no-cache bash
+    # git: require-latest-desired-state.sh compares with the tip of Dev.
+    - apk add --no-cache bash git
     - command -v bash >/dev/null
     - kubectl config use-context "$KUBE_CONTEXT"

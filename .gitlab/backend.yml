@@ -105,6 +105,8 @@ backend-deploy:
       allow_failure: false
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" backend-deploy
     - |
       set +xv
       set -eu
@@ -158,6 +160,8 @@ backend-config-deploy:
       when: on_success
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" backend-config-deploy
     - |
       set +xv
       set -eu

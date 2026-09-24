@@ -178,7 +178,15 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 - 판정: `deployment.id < environment의 마지막 성공 deployment id`면 outdated. **SHA가 같으면 예외.** deployment는 job의 needs가 끝나 실행 가능해질 때 생성된다.
 - 한계 ① 같은 environment에 더 새로운 **성공** 배포가 없으면, 옛 pipeline의 manual job은 막히지 않는다(ec4dc886 kafka 사례).
 - 한계 ② 병렬 pipeline에서 옛 commit이 늦게 실행 가능해지면 deployment ID가 더 커져서 outdated로 판정되지 않는다.
-- 두 한계는 **최신 desired state guard**(각 mutation job이 Dev tip과 비교)로 막는다.
+- 두 한계는 아래 **최신 desired state guard**로 막는다.
+
+### 최신 desired state guard
+
+- `k3s/runtime/scripts/require-latest-desired-state.sh <job>`: 모든 mutation job의 **첫 script 줄**에서 실행된다. `origin/Dev` tip을 fetch한 뒤(`--depth=1`, job token) job의 desired-state 경로를 `CI_COMMIT_SHA`와 Dev tip 사이에서 비교한다. 바뀐 경로가 있으면 kubectl 호출 전에 실패하고 바뀐 파일을 출력한다. 경로가 같으면 옛 pipeline이어도 실행된다(결과가 같으므로).
+- fail-closed: fetch 실패, 알 수 없는 job, 섹션 누락, checkout에 없는 commit.
+- 경로 정의: `k3s/runtime/gitlab/desired-state-paths.txt` 한 곳에 job별 섹션으로 둔다. 각 섹션은 job의 `rules:changes` 경로 전부와 이미지 소스(`BE/**`, `AI/<service>/**`, `AI/contracts/**`, `database/migrations/**`), 배포·검증 스크립트를 포함한다.
+- 계약 테스트(`test-ci-pipeline-scenarios.py`): 섹션 집합 = mutation job 집합, `rules:changes` ⊆ guard 경로, 필수 이미지 소스 포함, guard가 첫 script 줄, git 설치. 동작 테스트: `test-require-latest-desired-state.sh`(ec4dc886 kafka 사례, 무관한 변경은 통과, fetch 실패 fail-closed 포함).
+- `database-migrate`의 guard 경로는 Phase 1의 넓은 trigger 목록(애플리케이션 경로 포함)을 그대로 포함하므로, 애플리케이션만 바뀐 새 commit도 옛 migrate를 막는다. 경로 재구성 Phase에서 trigger와 함께 좁힌다.
 
 ### resource_group
 

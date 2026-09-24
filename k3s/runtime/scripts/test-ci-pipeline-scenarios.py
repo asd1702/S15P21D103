@@ -42,6 +42,21 @@ EXPECTED_ENVIRONMENTS = {
     "kafka-deploy": "ci-infra/kafka",
 }
 READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify"}
+GUARD_PATHS_FILE = Path(__file__).resolve().parents[1] / "gitlab" / "desired-state-paths.txt"
+GUARD_SCRIPT = 'bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" {job}'
+# Paths that change the deployed result beyond rules:changes (image sources,
+# shared contracts, deploy scripts). Each must be in the job's guard section.
+REQUIRED_GUARD_PATHS = {
+    "backend-deploy": {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*"},
+    "backend-config-deploy": {"k3s/backend/**/*", "k3s/runtime/**/*"},
+    "agent-deploy": {"AI/agent-server/**/*", "AI/contracts/**/*", "k3s/runtime/scripts/deploy-ai-runtime.sh"},
+    "mcp-deploy": {"AI/mcp-server/**/*", "AI/contracts/**/*", "k3s/runtime/scripts/deploy-ai-runtime.sh"},
+    "database-migrate": {"database/migrations/**/*", "database/Dockerfile", "k3s/database/flyway/**/*",
+                         "k3s/database/cloudnative-pg/scripts/**/*"},
+    "cnpg-deploy": {"k3s/database/cloudnative-pg/**/*"},
+    "redis-deploy": {"k3s/redis/**/*"},
+    "kafka-deploy": {"k3s/infra/kafka/**/*"},
+}
 
 
 def mr(*files, target="Dev"):
@@ -223,6 +238,45 @@ def check_environments():
     assert all_jobs["database-migrate"]["timeout"] == "15m"
 
 
+def guard_sections():
+    sections, current = {}, None
+    for raw in GUARD_PATHS_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            current = line[1:-1]
+            assert current not in sections, f"duplicate guard section {current}"
+            sections[current] = set()
+            continue
+        assert current, f"guard path outside a section: {line}"
+        sections[current].add(line)
+    return sections
+
+
+def check_latest_desired_state_guard():
+    all_jobs = jobs(CONFIG)
+    sections = guard_sections()
+    # Exactly the mutation jobs are guarded, each with its own section.
+    assert set(sections) == set(EXPECTED_ENVIRONMENTS), set(sections) ^ set(EXPECTED_ENVIRONMENTS)
+    for name, guarded in sections.items():
+        job = all_jobs[name]
+        # The guard is the first thing the job runs: nothing mutates before it.
+        assert job["script"][0] == GUARD_SCRIPT.format(job=name), (name, job["script"][0])
+        assert sum("require-latest-desired-state.sh" in line for line in job["script"]) == 1, name
+        assert any("apk add" in line and " git" in line for line in job["before_script"]), name
+        # Every trigger path is compared: rules:changes ⊆ guard paths.
+        for rule in job["rules"]:
+            missing = set(rule.get("changes", [])) - guarded
+            assert not missing, (name, missing)
+        # Image sources and deploy scripts are compared too.
+        assert REQUIRED_GUARD_PATHS[name] <= guarded, (name, REQUIRED_GUARD_PATHS[name] - guarded)
+    # Read-only jobs never run the deploy guard.
+    for name, job in all_jobs.items():
+        if name not in sections:
+            assert "require-latest-desired-state.sh" not in str(job.get("script")), name
+
+
 def main():
     check_expression_semantics()
     check_workflow_itself()
@@ -231,6 +285,7 @@ def main():
     check_invariants_for_every_path()
     check_mutations_only_in_push_or_explicit_web()
     check_environments()
+    check_latest_desired_state_guard()
     print("CI pipeline scenarios: PASS")
 
 

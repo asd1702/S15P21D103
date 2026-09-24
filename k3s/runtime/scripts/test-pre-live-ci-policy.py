@@ -40,7 +40,8 @@ def check_cnpg_runtime_verification(database):
 
     # cnpg-deploy: verification runs inside the job, never downgraded.
     assert deploy["script"] == [
-        'bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh"'
+        'bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" cnpg-deploy',
+        'bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh"',
     ]
     assert deploy["allow_failure"] is False
     assert deploy["timeout"] == "45m"

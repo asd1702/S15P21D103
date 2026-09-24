@@ -14,6 +14,7 @@ RESULT: preflight=OK, apply=OK, converge=OK, semantic=FAIL(pg.sync_state,failove
 
 | 실패 단계 | 의미 | 클러스터 변경 여부 |
 | --- | --- | --- |
+| (RESULT 줄 없이) `Latest desired-state guard: cnpg-deploy is outdated` | 이 pipeline 이후 Dev에 CNPG desired state를 바꾼 commit이 있음. 바뀐 파일이 출력된다 | 변경 없음. 최신 Dev pipeline의 `cnpg-deploy`를 사용 |
 | `preflight=FAIL(job-timeout-budget)` | 최악의 경우 필요한 시간이 남은 job timeout보다 김. 로그에 필요한 값, 남은 값, 조정 위치가 나온다 | 변경 없음. 프로젝트 Timeout과 runner Maximum job timeout을 올린 뒤 재실행 |
 | `preflight=FAIL` | 권한, context, 금지된 전환, node 조건, 모니터링 Secret 누락 | 변경 없음 |
 | `apply=FAIL` | server dry-run 또는 apply 거부 | 대체로 변경 없음 |

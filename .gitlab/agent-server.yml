@@ -100,6 +100,8 @@ agent-deploy:
       allow_failure: false
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" agent-deploy
     - |
       case "$RUNTIME_DEPLOY_MODE" in
         manual|auto)

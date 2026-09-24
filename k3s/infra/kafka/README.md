@@ -84,7 +84,11 @@ push on Dev with Kafka changes
   -> kafka-deploy (manual, k3s-cd runner)
 ```
 
-Web and schedule pipelines never create Kafka jobs.
+Web and schedule pipelines never create Kafka jobs. `kafka-deploy` records
+deployments in the `ci-infra/kafka` environment and first runs
+`require-latest-desired-state.sh kafka-deploy`: if a newer Dev commit changed
+the Kafka desired state, an old pipeline's job fails before touching the
+cluster.
 
 `kafka-deploy` uses the `infra-kafka-deploy` resource group and does not use
 the runtime GitLab Agent context, `KUBE_CONTEXT`, or a kubeconfig File

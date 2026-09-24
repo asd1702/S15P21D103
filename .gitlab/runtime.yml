@@ -150,5 +150,7 @@ redis-deploy:
     deployment_tier: development
 
   script:
+    # Refuse to deploy from an outdated pipeline (fails closed; Git only).
+    - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" redis-deploy
     - chmod +x k3s/runtime/scripts/deploy-redis-runtime.sh
     - ./k3s/runtime/scripts/deploy-redis-runtime.sh
