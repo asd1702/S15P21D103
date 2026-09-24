@@ -6,7 +6,8 @@
 # deployment, so an old pipeline's manual job still runs when nothing newer
 # was deployed to that environment, or when an older commit became runnable
 # later than a newer one. This guard compares the job's desired-state paths
-# (k3s/runtime/gitlab/desired-state-paths.txt) between CI_COMMIT_SHA and the
+# (.gitlab/paths/desired-state-paths.txt, generated from components.yml by
+# ci_paths.py) between CI_COMMIT_SHA and the
 # current tip of Dev and fails if any of them changed since. It reads Git only
 # and runs before any Kubernetes call. Every uncertainty fails closed.
 set +xv
@@ -14,7 +15,8 @@ set -euo pipefail
 
 JOB_NAME="${1:-}"
 ROOT_DIR="${CI_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
-PATHS_FILE="${ROOT_DIR}/k3s/runtime/gitlab/desired-state-paths.txt"
+# Paths come from this script's own checkout (the same commit as CI_COMMIT_SHA).
+PATHS_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/.gitlab/paths/desired-state-paths.txt"
 DEPLOY_BRANCH="Dev"
 TIP_REF="refs/desired-state-guard/${DEPLOY_BRANCH}"
 

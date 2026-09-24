@@ -16,18 +16,50 @@ backend-test:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
 
   script:
     - cd BE
@@ -45,9 +77,19 @@ backend-build:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
 
   needs:
@@ -88,18 +130,38 @@ backend-deploy:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/runtime/**/*
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
       when: manual
       allow_failure: false

@@ -29,7 +29,7 @@
 - component마다 경로를 `src` / `state` / `ci-own`으로 나누고, 공유 CI 파일
   (`.gitlab-ci.yml`, `.gitlab/common.yml`)은 `ci-shared`.
   - validate(읽기 전용) trigger = src ∪ state ∪ ci-own ∪ ci-shared
-  - build trigger = src ∪ ci-own
+  - build trigger = src ∪ ci-own (이미지 component는 현재 src ∪ state ∪ ci-own: Phase 3 D2)
   - deploy(mutation) trigger = src ∪ state ∪ ci-own (ci-shared 제외)
 - `changes` 기반 rule은 반드시 pipeline source 조건과 함께 쓴다
   (web/schedule pipeline에서 `rules:changes`는 항상 true).
@@ -184,7 +184,7 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 - `k3s/runtime/scripts/require-latest-desired-state.sh <job>`: 모든 mutation job의 **첫 script 줄**에서 실행된다. `origin/Dev` tip을 fetch한 뒤(`--depth=1`, job token) job의 desired-state 경로를 `CI_COMMIT_SHA`와 Dev tip 사이에서 비교한다. 바뀐 경로가 있으면 kubectl 호출 전에 실패하고 바뀐 파일을 출력한다. 경로가 같으면 옛 pipeline이어도 실행된다(결과가 같으므로).
 - fail-closed: fetch 실패, 알 수 없는 job, 섹션 누락, checkout에 없는 commit.
-- 경로 정의: `k3s/runtime/gitlab/desired-state-paths.txt` 한 곳에 job별 섹션으로 둔다. 각 섹션은 job의 `rules:changes` 경로 전부와 이미지 소스(`BE/**`, `AI/<service>/**`, `AI/contracts/**`, `database/migrations/**`), 배포·검증 스크립트를 포함한다.
+- 경로 정의: Phase 3부터 `.gitlab/paths/components.yml`에서 생성되는 `.gitlab/paths/desired-state-paths.txt`에 job별 섹션으로 둔다. 각 섹션은 job의 `rules:changes` 경로 전부와 이미지 소스(`BE/**`, `AI/<service>/**`, `AI/contracts/**`, `database/migrations/**`), 배포·검증 스크립트를 포함한다.
 - 계약 테스트(`test-ci-pipeline-scenarios.py`): 섹션 집합 = mutation job 집합, `rules:changes` ⊆ guard 경로, 필수 이미지 소스 포함, guard가 첫 script 줄, git 설치. 동작 테스트: `test-require-latest-desired-state.sh`(ec4dc886 kafka 사례, 무관한 변경은 통과, fetch 실패 fail-closed 포함).
 - `database-migrate`의 guard 경로는 Phase 1의 넓은 trigger 목록(애플리케이션 경로 포함)을 그대로 포함하므로, 애플리케이션만 바뀐 새 commit도 옛 migrate를 막는다. 경로 재구성 Phase에서 trigger와 함께 좁힌다.
 
@@ -203,3 +203,58 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 - Settings → CI/CD → General pipelines → **Prevent outdated deployment jobs**: 켬
 - 같은 곳의 **Allow job retries for rollback deployments**: 끔. 롤백은 Git revert로 한다. 옛 cnpg/kafka 배포를 retry해서 topology를 되돌리는 경로를 없앤다. 가장 최근 배포의 retry는 outdated가 아니므로 계속 가능하다.
+
+## Phase 3: trigger 정책 재구성 (완료)
+
+### 단일 출처
+
+- `.gitlab/paths/components.yml`: component별 `src` / `state` / `ci-own`, `ci-shared`, job → (component, class) 매핑. GitLab include가 아니라 데이터 파일이다.
+- `k3s/runtime/scripts/ci_paths.py`
+  - `sync`: CI YAML의 `rules:changes` 인라인 목록(주석 보존)과 생성 파일 `.gitlab/paths/desired-state-paths.txt`(최신 desired state guard), `.gitlab/paths/db-change-guard-paths.txt`(db-change-guard)를 다시 쓴다.
+  - `check`: 셋이 components.yml과 일치하는지 검사한다(`ci-policy-check`가 실행).
+  - `print JOB`: 붙여 넣을 목록을 출력한다.
+- `!reference`와 anchor는 쓰지 않는다. 평가기와 `yaml.safe_load` 기반 계약 테스트가 읽을 수 없기 때문이다.
+
+### trigger 규칙
+
+| class | trigger | job |
+| --- | --- | --- |
+| validate | src ∪ state ∪ ci-own ∪ ci-shared (+ validate-extra) | backend/agent/mcp-test, runtime-validate, database-verify, cnpg/kafka-validate |
+| build | src ∪ state ∪ ci-own | backend/agent/mcp/flyway-build |
+| deploy | src ∪ state ∪ ci-own (**ci-shared 제외**) | 모든 migrate/deploy job |
+
+- `uses`로 공유 pseudo-component(`runtime-shared`, `ai-shared`, `profile`)를 참조한다. Flyway의 `app-coupled`는 Phase 4에서 삭제할 한 줄이다.
+- **D2 (목표 구조와의 차이):** 이미지 component의 build는 state도 포함한다. deploy가 이미지 태그로 `CI_COMMIT_SHA`를 쓰므로, state만 바뀐 push에도 그 SHA의 이미지가 있어야 하기 때문이다. 후속 작업: 내용 기반 이미지 태그.
+- **D4:** 최신 desired state guard 경로 = deploy trigger ∪ guard-extra. ci-shared는 제외한다(CI 파일 수정이 옛 pipeline을 막지 않음). `rules:changes` ⊆ guard 계약은 유지한다.
+- **D5:** db-change-guard는 cnpg와 flyway의 src ∪ state ∪ ci-own(app coupling 제외)을 비교한다.
+- **D6:** README와 문서는 trigger가 없다. Kafka `bootstrap/**`은 validate만 trigger한다.
+
+### 공유 경로 소유
+
+| 경로 | 소유 |
+| --- | --- |
+| `AI/contracts/**` | ai-shared src (agent, mcp) |
+| `k3s/runtime/overlays/**`, `k3s/runtime/pruning/**` | runtime-shared state (backend, redis) |
+| `k3s/runtime/scripts/{materialize,cleanup,validate}-runtime-inputs.sh`, `sync-runtime-config.sh` | runtime-shared ci-own |
+| `deploy-backend-runtime.sh`, `prune-runtime-generations.sh` | backend ci-own |
+| `deploy-redis-runtime.sh` | redis ci-own |
+| `*-ai-runtime*.sh` | ai-shared ci-own |
+| `require-latest-desired-state.sh`, `k3s/runtime/gitlab/**`, `.gitlab/paths/**`, `.gitlab/ci-policy.yml` | ci-shared |
+| 그 밖의 `k3s/runtime/scripts/test-*`, `ci_pipeline_sim.py`, `ci_paths.py`, `configure-gitlab-resource-group.py` | trigger 없음 (ci-policy-check가 매번 실행) |
+| `k3s/ACTIVE_PROFILE` | profile state (backend, redis, agent, mcp) |
+| `k3s/database/cloudnative-pg/scripts/**` | cnpg ci-own (database-migrate는 guard-extra로만) |
+
+### ci-policy-check
+
+- MR(target Dev)과 Dev push에서 `changes` 조건 없이 항상 실행한다. 내용: `ci_paths.py check`, 시나리오/계약 테스트, guard 동작 테스트. cluster, Secret, GitLab API 접근이 없고, mutation job의 needs가 아니다.
+- 이미지: `alpine:3.20@sha256:d9e853e8…`. python/PyYAML/bash/git은 `apk add`로 설치한다(**Alpine 패키지 미러 접근이 유일한 네트워크**). 네트워크를 완전히 없애려면 사전 설치 이미지(ECR)를 후속으로 둔다.
+- **"Pipelines must succeed"**: GitLab 문서상 pipeline이 없는 MR은 merge할 수 없다. ci-policy-check가 모든 MR→Dev에서 항상 생성되므로 문서만 바뀐 MR도 pipeline을 가진다(시나리오 테스트로 강제).
+
+### 검증
+
+- change matrix 전체와 "ci-shared만 바뀌면 build/migrate/deploy 0개", "CNPG만 바뀌면 mutation은 cnpg-deploy뿐", "문서만 바뀐 MR은 ci-policy-check만"을 `test-ci-pipeline-scenarios.py`로 강제한다.
+- Lint API dry-run(Dev push, 모든 경로 변경)과 평가기가 20 job, `when`까지 일치한다.
+
+### 남은 공백
+
+- Redis manifest만 바뀐 MR에는 실질 검증 job이 없다(`runtime-validate`는 protected secret 때문에 MR 제외). secret 없는 정적 검증 버전이 후속 작업이다.

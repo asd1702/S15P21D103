@@ -182,18 +182,25 @@ if root.get("spec") != dev.get("spec"):
     raise AssertionError("root kustomization must remain an alias for environments/dev")
 
 cnpg_ci = yaml.safe_load(cnpg_ci_path.read_text())
-expected_change_paths = {
-    "k3s/database/cloudnative-pg/**/*",
+# Phase 3 trigger policy: every CNPG manifest and CNPG CI path triggers both
+# validation and the manual deploy; shared CI files trigger validation only.
+cnpg_paths = {
+    "k3s/database/cloudnative-pg/kustomization.yaml",
+    "k3s/database/cloudnative-pg/base/**/*",
+    "k3s/database/cloudnative-pg/overlays/**/*",
+    "k3s/database/cloudnative-pg/environments/**/*",
     ".gitlab/cnpg.yml",
-    ".gitlab/common.yml",
-    ".gitlab-ci.yml",
+    "k3s/database/cloudnative-pg/scripts/**/*",
 }
+shared_ci_paths = {".gitlab-ci.yml", ".gitlab/common.yml"}
 for rule in cnpg_ci[".cnpg-change-rules"]["rules"][:2]:
-    if not expected_change_paths.issubset(set(rule.get("changes", []))):
-        raise AssertionError("CNPG validation changes must include all CNPG paths and .gitlab/common.yml")
+    if not (cnpg_paths | shared_ci_paths).issubset(set(rule.get("changes", []))):
+        raise AssertionError("CNPG validation changes must include all CNPG paths and the shared CI files")
 deploy_rule = cnpg_ci["cnpg-deploy"]["rules"][0]
-if deploy_rule.get("when") != "manual" or not expected_change_paths.issubset(set(deploy_rule.get("changes", []))):
-    raise AssertionError("CNPG deploy must remain manual and include all required change paths")
+if deploy_rule.get("when") != "manual" or not cnpg_paths.issubset(set(deploy_rule.get("changes", []))):
+    raise AssertionError("CNPG deploy must remain manual and include all CNPG paths")
+if shared_ci_paths & set(deploy_rule.get("changes", [])):
+    raise AssertionError("Shared CI files must not expose the CNPG deploy")
 root_ci = yaml.safe_load(root_ci_path.read_text())
 if not any(item.get("local") == ".gitlab/cnpg.yml" for item in root_ci.get("include", []) if isinstance(item, dict)):
     raise AssertionError("Root GitLab CI must include .gitlab/cnpg.yml")

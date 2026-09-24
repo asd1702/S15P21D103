@@ -2,16 +2,32 @@
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
       changes:
-        - k3s/infra/kafka/**/*
+        - k3s/infra/kafka/kustomization.yaml
+        - k3s/infra/kafka/workload/**/*
         - .gitlab/kafka.yml
+        - k3s/infra/kafka/scripts/**/*
+        - k3s/infra/kafka/bootstrap/**/*
         - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
-        - k3s/infra/kafka/**/*
+        - k3s/infra/kafka/kustomization.yaml
+        - k3s/infra/kafka/workload/**/*
         - .gitlab/kafka.yml
+        - k3s/infra/kafka/scripts/**/*
+        - k3s/infra/kafka/bootstrap/**/*
         - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
       when: on_success
     - when: never
 
@@ -58,9 +74,10 @@ kafka-deploy:
   rules:
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
-        - k3s/infra/kafka/**/*
+        - k3s/infra/kafka/kustomization.yaml
+        - k3s/infra/kafka/workload/**/*
         - .gitlab/kafka.yml
-        - .gitlab-ci.yml
+        - k3s/infra/kafka/scripts/**/*
       when: manual
       allow_failure: false
     - when: never

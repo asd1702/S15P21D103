@@ -4,7 +4,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="${SCRIPT_DIR}/require-latest-desired-state.sh"
-PATHS="${SCRIPT_DIR}/../gitlab/desired-state-paths.txt"
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "${WORK}"' EXIT
 failures=0
@@ -15,8 +14,6 @@ cd "${WORK}/repo"
 git config user.email test@example.invalid
 git config user.name test
 git checkout -q -b Dev
-mkdir -p k3s/runtime/gitlab
-cp "${PATHS}" k3s/runtime/gitlab/desired-state-paths.txt
 
 commit() {
   local file
@@ -63,15 +60,19 @@ kafka="$(commit k3s/infra/kafka/workload/b.yaml)"; publish
 expect "kafka manifest change blocks an older kafka-deploy (ec4dc886 case)" 1 kafka-deploy "${contracts}"
 expect "latest pipeline passes" 0 kafka-deploy "${kafka}"
 
-ci="$(commit .gitlab-ci.yml)"; publish
-expect "ci-shared change blocks cnpg-deploy whose trigger includes it" 1 cnpg-deploy "${kafka}"
+ci="$(commit .gitlab-ci.yml .gitlab/common.yml)"; publish
+expect "shared CI files do not block (ci-shared is not desired state)" 0 cnpg-deploy "${kafka}"
+cnpg_ci="$(commit .gitlab/cnpg.yml)"; publish
+expect "the job's own CI definition (ci-own) blocks" 1 cnpg-deploy "${ci}"
+readme="$(commit k3s/database/cloudnative-pg/README.md)"; publish
+expect "component README does not block" 0 cnpg-deploy "${cnpg_ci}"
 
-expect "unknown job fails closed" 1 no-such-job "${ci}"
-expect "missing job name fails closed" 1 "" "${ci}"
+expect "unknown job fails closed" 1 no-such-job "${readme}"
+expect "missing job name fails closed" 1 "" "${readme}"
 expect "unknown commit fails closed" 1 backend-deploy "1111111111111111111111111111111111111111"
 
 git remote set-url origin "${WORK}/missing.git"
-expect "origin/Dev fetch failure fails closed" 1 backend-deploy "${ci}"
+expect "origin/Dev fetch failure fails closed" 1 backend-deploy "${readme}"
 
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} latest desired-state guard test(s) failed." >&2

@@ -8,27 +8,61 @@
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/redis/**/*
-        - k3s/runtime/**/*
-        - .gitlab/runtime.yml
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - k3s/redis/base/**/*
+        - k3s/redis/env/**/*
+        - .gitlab/runtime.yml
+        - k3s/redis/scripts/**/*
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
         - BE/**/*
-        - k3s/backend/**/*
-        - k3s/redis/**/*
-        - k3s/runtime/**/*
-        - .gitlab/runtime.yml
+        - k3s/backend/base/**/*
+        - k3s/backend/overlays/**/*
+        - k3s/backend/env/**/*
         - .gitlab/backend.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
+        - k3s/backend/scripts/**/*
+        - k3s/runtime/scripts/deploy-backend-runtime.sh
+        - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
+        - k3s/redis/base/**/*
+        - k3s/redis/env/**/*
+        - .gitlab/runtime.yml
+        - k3s/redis/scripts/**/*
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - .gitlab-ci.yml
+        - .gitlab/common.yml
+        - .gitlab/ci-policy.yml
+        - .gitlab/paths/**/*
+        - k3s/runtime/gitlab/**/*
+        - k3s/runtime/scripts/require-latest-desired-state.sh
       when: on_success
 
 # Redis is deployed only when its rendered resource set, its secret delivery,
@@ -42,31 +76,33 @@
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
       changes:
-        - k3s/redis/**/*
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/deploy-redis-runtime.sh
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/redis/base/**/*
+        - k3s/redis/env/**/*
         - .gitlab/runtime.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
+        - k3s/redis/scripts/**/*
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
       when: on_success
 
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
       changes:
-        - k3s/redis/**/*
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/deploy-redis-runtime.sh
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/redis/base/**/*
+        - k3s/redis/env/**/*
         - .gitlab/runtime.yml
-        - .gitlab/common.yml
-        - .gitlab-ci.yml
+        - k3s/redis/scripts/**/*
+        - k3s/runtime/scripts/deploy-redis-runtime.sh
+        - k3s/runtime/overlays/**/*
+        - k3s/runtime/pruning/**/*
+        - k3s/runtime/scripts/materialize-runtime-inputs.sh
+        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
+        - k3s/runtime/scripts/validate-runtime-inputs.sh
+        - k3s/runtime/scripts/sync-runtime-config.sh
         - k3s/ACTIVE_PROFILE
       when: manual
       allow_failure: false
