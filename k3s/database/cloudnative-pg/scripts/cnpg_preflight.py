@@ -110,9 +110,31 @@ def validate_single_primary(document, designated_node):
     return pod_name, primary_node
 
 
+def validate_primary_ready(document):
+    """Exactly one CNPG primary instance Pod, Running and Ready."""
+    primaries = [
+        pod for pod in document.get("items", [])
+        if pod.get("metadata", {}).get("labels", {}).get("cnpg.io/instanceRole") == "primary"
+        and pod.get("metadata", {}).get("labels", {}).get("cnpg.io/podRole") == "instance"
+    ]
+    if len(primaries) != 1:
+        raise ValueError(
+            f"Expected exactly one current CNPG primary instance Pod; found {len(primaries)}."
+        )
+    primary = primaries[0]
+    pod_name = primary.get("metadata", {}).get("name") or "<unknown>"
+    node_name = primary.get("spec", {}).get("nodeName")
+    if primary.get("status", {}).get("phase") != "Running" or not is_ready(primary) or not node_name:
+        raise ValueError(
+            f"Current primary pod {pod_name} is not Running/Ready; the emergency sync demotion "
+            "only applies while the primary is healthy."
+        )
+    return pod_name, node_name
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("single-node", "ha-nodes", "single-primary"))
+    parser.add_argument("mode", choices=("single-node", "ha-nodes", "single-primary", "primary-ready"))
     parser.add_argument("json_file")
     parser.add_argument("designated_node", nargs="?")
     args = parser.parse_args(argv)
@@ -123,6 +145,10 @@ def main(argv=None):
             print(validate_single_node_inventory(document))
         elif args.mode == "ha-nodes":
             validate_ha_node_inventory(document)
+        elif args.mode == "primary-ready":
+            pod_name, node_name = validate_primary_ready(document)
+            print(pod_name)
+            print(node_name)
         else:
             if not args.designated_node:
                 raise ValueError("single-primary mode requires the designated node name.")

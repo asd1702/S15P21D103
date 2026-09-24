@@ -81,6 +81,24 @@ def classify_profile(spec):
     raise ProfileError("Unsupported Dev CNPG profile (unknown)")
 
 
+def is_sync_demotion(live_spec, desired_spec):
+    """True only for the emergency ha-sync -> ha-async demotion.
+
+    Same instance count, no new Pod to schedule: only the synchronous
+    replication configuration is removed. This is the single place that
+    decides whether the HA node-count preflight may be skipped.
+    """
+    try:
+        live, desired = classify_profile(live_spec), classify_profile(desired_spec)
+    except ProfileError:
+        return False
+    return (
+        live == "ha-sync"
+        and desired == "ha-async"
+        and live_spec.get("instances") == desired_spec.get("instances")
+    )
+
+
 def load_rendered_cluster_spec(path):
     import yaml
 
@@ -100,9 +118,22 @@ def load_live_cluster_spec(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", choices=("rendered", "live"))
+    parser.add_argument("source", choices=("rendered", "live", "demotion"))
     parser.add_argument("path")
+    parser.add_argument("rendered_path", nargs="?")
     args = parser.parse_args(argv)
+    if args.source == "demotion":
+        # demotion LIVE_CLUSTER_JSON RENDERED_YAML -> prints true or false
+        if not args.rendered_path:
+            parser.error("demotion requires the live Cluster JSON and the rendered target")
+        try:
+            live_spec = load_live_cluster_spec(args.path)
+            desired_spec = load_rendered_cluster_spec(args.rendered_path)
+        except ProfileError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print("true" if is_sync_demotion(live_spec, desired_spec) else "false")
+        return 0
     try:
         if args.source == "rendered":
             spec = load_rendered_cluster_spec(args.path)

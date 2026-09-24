@@ -3,6 +3,7 @@ import unittest
 
 from cnpg_preflight import (
     validate_ha_node_inventory,
+    validate_primary_ready,
     validate_single_node_inventory,
     validate_single_primary,
 )
@@ -67,6 +68,23 @@ class CnpgPreflightTest(unittest.TestCase):
         self.assertEqual(("saddallar-db-2", "app-01"), validate_single_primary(pod_doc, "app-01"))
         with self.assertRaisesRegex(ValueError, "designated single node=app-01.*current primary pod=saddallar-db-2.*current primary node=app-02.*controlled CNPG switchover"):
             validate_single_primary({"items": [primary_pod(node_name="app-02")]}, "app-01")
+
+    def test_emergency_demotion_requires_one_running_ready_primary(self):
+        running = primary_pod()
+        running["status"]["phase"] = "Running"
+        self.assertEqual(("saddallar-db-2", "app-01"), validate_primary_ready({"items": [running]}))
+        not_ready = primary_pod(ready=False)
+        not_ready["status"]["phase"] = "Running"
+        with self.assertRaisesRegex(ValueError, "not Running/Ready"):
+            validate_primary_ready({"items": [not_ready]})
+        pending = primary_pod()
+        pending["status"]["phase"] = "Pending"
+        with self.assertRaisesRegex(ValueError, "not Running/Ready"):
+            validate_primary_ready({"items": [pending]})
+        with self.assertRaisesRegex(ValueError, "found 0"):
+            validate_primary_ready({"items": []})
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            validate_primary_ready({"items": [running, running]})
 
 
 if __name__ == "__main__":

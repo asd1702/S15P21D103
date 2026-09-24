@@ -117,6 +117,8 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 - **Phase 2 후속 (`access_as: ci_job`)**: agent `runtime-dev`가 `ci_access`만 쓰고 있어 모든 deploy job이 agentk ServiceAccount 권한으로 실행된다. "verifier는 mutation 권한이 없다"를 Kubernetes RBAC로 강제하려면 `access_as: {ci_job: {}}` impersonation과 environment별 RoleBinding이 필요하다. 이 작업은 `environment:` 도입과 함께 한다.
 - **Phase 1 전 web pipeline**: `cnpg-verify`를 띄우는 web pipeline에서 다른 job도 생성된다(`rules:changes`가 항상 true). 운영자는 `cnpg-verify`만 실행해야 한다. `db-change-guard`도 web pipeline에서는 뜨지 않는다.
-- **긴급 break-glass 미정**: node 장애로 ha-sync standby를 잃으면 ha-async revert도 HA node preflight(Ready DB node 3개)에서 거부된다. 절차는 팀 결정이 필요하다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
+- **긴급 강등 경로 (Phase 2.5 후속 B)**: ha-sync → ha-async 전환만 HA node 수/hostname preflight를 면제한다(`cnpg_profiles.is_sync_demotion`, primary Running/Ready는 필수). 사후 gate는 완화하지 않는다. node가 죽은 상태에서는 job이 실패로 끝나고, RESULT의 `replication_mode`로 sync 해제 반영 여부를 판단한다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
+- **후속 작업: primary node 장애 break-glass 미정**: primary가 있던 node가 죽어 Ready primary가 없으면 강등 경로도 거부된다(failover quorum이 promotion을 막을 수 있음). 누가 어떤 수단으로 조치하고 사후에 Git을 어떻게 맞출지 팀이 정해야 한다. 정해지기 전에는 node 복구를 우선한다.
 - **검증 Job TLS**: `sslmode=require`로 암호화는 하지만 서버 인증서는 검증하지 않는다. `verify-full`(CNPG CA 마운트)은 후속 검토 대상이다.
+- **Job timeout 예산 (Phase 2.5 후속 A)**: 실제 적용 timeout은 `CI_JOB_TIMEOUT`이다. gitlab-runner가 job payload의 `RunnerInfo.Timeout`으로 채우며, Pod `activeDeadlineSeconds`와 같은 값이다. `timeout: 45m` 키워드는 요청값일 뿐이다. `deploy-cnpg.sh`는 apply 전에 최악의 경우 필요한 시간을 남은 timeout과 비교한다. instance 수가 바뀌는 전환에는 약 35분이 필요하므로 프로젝트 Timeout(1h로 변경함)과 runner Maximum job timeout을 40분 이상으로 둔다. `cnpg-verify`와 `database-migrate` preflight는 한 회차가 최대 약 3분이라 예산 검사를 두지 않는다.
 - **root cause 미확정**: reload 누락의 원인은 operator 버전과 instance-manager 로그로 추가 조사가 필요하다.

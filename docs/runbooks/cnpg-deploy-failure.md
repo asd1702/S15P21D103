@@ -7,14 +7,17 @@
 job 로그의 마지막 줄을 본다.
 
 ```text
-RESULT: preflight=OK, apply=OK, converge=OK, semantic=FAIL(pg.sync_state,failover_quorum.status)
+RESULT: preflight=OK, apply=OK, converge=OK, semantic=FAIL(pg.sync_state,failover_quorum.status), replication_mode=FAIL(sync: not applied at runtime: pg.sync_state,failover_quorum.status)
 ```
+
+`replication_mode`는 runtime의 동기/비동기 모드가 목표 profile과 맞는지만 따로 보여 주는 요약이다. 성공 여부를 바꾸지는 않는다. 수렴에 실패한 경우에도 판정을 1회 실행해 `semantic`과 `replication_mode`를 채운다(`semantic=PASS(report-only)`여도 job은 실패).
 
 | 실패 단계 | 의미 | 클러스터 변경 여부 |
 | --- | --- | --- |
+| `preflight=FAIL(job-timeout-budget)` | 최악의 경우 필요한 시간이 남은 job timeout보다 김. 로그에 필요한 값, 남은 값, 조정 위치가 나온다 | 변경 없음. 프로젝트 Timeout과 runner Maximum job timeout을 올린 뒤 재실행 |
 | `preflight=FAIL` | 권한, context, 금지된 전환, node 조건, 모니터링 Secret 누락 | 변경 없음 |
 | `apply=FAIL` | server dry-run 또는 apply 거부 | 대체로 변경 없음 |
-| `converge=FAIL` | 기한 안에 Cluster spec 반영 + Pod Running/Ready가 안 됨 | spec은 적용됨 |
+| `converge=FAIL` | 기한 안에 Cluster spec 반영 + Pod Running/Ready가 안 됨. 이어서 판정 1회 결과가 `semantic`/`replication_mode`에 나온다 | spec은 적용됨 |
 | `semantic=FAIL(...)` | Pod는 떠 있지만 PostgreSQL runtime이 목표 profile과 다름 | spec은 적용됨 |
 
 ## 2. 진단 번들 확인
@@ -58,9 +61,45 @@ job artifact `cnpg-verify-report/`에 다음이 있다. Secret 값은 포함하�
 
 **증상:** 애플리케이션 쓰기 timeout, `pg_stat_activity.wait_event = 'SyncRep'`인 backend 증가, `pg_stat_replication`에 `streaming` + `quorum`인 standby가 없음.
 
-**판단 기준:**
+### 6.1 먼저 판단할 것
 
-1. standby가 없는 원인이 곧 복구되는지(Pod 재시작, 일시적 네트워크) 먼저 본다. 복구되면 대기 중이던 commit이 풀린다.
-2. 쓰기 중단이 서비스 허용 한도(팀이 정한 값, 예: 5분)를 넘거나 복구 시점이 불명확하면, `environments/dev`를 `ha-async`로 되돌리는 **revert MR**을 만들고 `cnpg-deploy`를 실행한다(설정만 바뀌는 전환).
-3. 주의: 현재 `deploy-cnpg.sh`의 HA preflight는 Ready 상태인 schedulable DB node 3개를 요구한다. **node 장애로 standby를 잃은 경우에는 ha-async revert도 preflight에서 거부된다.** 이 경우의 break-glass 절차(누가, 어떤 수단으로, 사후에 Git을 어떻게 맞추는지)는 아직 정해지지 않았다. 팀이 결정해서 이 문서에 추가해야 한다.
-4. SyncRep에서 대기 중인 backend는 `statement_timeout`으로 풀리지 않는다(사고 기록의 실험 참고). sync 조건이 해소되거나 명시적으로 cancel해야 풀린다.
+1. **어느 node가 죽었는지 확인한다.**
+   - **replica가 있던 node** → 6.2의 강등 경로를 쓸 수 있다.
+   - **primary가 있던 node** → 6.4. 강등 경로는 preflight에서 거부된다.
+2. standby가 곧 돌아오는지(Pod 재시작, 일시적 네트워크) 본다. 돌아오면 대기 중이던 commit이 풀린다.
+3. 쓰기 중단이 서비스 허용 한도(팀이 정한 값, 예: 5분)를 넘거나 복구 시점이 불명확하면 6.2로 간다.
+
+### 6.2 강등: ha-sync → ha-async revert MR → `cnpg-deploy`
+
+1. `environments/dev/kustomization.yaml`을 `../../overlays/ha-async`로 되돌리는 MR을 만들고, 검증을 통과시킨 뒤 Dev에 반영한다. CNPG 변경만 들어 있어야 한다. Flyway 변경이 섞이면 `db-change-guard`가 막는다.
+2. manual `cnpg-deploy`를 실행한다. 이 전환은 **live가 정확히 ha-sync이고 desired가 정확히 ha-async(instances 동일)**일 때만 DB node 수 조건이 면제된다(`cnpg_profiles.is_sync_demotion`). 로그에 `EMERGENCY SYNC DEMOTION (ha-sync -> ha-async)`가 찍힌다.
+3. 면제 대상이어도 계속 확인하는 것: Cluster CR 존재, 금지된 전환 규칙, **primary Pod가 정확히 1개이고 Running/Ready**, job timeout 예산.
+
+### 6.3 예상 결과와 확인
+
+node가 죽은 상태에서는 topology gate가 FAIL이 정상이므로 **job은 실패로 끝난다.** 강등 경로라는 이유로 gate를 완화하지 않는다. 판단 기준은 `replication_mode`다.
+
+```text
+RESULT: preflight=OK, apply=OK, converge=FAIL, semantic=FAIL(cluster.ready_condition,cluster.ready_instances,pods.topology,pg.replication_set), replication_mode=PASS(async)
+```
+
+- **`replication_mode=PASS(async)`**: 동기 복제 해제가 runtime에 반영됐다(`synchronous_standby_names` 빈 값, 남은 replica의 `sync_state=async`). SyncRep에서 대기하던 commit도 풀려야 한다. 쓰기가 재개됐는지 애플리케이션에서 확인한다. node를 복구한 뒤 `cnpg-verify`로 전체 PASS를 확인하고, 필요하면 ha-sync 재적용을 별도 MR로 진행한다.
+- **`replication_mode=FAIL(async: not applied at runtime: …)`**: spec은 ha-async인데 runtime은 여전히 sync다. [2026-09-24 reload 사고](../incidents/2026-09-24-cnpg-ha-sync-not-reloaded.md)와 같은 형태다. 아래 증거를 모은 뒤 사람이 교정 여부를 판단한다. **교정은 CI에 자동화하지 않는다.**
+
+**증거 수집** (artifact `cnpg-verify-report/`와 수동 조회):
+
+- `diagnostics/postgres-runtime.json`: runtime `synchronous_standby_names`, `source`/`sourcefile`, `pg_conf_load_time`, `pg_stat_replication`의 `sync_state`
+- `diagnostics/cluster-status.json`: `spec.postgresql.synchronous`가 사라졌는지, `phase`, `instancesStatus`
+- `diagnostics/instance-manager-<primary>.log`: reload/설정 적용 오류(42704 등)
+- 적용 시각(job 로그의 apply 시각)과 `pg_conf_load_time` 비교: load time이 apply보다 이전이면 reload가 일어나지 않은 것이다.
+- `pg_stat_activity`에서 `wait_event = 'SyncRep'`인 backend 수
+
+**사람이 판단할 교정 선택지:**
+
+1. 원인이 reload 누락으로 보이면, 운영자가 primary에서 `SELECT pg_reload_conf()`를 실행한다(superuser 접근, 이력 기록 필수). 이후 `cnpg-verify`(`OPS_TASK=cnpg-verify`)로 `REPLICATION-MODE: PASS(async)`를 확인한다.
+2. 원인이 불명확하면 operator 로그와 instance-manager 로그를 먼저 확보하고, 추가 변경 없이 대기할지 판단한다.
+3. SyncRep에서 대기 중인 backend는 `statement_timeout`으로 풀리지 않는다. sync 조건이 해소되거나 명시적으로 cancel해야 풀린다.
+
+### 6.4 primary가 있던 node가 죽은 경우: break-glass 미정
+
+failover quorum이 켜진 ha-sync에서 primary의 node가 죽으면, CNPG가 quorum 부족으로 promotion을 막을 수 있다. 그러면 Ready primary가 없으므로 6.2의 강등 경로도 preflight에서 거부된다(primary Running/Ready 조건). **이 경우의 break-glass 절차(누가, 어떤 수단으로 promotion 또는 설정 변경을 하고, 사후에 Git을 어떻게 맞추는지)는 정해지지 않았다.** 팀이 결정해서 이 문서에 추가해야 한다. 정해지기 전에는 node 복구를 우선하고, 임의로 live spec을 수정하지 않는다.

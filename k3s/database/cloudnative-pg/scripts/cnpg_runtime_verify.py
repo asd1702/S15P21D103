@@ -39,6 +39,20 @@ FAIL_ON_PENDING_RESTART = frozenset(
 )
 
 
+# Gates that say whether the runtime replication mode (sync vs async) matches
+# the expected profile. Reported together so an operator can see at a glance
+# whether a sync demotion took effect, even when topology gates fail (e.g. a
+# DB node is down). This grouping is for reporting only; every gate still
+# counts toward the overall verdict.
+REPLICATION_MODE_GATES = (
+    "pg.synchronous_standby_names",
+    "pg.synchronous_standby_names_source",
+    "pg.sync_state",
+    "pg.sync_metadata",
+    "failover_quorum.status",
+)
+
+
 @dataclass(frozen=True)
 class SyncConfig:
     method: str
@@ -329,10 +343,38 @@ def evaluate(snapshot, expected_profile):
     return checks
 
 
+def replication_mode_summary(checks, expected_profile, snapshot):
+    if expected_profile not in PROFILE_RUNTIME:
+        return {"expected": None, "result": "FAIL", "gates": {}, "detail": "expected profile unknown"}
+    expected = "sync" if PROFILE_RUNTIME[expected_profile].synchronous else "async"
+    gates = {check.name: check.status for check in checks if check.name in REPLICATION_MODE_GATES}
+    pg = snapshot.get("pg") or {}
+    source = next(
+        (row.get("source") for row in pg.get("settings") or [] if row.get("name") == "synchronous_standby_names"),
+        None,
+    )
+    if not gates:
+        result, detail = "FAIL", "no PostgreSQL runtime data"
+    elif all(status == "PASS" for status in gates.values()):
+        result, detail = "PASS", f"runtime replication mode is {expected}"
+    else:
+        result = "FAIL"
+        detail = "not applied at runtime: " + ",".join(name for name, status in gates.items() if status != "PASS")
+    return {
+        "expected": expected,
+        "result": result,
+        "gates": gates,
+        # Report-only for async profiles; a hard gate only for ha-sync.
+        "synchronous_standby_names_source": source,
+        "detail": detail,
+    }
+
+
 def build_report(checks, expected_profile, expect_from, snapshot):
     failed = [check.name for check in checks if check.status == "FAIL"]
     pg = snapshot.get("pg") or {}
     return {
+        "replication_mode": replication_mode_summary(checks, expected_profile, snapshot),
         "expect_from": expect_from,
         "expected_profile": expected_profile,
         # phase is informational only; it is never a gate.
@@ -352,6 +394,11 @@ def render_table(report):
     ]
     for check in report["checks"]:
         lines.append(f"{check['name']:<38} {check['status']:<6} {check['detail']}")
+    mode = report["replication_mode"]
+    if mode["result"] == "PASS":
+        lines.append(f"REPLICATION-MODE: PASS({mode['expected']})")
+    else:
+        lines.append(f"REPLICATION-MODE: FAIL({mode['expected'] or 'unknown'}: {mode['detail']})")
     if report["failed"]:
         lines.append(f"SUMMARY: FAIL({','.join(report['failed'])})")
     else:

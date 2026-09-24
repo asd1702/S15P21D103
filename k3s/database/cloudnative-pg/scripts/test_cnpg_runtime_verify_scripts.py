@@ -125,6 +125,36 @@ class DeployUsesVerifierTest(unittest.TestCase):
             self.assertIn(fragment, DEPLOY)
         self.assertLess(DEPLOY.index("apply --dry-run=server -k"), DEPLOY.index('apply -k "${ENV_DIR}"\nRESULT_APPLY="OK"'))
 
+    def test_job_timeout_budget_is_checked_before_any_mutation(self):
+        self.assertNotIn("MAX_WAIT_BUDGET", DEPLOY)
+        budget = DEPLOY.index('fail_budget "Job timeout budget too small')
+        self.assertLess(budget, DEPLOY.index("apply --dry-run=server -k"))
+        self.assertIn('RESULT_PREFLIGHT="FAIL(job-timeout-budget)"', DEPLOY)
+        self.assertIn('[[ "${CI_JOB_TIMEOUT:-}" =~ ^[1-9][0-9]*$ ]]', DEPLOY)
+        self.assertIn('"${CI_JOB_STARTED_AT:-}"', DEPLOY)
+        self.assertIn("must not be set in CI", DEPLOY)
+
+        def constant(text, name):
+            return int(re.search(rf"^{name}=(\d+)$", text, re.M).group(1))
+
+        # One verify round may start just before the semantic deadline and run
+        # for the full collector timeout; the budget must cover it.
+        self.assertGreaterEqual(
+            constant(DEPLOY, "ROUND_OVERRUN_SECONDS"), constant(VERIFY, "COLLECTOR_TIMEOUT_SECONDS") + 30
+        )
+
+    def test_sync_demotion_exemption_is_shared_and_preflight_only(self):
+        self.assertIn('cnpg_profiles.py" demotion', DEPLOY)
+        self.assertIn('cnpg_preflight.py" primary-ready', DEPLOY)
+        self.assertIn('cnpg_preflight.py" ha-nodes', DEPLOY)
+        # The rule itself is not re-implemented in the shell script.
+        self.assertNotRegex(DEPLOY, r'==\s*"ha-sync"')
+        self.assertNotRegex(DEPLOY, r'==\s*"ha-async"')
+        # The exemption only affects preflight; nothing after dry-run reads it.
+        dry_run = DEPLOY.index("apply --dry-run=server -k")
+        self.assertTrue(all(m.start() < dry_run for m in re.finditer(r"SYNC_DEMOTION", DEPLOY)))
+        self.assertTrue(all(m.start() < dry_run for m in re.finditer(r"DEMOTION_PRIMARY", DEPLOY)))
+
     def test_profile_classification_is_shared(self):
         self.assertIn('cnpg_profiles.py" rendered', DEPLOY)
         self.assertIn('cnpg_profiles.py" live', DEPLOY)
