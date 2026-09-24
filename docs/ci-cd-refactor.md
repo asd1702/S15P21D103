@@ -119,4 +119,5 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 - **Phase 1 전 web pipeline**: `cnpg-verify`를 띄우는 web pipeline에서 다른 job도 생성된다(`rules:changes`가 항상 true). 운영자는 `cnpg-verify`만 실행해야 한다. `db-change-guard`도 web pipeline에서는 뜨지 않는다.
 - **긴급 break-glass 미정**: node 장애로 ha-sync standby를 잃으면 ha-async revert도 HA node preflight(Ready DB node 3개)에서 거부된다. 절차는 팀 결정이 필요하다([runbook](runbooks/cnpg-deploy-failure.md) 6절).
 - **검증 Job TLS**: `sslmode=require`로 암호화는 하지만 서버 인증서는 검증하지 않는다. `verify-full`(CNPG CA 마운트)은 후속 검토 대상이다.
+- **Job timeout 예산 (Phase 2.5 후속 A)**: 실제 적용 timeout은 `CI_JOB_TIMEOUT`이다. gitlab-runner가 job payload의 `RunnerInfo.Timeout`으로 채우며, Pod `activeDeadlineSeconds`와 같은 값이다. `timeout: 45m` 키워드는 요청값일 뿐이다. `deploy-cnpg.sh`는 apply 전에 최악의 경우 필요한 시간을 남은 timeout과 비교한다. instance 수가 바뀌는 전환에는 약 35분이 필요하므로 프로젝트 Timeout(1h로 변경함)과 runner Maximum job timeout을 40분 이상으로 둔다. `cnpg-verify`와 `database-migrate` preflight는 한 회차가 최대 약 3분이라 예산 검사를 두지 않는다.
 - **root cause 미확정**: reload 누락의 원인은 operator 버전과 instance-manager 로그로 추가 조사가 필요하다.

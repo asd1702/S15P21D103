@@ -163,10 +163,18 @@ case "${next}" in
   *) echo "SUMMARY: FAIL(pg.sync_state,failover_quorum.status)"; exit 1 ;;
 esac
 EOF
-  env PATH="${WORK}/bin:${PATH}" FAKE_DIR="${case_dir}" FAKE_CONTEXT="${CONTEXT}" \
+  # The CI job running this test has its own CI/CI_JOB_* values; scrub them so
+  # every case states its timeout inputs explicitly. LOCAL_TIMEOUT="" omits
+  # the local timeout variable entirely.
+  local -a timeout_env=()
+  if [[ -n "${LOCAL_TIMEOUT-3600}" ]]; then
+    timeout_env=(CNPG_LOCAL_JOB_TIMEOUT_SECONDS="${LOCAL_TIMEOUT-3600}")
+  fi
+  env -u CI -u CI_JOB_TIMEOUT -u CI_JOB_STARTED_AT -u CNPG_LOCAL_JOB_TIMEOUT_SECONDS \
+    PATH="${WORK}/bin:${PATH}" FAKE_DIR="${case_dir}" FAKE_CONTEXT="${CONTEXT}" \
     KUBE_CONTEXT="${CONTEXT}" KUBE_NAMESPACE=saddallar CI_PROJECT_DIR="${case_dir}/tree" \
     CNPG_POLL_INTERVAL_SECONDS=1 CNPG_CONVERGE_CONFIG_SECONDS=3 CNPG_CONVERGE_TOPOLOGY_SECONDS=7 \
-    CNPG_SEMANTIC_SECONDS="${SEMANTIC:-12}" "$@" \
+    CNPG_SEMANTIC_SECONDS="${SEMANTIC:-12}" "${timeout_env[@]}" "$@" \
     bash "${case_dir}/tree/k3s/database/cloudnative-pg/scripts/deploy-cnpg.sh" > "${case_dir}/out.log" 2>&1
 }
 rounds() { grep -c -- "--expect-from=git" "$1/verifier.log" || true; }
@@ -223,9 +231,57 @@ rc=0; run_deploy "${case_dir}" "P P P" || rc=$?
 expect "forbidden transition fails before apply" '[[ ${rc} -ne 0 ]] && ! grep -q " apply " "${case_dir}/calls.log"'
 expect "preflight failure RESULT" '[[ "$(last_line "${case_dir}")" == "RESULT: preflight=FAIL, apply=NOT_RUN, converge=NOT_RUN, semantic=NOT_RUN" ]]'
 
-new_deploy_case budget ha-async ha-sync yes
-rc=0; run_deploy "${case_dir}" "P P P" CNPG_CONVERGE_TOPOLOGY_SECONDS=2400 || rc=$?
-expect "deadlines beyond the job budget are refused" '[[ ${rc} -ne 0 ]] && grep -q "exceed the 2400s budget" "${case_dir}/out.log"'
+# ------------------------------------------------------ job timeout budget
+# Test deadlines: configuration transition = 240 + 3 + 12 + 180 + 180 = 615s.
+iso_ago() { python3 -c 'import sys,datetime; print((datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
+no_apply() { ! grep -q " apply " "$1/calls.log"; }
+budget_failed() { no_apply "$1" && [[ "$(last_line "$1")" == "RESULT: preflight=FAIL(job-timeout-budget), apply=NOT_RUN, converge=NOT_RUN, semantic=NOT_RUN" ]]; }
+
+new_deploy_case budget-short ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT=600 run_deploy "${case_dir}" "P P P" || rc=$?
+expect "budget above the timeout fails before any apply" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+expect "budget message names required, remaining and where to adjust" 'grep -q "required 615s" "${case_dir}/out.log" && grep -q "remaining 6[0-9][0-9]s\|remaining 5[0-9][0-9]s" "${case_dir}/out.log" && grep -q "runner Maximum job timeout" "${case_dir}/out.log"'
+
+new_deploy_case budget-exact ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT=700 run_deploy "${case_dir}" "P P P" || rc=$?
+expect "budget that fits proceeds to apply" '[[ ${rc} -eq 0 ]] && grep -q " apply -k " "${case_dir}/calls.log"'
+
+new_deploy_case budget-ci-ok ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=1800 CI_JOB_STARTED_AT="$(iso_ago 30)" || rc=$?
+expect "CI with enough remaining time proceeds" '[[ ${rc} -eq 0 ]] && grep -q "Job timeout budget: required 615s" "${case_dir}/out.log"'
+
+new_deploy_case budget-ci-elapsed ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=1800 CI_JOB_STARTED_AT="$(iso_ago 1500)" || rc=$?
+expect "elapsed job time is subtracted" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-ci-missing ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_STARTED_AT="$(iso_ago 30)" || rc=$?
+expect "CI without CI_JOB_TIMEOUT fails closed" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-ci-nonnumeric ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=30m CI_JOB_STARTED_AT="$(iso_ago 30)" || rc=$?
+expect "CI with non-numeric CI_JOB_TIMEOUT fails closed" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-ci-no-start ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=3600 || rc=$?
+expect "CI without CI_JOB_STARTED_AT fails closed" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-ci-bad-start ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=3600 CI_JOB_STARTED_AT="yesterday" || rc=$?
+expect "CI with malformed CI_JOB_STARTED_AT fails closed" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-ci-bypass ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT=3600 run_deploy "${case_dir}" "P P P" CI=true CI_JOB_TIMEOUT=3600 CI_JOB_STARTED_AT="$(iso_ago 30)" || rc=$?
+expect "local timeout variable is refused in CI" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-local-missing ha-async ha-sync yes
+rc=0; LOCAL_TIMEOUT="" run_deploy "${case_dir}" "P P P" || rc=$?
+expect "outside CI a timeout must be given explicitly" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}"'
+
+new_deploy_case budget-topology single ha-async yes
+sed -i 's|overlays/ha-sync|overlays/ha-async|' "${case_dir}/tree/k3s/database/cloudnative-pg/environments/dev/kustomization.yaml"
+rc=0; LOCAL_TIMEOUT=615 run_deploy "${case_dir}" "P P P" || rc=$?
+expect "topology transition budgets its own longer deadline" '[[ ${rc} -ne 0 ]] && budget_failed "${case_dir}" && grep -q "required 619s" "${case_dir}/out.log"'
 
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} CNPG deploy/verify behaviour test(s) failed." >&2

@@ -12,6 +12,7 @@ RESULT: preflight=OK, apply=OK, converge=OK, semantic=FAIL(pg.sync_state,failove
 
 | 실패 단계 | 의미 | 클러스터 변경 여부 |
 | --- | --- | --- |
+| `preflight=FAIL(job-timeout-budget)` | 최악의 경우 필요한 시간이 남은 job timeout보다 김. 로그에 필요한 값, 남은 값, 조정 위치가 나온다 | 변경 없음. 프로젝트 Timeout과 runner Maximum job timeout을 올린 뒤 재실행 |
 | `preflight=FAIL` | 권한, context, 금지된 전환, node 조건, 모니터링 Secret 누락 | 변경 없음 |
 | `apply=FAIL` | server dry-run 또는 apply 거부 | 대체로 변경 없음 |
 | `converge=FAIL` | 기한 안에 Cluster spec 반영 + Pod Running/Ready가 안 됨 | spec은 적용됨 |

@@ -22,8 +22,13 @@ CONVERGE_CONFIG_SECONDS="${CNPG_CONVERGE_CONFIG_SECONDS:-300}"
 # (B)+(C) deadline for the semantic verification polling.
 SEMANTIC_SECONDS="${CNPG_SEMANTIC_SECONDS:-300}"
 POLL_INTERVAL_SECONDS="${CNPG_POLL_INTERVAL_SECONDS:-10}"
-# Must stay below the cnpg-deploy GitLab job timeout (45m) minus overhead.
-MAX_WAIT_BUDGET_SECONDS=2400
+# Job timeout budget (checked against the effective GitLab job timeout before
+# apply): remaining preflight + dry-run + apply, one verify round that starts
+# just before the semantic deadline (collector timeout 150s + margin), and the
+# failure-path diagnostics bundle.
+PREP_MARGIN_SECONDS=240
+ROUND_OVERRUN_SECONDS=180
+DIAGNOSTICS_MARGIN_SECONDS=180
 REQUIRED_CONSECUTIVE_PASSES=3
 TMP_DIR="$(mktemp -d)"
 
@@ -62,8 +67,6 @@ done
 for value_name in CONVERGE_TOPOLOGY_SECONDS CONVERGE_CONFIG_SECONDS SEMANTIC_SECONDS POLL_INTERVAL_SECONDS; do
   [[ "${!value_name}" =~ ^[1-9][0-9]*$ ]] || fail "${value_name} must be a positive integer."
 done
-(( CONVERGE_TOPOLOGY_SECONDS + SEMANTIC_SECONDS <= MAX_WAIT_BUDGET_SECONDS )) || \
-  fail "Converge + semantic deadlines exceed the ${MAX_WAIT_BUDGET_SECONDS}s budget under the job timeout."
 [[ "$(kubectl config current-context)" == "${KUBE_CONTEXT}" ]] || fail "kubectl current context does not match runtime-dev."
 
 can_i() {
@@ -163,6 +166,48 @@ else
   TRANSITION="configuration"
   CONVERGE_SECONDS="${CONVERGE_CONFIG_SECONDS}"
 fi
+# The effective job timeout is CI_JOB_TIMEOUT (GitLab applies the smaller of
+# the project/job timeout and the runner maximum), not the timeout: keyword.
+# A job killed by the timeout leaves no diagnostics, so refuse to apply unless
+# the whole worst-case path fits in the time that is left.
+fail_budget() {
+  RESULT_PREFLIGHT="FAIL(job-timeout-budget)"
+  fail "$1"
+}
+if [[ "${CI:-}" == "true" ]]; then
+  [[ -z "${CNPG_LOCAL_JOB_TIMEOUT_SECONDS:-}" ]] || \
+    fail_budget "CNPG_LOCAL_JOB_TIMEOUT_SECONDS is for local runs only and must not be set in CI."
+  [[ "${CI_JOB_TIMEOUT:-}" =~ ^[1-9][0-9]*$ ]] || \
+    fail_budget "CI_JOB_TIMEOUT is missing or not a positive integer; cannot verify the job timeout budget."
+  JOB_TIMEOUT_SECONDS="${CI_JOB_TIMEOUT}"
+  ELAPSED_SECONDS="$(python3 - "${CI_JOB_STARTED_AT:-}" <<'PY'
+import sys
+from datetime import datetime, timezone
+
+try:
+    started = datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+except ValueError:
+    raise SystemExit(1)
+if started.tzinfo is None:
+    raise SystemExit(1)
+elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+if elapsed < -60:
+    raise SystemExit(1)
+print(max(0, int(elapsed)))
+PY
+)" || fail_budget "CI_JOB_STARTED_AT is missing or not an ISO 8601 timestamp; cannot verify the job timeout budget."
+else
+  [[ "${CNPG_LOCAL_JOB_TIMEOUT_SECONDS:-}" =~ ^[1-9][0-9]*$ ]] || \
+    fail_budget "Outside CI, set CNPG_LOCAL_JOB_TIMEOUT_SECONDS to the timeout this run must fit in."
+  JOB_TIMEOUT_SECONDS="${CNPG_LOCAL_JOB_TIMEOUT_SECONDS}"
+  ELAPSED_SECONDS="${SECONDS}"
+fi
+REQUIRED_SECONDS=$((PREP_MARGIN_SECONDS + CONVERGE_SECONDS + SEMANTIC_SECONDS + ROUND_OVERRUN_SECONDS + DIAGNOSTICS_MARGIN_SECONDS))
+REMAINING_SECONDS=$((JOB_TIMEOUT_SECONDS - ELAPSED_SECONDS))
+if (( REQUIRED_SECONDS > REMAINING_SECONDS )); then
+  fail_budget "Job timeout budget too small for a ${TRANSITION} transition: required ${REQUIRED_SECONDS}s (prep ${PREP_MARGIN_SECONDS} + converge ${CONVERGE_SECONDS} + semantic ${SEMANTIC_SECONDS} + round overrun ${ROUND_OVERRUN_SECONDS} + diagnostics ${DIAGNOSTICS_MARGIN_SECONDS}), remaining ${REMAINING_SECONDS}s (job timeout ${JOB_TIMEOUT_SECONDS}s - elapsed ${ELAPSED_SECONDS}s). Raise the project Timeout (Settings > CI/CD > General pipelines) and the runner Maximum job timeout, or lower the CNPG_* deadlines. Nothing was applied."
+fi
+echo "Job timeout budget: required ${REQUIRED_SECONDS}s <= remaining ${REMAINING_SECONDS}s (timeout ${JOB_TIMEOUT_SECONDS}s, elapsed ${ELAPSED_SECONDS}s)"
 echo "CNPG preflight passed: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}, transition=${TRANSITION}, converge deadline=${CONVERGE_SECONDS}s"
 RESULT_PREFLIGHT="OK"
 section_end cnpg_preflight

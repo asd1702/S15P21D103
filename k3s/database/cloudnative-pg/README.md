@@ -101,6 +101,8 @@ Deploy preflight는 context/namespace, 필요한 최소 RBAC(runtime 검증용 J
 | (A) 수렴 | live spec이 목표 profile, instance Pod가 Running/Ready이고 role과 node가 맞음 | instance 수가 바뀌는 전환 `CNPG_CONVERGE_TOPOLOGY_SECONDS`(1200), 설정만 바뀌는 전환 `CNPG_CONVERGE_CONFIG_SECONDS`(300) |
 | (B)(C) 검증 | `verify-cnpg-runtime.sh --expect-from=git` 10초 간격, 연속 3회 PASS. 한 번이라도 FAIL이면 카운터 초기화 | `CNPG_SEMANTIC_SECONDS`(300) |
 
+**Job timeout 예산:** apply 전에 최악의 경우 필요한 시간 = 준비 240초 + 이번 전환의 수렴 기한 + semantic 기한 + 회차 초과분 180초 + 진단 180초를 계산한다. 이 값을 실제 적용되는 job timeout(`CI_JOB_TIMEOUT`, 프로젝트 Timeout·job `timeout:`·runner Maximum job timeout 중 가장 작은 값)에서 이미 지난 시간(`CI_JOB_STARTED_AT` 기준)을 뺀 값과 비교한다. 부족하면 아무것도 적용하지 않고 `preflight=FAIL(job-timeout-budget)`으로 끝난다. 기본값 기준 필요 시간은 설정만 바뀌는 전환 약 20분, instance 수가 바뀌는 전환 약 35분이다. 따라서 **프로젝트 Timeout과 `k3s-cd` runner Maximum job timeout을 모두 40분 이상**(권장 1시간)으로 둔다. 대안으로 `CNPG_CONVERGE_TOPOLOGY_SECONDS`를 낮출 수 있다. CI 밖에서 실행할 때는 `CNPG_LOCAL_JOB_TIMEOUT_SECONDS`로 timeout을 명시해야 하며, CI에서는 이 변수를 거부한다.
+
 기한을 넘기면 교정 없이 실패하고 `cnpg-verify-report/` artifact에 진단 번들을 남긴다. 로그는 collapsible section으로 나뉘고 마지막 줄은 `RESULT: preflight=…, apply=…, converge=…, semantic=…`이다. 실패 대응은 [CNPG deploy failure runbook](../../../docs/runbooks/cnpg-deploy-failure.md)을 따른다.
 
 ### Runtime verifier (`scripts/verify-cnpg-runtime.sh`)

@@ -97,8 +97,9 @@ cnpg-deploy:
   resource_group: saddallar-db-migration
   allow_failure: false
 
-  # converge (max 20m) + semantic verification (5m) + preflight/apply overhead.
-  # deploy-cnpg.sh refuses deadlines above 2400s so this timeout is never hit first.
+  # Requested timeout only. The effective limit is the smaller of this, the
+  # project Timeout and the runner Maximum job timeout (CI_JOB_TIMEOUT);
+  # deploy-cnpg.sh checks its worst-case budget against that before apply.
   timeout: 45m
 
   variables:
