@@ -132,3 +132,36 @@ FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;
 ### 6.5 primary가 있던 node가 죽은 경우: break-glass 미정
 
 failover quorum이 켜진 ha-sync에서 primary의 node가 죽으면, CNPG가 quorum 부족으로 promotion을 막을 수 있다. 그러면 Ready primary가 없으므로 6.2의 강등 경로도 preflight에서 거부된다(primary Running/Ready 조건). **이 경우의 break-glass 절차(누가, 어떤 수단으로 promotion 또는 설정 변경을 하고, 사후에 Git을 어떻게 맞추는지)는 정해지지 않았다.** 팀이 결정해서 이 문서에 추가해야 한다. 정해지기 전에는 node 복구를 우선하고, 임의로 live spec을 수정하지 않는다.
+
+## 7. 밀린 migration 때문에 app 배포가 막혔을 때 (`db-schema-check` 실패)
+
+`backend-deploy`와 `mcp-deploy`는 read-only job `db-schema-check`가 통과해야 실행된다. 이 job은 live `flyway_schema_history`(성공한 versioned migration)가 `database/migrations`와 정확히 같은지 확인한다. 아무것도 바꾸지 않는다.
+
+### 7.1 `FAIL[missing]`: DB가 repo보다 뒤처짐
+
+로그에 DB에 없는 버전과 파일명이 나온다. 예:
+
+```text
+FAIL[missing]: the database is missing 1 migration(s) from the repository: 202609251200 (V202609251200__...sql)
+  Run database-migrate in the pipeline that contains these migrations first, then retry this job.
+```
+
+1. 그 migration을 **처음 포함한 Dev pipeline**을 찾는다(`git log --format='%h %s' -- database/migrations/<파일>`). 그 pipeline의 manual `database-migrate`를 실행한다. 그보다 최신 pipeline이 같은 migration을 포함하고 있다면 최신 것을 쓴다. 최신 desired state guard가 옛 pipeline의 migrate를 막을 수 있기 때문이다.
+2. `database-migrate`는 사후 검사(`migrate-postcheck`)까지 통과해야 성공이다.
+3. 막혔던 pipeline의 `db-schema-check`를 **retry**하고, 통과하면 `backend-deploy`/`mcp-deploy`를 진행한다.
+4. 같은 pipeline에 migration 변경이 함께 있으면 `db-schema-check`가 `database-migrate`를 기다리므로 이 절차가 필요 없다. manual `database-migrate`를 먼저 실행하면 된다.
+
+### 7.2 `FAIL[ahead]`: DB가 repo보다 앞섬
+
+repo에 없는 버전이 DB에 적용돼 있다. 배포하려는 commit이 live schema보다 오래됐거나, migration 파일이 삭제되거나 이름이 바뀐 경우다.
+
+- 이 commit을 배포하지 않는다. 최신 Dev인지, migration을 revert한 커밋이 있는지 확인한다.
+- 적용된 migration은 되돌리지 않는다. forward-only 원칙에 따라 새 migration으로 정리할지, 파일을 복원할지 사람이 결정한다.
+
+### 7.3 `FAIL[failed-rows]`, `FAIL[unreadable]`, `FAIL[not-primary]`
+
+- `failed-rows`: `success=false` 행이 있다. `flyway_schema_history`와 해당 migration을 확인하고, 새 migration이나 검토를 거친 `flyway repair`로 해결한다. CI는 repair하지 않는다.
+- `unreadable`, 그리고 `permission denied`가 보이는 경우: `saddallar_monitor`에게 `flyway_schema_history` SELECT 권한이 아직 없다. `V202609251200__grant_monitor_read_flyway_history.sql`을 포함한 pipeline의 `database-migrate`를 먼저 실행한다. 권한을 수동으로 넓히지 않는다.
+- `unreadable`(그 밖의 원인): collector Job, Secret `saddallar-db-monitor`, 네트워크를 확인한다(5절의 `cnpg-verify`와 같은 경로).
+- `not-primary`: `-rw` Service가 primary로 연결되지 않았다. switchover/failover가 진행 중인지 확인한다(3절 `cluster.primary_consistent`).
+

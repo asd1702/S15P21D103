@@ -258,3 +258,26 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 ### 남은 공백
 
 - Redis manifest만 바뀐 MR에는 실질 검증 job이 없다(`runtime-validate`는 protected secret 때문에 MR 제외). secret 없는 정적 검증 버전이 후속 작업이다.
+
+## Phase 4: Flyway build/migrate 분리와 스키마 버전 가드 (완료)
+
+### trigger와 needs
+
+- components.yml에서 flyway의 `app-coupled`를 삭제했다. `flyway-build`와 `database-migrate`는 Flyway 경로(`database/migrations/**`, `database/Dockerfile`, `database/scripts/**`, `k3s/database/flyway/**`, `.gitlab/database.yml`)만 trigger한다. **`database-migrate`의 guard 경로도 Flyway 경로 + CNPG verifier로 좁아졌다**(Phase 2의 "guard 경로가 넓음" 해소).
+- `database-verify`는 `validate-uses: [backend]`로 BE 변경에서도 계속 돈다(Hibernate validate 스키마 smoke test).
+- `backend-deploy`/`agent-deploy`/`mcp-deploy`의 `needs: database-migrate`, `agent-build`/`mcp-build`의 `needs: database-verify`를 `optional: true`로 바꿨다. `database-migrate`는 app build를 더 이상 기다리지 않는다.
+- 같은 pipeline에 migration 변경이 있으면 `database-migrate`(manual) → `db-schema-check` → `backend-deploy`/`mcp-deploy` 순서가 needs로 보장된다. manual job을 optional needs로 둔 job은 그 job이 성공할 때까지 기다린다.
+
+### 스키마 버전 가드 (D1: C = 앱 검증 A + 상태 검사 B)
+
+- (A) 현행 유지: Backend `ddl-auto: validate`. 엔티티 불일치 → readiness 실패 → rollout status 실패. 앱은 Flyway를 실행하지 않는다.
+- (B) `db-schema-check`(read-only, stage migrate, environment 없음, DB `resource_group` 공유, `backend-deploy`/`mcp-deploy`가 needs로 가짐)와 `database-migrate` 사후 검사가 `k3s/database/flyway/scripts/verify-schema-version.sh`를 실행한다. 조건: live `flyway_schema_history`의 성공한 versioned migration 집합 == `database/migrations`, `success=false` 행 없음, primary에서 읽음. 실패 메시지는 missing(DB에 없는 버전 + "해당 migration을 포함한 pipeline의 database-migrate를 먼저 실행한 뒤 이 job을 retry"), ahead(DB가 앞섬), failed-rows, unreadable을 구분한다.
+- 권한: `saddallar_monitor`에 `flyway_schema_history` SELECT만 추가했다. 조건부 Flyway migration `V202609251200__grant_monitor_read_flyway_history.sql`이 role이 있을 때만 GRANT한다. `database-verify`의 임시 DB에는 role이 없어서 건너뛴다. 로컬 PG16(CNPG와 같은 구성: DB 소유자가 앱 계정, `CREATE DATABASE … OWNER …`로 생성)에서 CONNECT, `public` USAGE, GRANT 전후의 SELECT, 다른 앱 테이블 거부를 확인했다. CNPG initdb는 PUBLIC 권한을 회수하지 않는다(`pkg/management/postgres/initdb.go`).
+- 공통화: CNPG runtime verifier의 collector를 `k3s/database/cloudnative-pg/scripts/pg-collector.sh`와 `pg-collector-job.yaml`(digest 고정, DB 이름과 SQL 파일 주입)로 분리했다. 두 사용처가 같은 코드를 쓰고, SQL은 `sql/*.sql` 파일이다(계약 테스트: SELECT 한 문장, kubectl 동사 허용 목록).
+- 검증: 단위 테스트, 가짜 kubectl 동작 테스트, **실제 Flyway 11.15.0 + PG16 end-to-end**(repo migration 14개 적용 → 모니터링 계정으로 읽기 → PASS, 이력 한 줄 삭제 → FAIL[missing]).
+- 운영 절차: [runbook 7절](runbooks/cnpg-deploy-failure.md).
+
+### 남은 공백
+
+- (A)도 (B)도 migration의 **내용**(checksum)이 파일과 같은지는 보지 않는다. `database-migrate`의 Flyway `validate`가 이를 담당한다.
+- MCP의 스키마 호환성은 버전 일치로만 보장한다(MCP 쪽에는 ORM 검증이 없음).
