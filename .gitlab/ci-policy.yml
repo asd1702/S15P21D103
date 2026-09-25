@@ -39,6 +39,8 @@ ci-policy-check:
     - python3 k3s/runtime/scripts/test-configure-gitlab-resource-group.py
     # Latest desired-state guard behaviour (local bare repository only).
     - bash k3s/runtime/scripts/test-require-latest-desired-state.sh
+    # App rollout verifier (fake kubectl) and its use in the deploy scripts.
+    - bash k3s/runtime/scripts/test-verify-app-rollout.sh
     # Shared read-only DB collector contract and the Flyway schema version check.
     - python3 k3s/database/cloudnative-pg/scripts/test_cnpg_runtime_verify_scripts.py
     - python3 k3s/database/flyway/scripts/test_flyway_schema_check.py

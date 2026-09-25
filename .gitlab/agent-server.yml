@@ -20,6 +20,7 @@ agent-test:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -40,6 +41,7 @@ agent-test:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -80,6 +82,7 @@ agent-build:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -112,6 +115,14 @@ agent-deploy:
 
   resource_group: runtime-deploy
 
+  # Automatic deploy (Phase 7): exit 3 = superseded by a newer Dev commit
+  # (require-latest-desired-state.sh) -> warning, nothing was deployed. Every
+  # other failure fails the pipeline. Manual rules set allow_failure: false,
+  # which clears these exit codes (GitLab seed/build.rb), so a superseded
+  # manual click still fails visibly.
+  allow_failure:
+    exit_codes: [3]
+
   # Deployment record + "Prevent outdated deployment jobs" scope.
   environment:
     name: dev/agent-server
@@ -137,13 +148,14 @@ agent-deploy:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/agent-server/**/*
         - k3s/agent-server/base/**/*
@@ -152,37 +164,14 @@ agent-deploy:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
-      changes:
-        - AI/agent-server/**/*
-        - k3s/agent-server/base/**/*
-        - k3s/agent-server/overlays/**/*
-        - k3s/agent-server/env/**/*
-        - .gitlab/agent-server.yml
-        - AI/contracts/**/*
-        - k3s/runtime/scripts/deploy-ai-runtime.sh
-        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: false
-
   script:
     # Refuse to deploy from an outdated pipeline (fails closed; Git only).
     - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" agent-deploy
-    - |
-      case "$RUNTIME_DEPLOY_MODE" in
-        manual|auto)
-          ;;
-        *)
-          echo "Invalid RUNTIME_DEPLOY_MODE: $RUNTIME_DEPLOY_MODE" >&2
-          exit 1
-          ;;
-      esac
     - chmod +x k3s/runtime/scripts/deploy-ai-runtime.sh
     - SERVICE_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}" ./k3s/runtime/scripts/deploy-ai-runtime.sh agent-server

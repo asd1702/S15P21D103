@@ -59,6 +59,7 @@ database-verify:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -89,6 +90,7 @@ database-verify:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -198,7 +200,7 @@ database-migrate:
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - database/migrations/**/*
         - database/Dockerfile
@@ -207,27 +209,6 @@ database-migrate:
         - database/scripts/**/*
       when: manual
       allow_failure: false
-
-    # DEPLOY_FREEZE=true (project CI variable): an auto deploy falls back to
-    # manual. Must precede the auto rule; ops and manual deploys stay possible.
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $DEPLOY_FREEZE == "true"'
-      changes:
-        - database/migrations/**/*
-        - database/Dockerfile
-        - k3s/database/flyway/**/*
-        - .gitlab/database.yml
-        - database/scripts/**/*
-      when: manual
-      allow_failure: false
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
-      changes:
-        - database/migrations/**/*
-        - database/Dockerfile
-        - k3s/database/flyway/**/*
-        - .gitlab/database.yml
-        - database/scripts/**/*
-      when: on_success
 
   before_script:
     - apk add --no-cache bash git python3 py3-yaml
@@ -252,6 +233,35 @@ database-migrate:
     expire_in: 2 weeks
     paths:
       - cnpg-verify-report/
+
+# A Dev push that changes Flyway migrations: database-migrate is always
+# manual, and db-schema-check -> backend-deploy/mcp-deploy wait for it. This
+# warning (allow_failure; nothing needs it) says so on the pipeline page so the
+# waiting automatic deploys are not mistaken for a stuck pipeline.
+migration-pending-notice:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    entrypoint: [""]
+
+  variables:
+    GIT_STRATEGY: none
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+      changes:
+        - database/migrations/**/*
+      allow_failure: true
+    - when: never
+
+  script:
+    - 'echo "This pipeline changes Flyway migrations. database-migrate is manual (Phase 7 policy)."'
+    - 'echo "db-schema-check, backend-deploy and mcp-deploy in this pipeline wait until database-migrate succeeds - run it to continue."'
+    - exit 1
 
 # Read-only gate before deploys that read the application schema: the live
 # flyway_schema_history must equal database/migrations. Waits for
@@ -286,6 +296,7 @@ db-schema-check:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh

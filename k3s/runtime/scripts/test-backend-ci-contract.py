@@ -116,8 +116,10 @@ def main():
         "k3s/ACTIVE_PROFILE",
     }
     push_rules = [rule for rule in redis_rules if "changes" in rule]
-    assert len(push_rules) == 3  # freeze, auto, manual
-    assert 'DEPLOY_FREEZE == "true"' in push_rules[0]["if"] and push_rules[0]["when"] == "manual"
+    # Phase 7: Redis is always manual on Dev push (one rule, no auto/freeze).
+    assert len(push_rules) == 1, push_rules
+    assert push_rules[0]["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+    assert (push_rules[0]["when"], push_rules[0]["allow_failure"]) == ("manual", False)
     for rule in push_rules:
         assert set(changes(rule)) == expected_redis_changes
         assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab/backend.yml"} & set(changes(rule))

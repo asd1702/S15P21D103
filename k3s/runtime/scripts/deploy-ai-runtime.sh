@@ -23,12 +23,15 @@ case "${SERVICE}" in
     CONFIG_LOGICAL_NAME="saddallar-agent-config"
     SECRET_LOGICAL_NAME="saddallar-agent-secret"
     DEPLOYMENT_NAMES=("agent-server" "agent-worker")
+    # Container port name serving /health, per Deployment.
+    HEALTH_PORTS=("http" "health")
     SERVICE_NAME="agent-server"
     ;;
   mcp-server)
     CONFIG_LOGICAL_NAME="saddallar-mcp-config"
     SECRET_LOGICAL_NAME="saddallar-mcp-secret"
     DEPLOYMENT_NAMES=("mcp-server")
+    HEALTH_PORTS=("http")
     SERVICE_NAME="mcp-server"
     ;;
   *)
@@ -174,8 +177,11 @@ for deployment_name in "${DEPLOYMENT_NAMES[@]}"; do
     fail "AI runtime render is missing an expected Deployment."
 done
 
+# A deploy that cannot be verified is never started.
+bash "${SCRIPT_DIR}/verify-app-rollout.sh" --preflight
 kubectl apply --validate=false -f "${RENDERED_RUNTIME}"
-for deployment_name in "${DEPLOYMENT_NAMES[@]}"; do
+for index in "${!DEPLOYMENT_NAMES[@]}"; do
+  deployment_name="${DEPLOYMENT_NAMES[${index}]}"
   kubectl -n "${KUBE_NAMESPACE}" rollout status "deployment/${deployment_name}" --timeout=180s
 
   ACTUAL_IMAGE="$(kubectl -n "${KUBE_NAMESPACE}" get deployment "${deployment_name}" \
@@ -191,6 +197,9 @@ for deployment_name in "${DEPLOYMENT_NAMES[@]}"; do
     fail "AI Deployment does not reference the rendered generated configuration resources."
   case "${ACTUAL_CONFIG_NAME}" in "${CONFIG_LOGICAL_NAME}"-*) ;; *) fail "AI ConfigMap reference is not hashed." ;; esac
   case "${ACTUAL_SECRET_NAME}" in "${SECRET_LOGICAL_NAME}"-*) ;; *) fail "AI Secret reference is not hashed." ;; esac
+  # Running Pods carry the image, never restarted, and answer /health.
+  bash "${SCRIPT_DIR}/verify-app-rollout.sh" "${deployment_name}" "${deployment_name}" "${SERVICE_IMAGE}" \
+    "${HEALTH_PORTS[${index}]}" /health
 done
 kubectl -n "${KUBE_NAMESPACE}" get configmap "${ACTUAL_CONFIG_NAME}" -o name >/dev/null
 kubectl -n "${KUBE_NAMESPACE}" get secret "${ACTUAL_SECRET_NAME}" -o name >/dev/null

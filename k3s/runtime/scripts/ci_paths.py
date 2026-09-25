@@ -70,6 +70,13 @@ class Paths:
             return _dedupe(sum((self.db_guard_sets()[key] for key in spec["sets"]), []))
         if cls == "none":
             return None
+        if cls == "notice":
+            # Dev push notice on a subset of one component's paths (Phase 7).
+            owned = sum((self.deploy_set(name) for name in spec["components"]), [])
+            outside = [path for path in spec["only"] if path not in owned]
+            if outside:
+                raise ValueError(f"{job}: {outside} are not paths of {spec['components']}")
+            return list(spec["only"])
         paths = []
         for name in spec["components"]:
             paths += self.deploy_set(name)

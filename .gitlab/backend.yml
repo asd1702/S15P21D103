@@ -27,6 +27,7 @@ backend-test:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -52,6 +53,7 @@ backend-test:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -94,6 +96,7 @@ backend-build:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -132,6 +135,14 @@ backend-deploy:
 
   resource_group: runtime-deploy
 
+  # Automatic deploy (Phase 7): exit 3 = superseded by a newer Dev commit
+  # (require-latest-desired-state.sh) -> warning, nothing was deployed. Every
+  # other failure fails the pipeline. Manual rules set allow_failure: false,
+  # which clears these exit codes (GitLab seed/build.rb), so a superseded
+  # manual click still fails visibly.
+  allow_failure:
+    exit_codes: [3]
+
   # Deployment record + "Prevent outdated deployment jobs" scope.
   environment:
     name: dev/backend
@@ -158,6 +169,7 @@ backend-deploy:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -168,7 +180,7 @@ backend-deploy:
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
         - k3s/backend/base/**/*
@@ -178,6 +190,7 @@ backend-deploy:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -187,26 +200,6 @@ backend-deploy:
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
-      changes:
-        - BE/**/*
-        - k3s/backend/base/**/*
-        - k3s/backend/overlays/**/*
-        - k3s/backend/env/**/*
-        - .gitlab/backend.yml
-        - k3s/backend/scripts/**/*
-        - k3s/runtime/scripts/deploy-backend-runtime.sh
-        - k3s/runtime/scripts/prune-runtime-generations.sh
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/pruning/**/*
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: false
-
   script:
     # Refuse to deploy from an outdated pipeline (fails closed; Git only).
     - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" backend-deploy
@@ -215,15 +208,6 @@ backend-deploy:
       set -eu
       umask 077
       cd "$CI_PROJECT_DIR"
-
-      case "${RUNTIME_DEPLOY_MODE}" in
-        manual|auto)
-          ;;
-        *)
-          echo "Invalid RUNTIME_DEPLOY_MODE: ${RUNTIME_DEPLOY_MODE}" >&2
-          exit 1
-          ;;
-      esac
 
       DEPLOY_PROFILE="$(tr -d '\r\n' < k3s/ACTIVE_PROFILE)"
       case "${DEPLOY_PROFILE}" in
