@@ -81,6 +81,25 @@ def classify_profile(spec):
     raise ProfileError("Unsupported Dev CNPG profile (unknown)")
 
 
+HIBERNATION_ANNOTATION = "cnpg.io/hibernation"
+RESUME_HINT = "run the ops pipeline OPS_TASK=cnpg-resume first"
+
+
+def is_hibernated(cluster):
+    """True while declarative hibernation is requested or still in effect.
+
+    The annotation lives outside Git (kubectl apply keeps it), so every DB
+    mutation path checks it and fails closed with RESUME_HINT.
+    """
+    annotations = (cluster.get("metadata") or {}).get("annotations") or {}
+    if annotations.get(HIBERNATION_ANNOTATION) == "on":
+        return True
+    return any(
+        condition.get("type") == HIBERNATION_ANNOTATION and condition.get("status") == "True"
+        for condition in (cluster.get("status") or {}).get("conditions", []) or []
+    )
+
+
 def is_sync_demotion(live_spec, desired_spec):
     """True only for the emergency ha-sync -> ha-async demotion.
 
@@ -118,10 +137,15 @@ def load_live_cluster_spec(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", choices=("rendered", "live", "demotion"))
+    parser.add_argument("source", choices=("rendered", "live", "demotion", "hibernated"))
     parser.add_argument("path")
     parser.add_argument("rendered_path", nargs="?")
     args = parser.parse_args(argv)
+    if args.source == "hibernated":
+        # hibernated LIVE_CLUSTER_JSON -> prints true or false
+        document = json.loads(Path(args.path).read_text(encoding="utf-8"))
+        print("true" if is_hibernated(document) else "false")
+        return 0
     if args.source == "demotion":
         # demotion LIVE_CLUSTER_JSON RENDERED_YAML -> prints true or false
         if not args.rendered_path:

@@ -57,6 +57,12 @@ cleanup() {
 trap cleanup EXIT INT TERM
 mkdir -p "${REPORT_DIR}"
 
+[[ "$(kube auth can-i get clusters.postgresql.cnpg.io -n "${NAMESPACE}")" == "yes" ]] || \
+  fail "Schema check RBAC lacks get permission for clusters.postgresql.cnpg.io."
+kube -n "${NAMESPACE}" get cluster saddallar-db -o json > "${TMP_DIR}/cluster.json" || \
+  fail "Could not read Cluster saddallar-db."
+[[ "$(python3 "${REPO_ROOT}/k3s/database/cloudnative-pg/scripts/cnpg_profiles.py" hibernated "${TMP_DIR}/cluster.json")" == "false" ]] || \
+  fail "Cluster saddallar-db is hibernated (cnpg.io/hibernation); run the ops pipeline OPS_TASK=cnpg-resume first."
 pg_collector_preflight
 pg_collect flyway-schema "${DATABASE}" "${REPO_ROOT}/k3s/database/flyway/sql/flyway-history.sql" "${TMP_DIR}/history.json"
 

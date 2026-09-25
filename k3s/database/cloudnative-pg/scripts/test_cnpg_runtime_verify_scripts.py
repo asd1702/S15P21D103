@@ -143,11 +143,16 @@ class CollectorJobTest(unittest.TestCase):
 
 class DeployUsesVerifierTest(unittest.TestCase):
     def test_deploy_polls_git_expectation_and_requires_three_passes(self):
+        wait = (SCRIPT_DIR / "cnpg-runtime-wait.sh").read_text(encoding="utf-8")
         self.assertIn('VERIFY_SCRIPT="${CNPG_DIR}/scripts/verify-cnpg-runtime.sh"', DEPLOY)
-        self.assertIn("--expect-from=git --no-diagnostics", DEPLOY)
+        self.assertIn('source "${CNPG_DIR}/scripts/cnpg-runtime-wait.sh"', DEPLOY)
+        self.assertIn('cnpg_wait_for_runtime git "${SEMANTIC_SECONDS}"', DEPLOY)
         self.assertNotIn("--expect-from=live", DEPLOY)
-        self.assertIn("REQUIRED_CONSECUTIVE_PASSES=3\n", DEPLOY)
-        self.assertIn("streak=0", DEPLOY)
+        # The shared loop: 3 consecutive passes, any failure resets the streak.
+        self.assertIn("CNPG_REQUIRED_CONSECUTIVE_PASSES=3\n", wait)
+        self.assertIn("      streak=0\n", wait)
+        self.assertIn('--expect-from="${expect_from}" --no-diagnostics', wait)
+        self.assertNotIn("|| true", wait.split("cnpg_wait_for_runtime() {", 1)[1])
         # The verifier path is not overridable from the environment.
         self.assertNotRegex(DEPLOY, r"VERIFY_SCRIPT=\"\$\{[A-Z_]+:-")
 
@@ -199,6 +204,78 @@ class DeployUsesVerifierTest(unittest.TestCase):
         self.assertIn('cnpg_profiles.py" rendered', DEPLOY)
         self.assertIn('cnpg_profiles.py" live', DEPLOY)
         self.assertNotIn("expected_sync = {", DEPLOY)
+
+
+
+OPS_COMMON = (SCRIPT_DIR / "ops-common.sh").read_text(encoding="utf-8")
+OPS_SWITCHOVER = (SCRIPT_DIR / "ops-cnpg-switchover.sh").read_text(encoding="utf-8")
+OPS_HIBERNATION = (SCRIPT_DIR / "ops-cnpg-hibernation.sh").read_text(encoding="utf-8")
+INSTALL_PLUGIN = (SCRIPT_DIR / "install-kubectl-cnpg.sh").read_text(encoding="utf-8")
+RUNTIME_WAIT = (SCRIPT_DIR / "cnpg-runtime-wait.sh").read_text(encoding="utf-8")
+
+
+class OpsScriptContractTest(unittest.TestCase):
+    """Each mutating ops task has exactly one mutating call, after its preflight."""
+
+    def kube_calls(self, text):
+        return [(verb, line) for verb, line in kube_verbs(text)]
+
+    def test_common_and_wait_lib_are_read_only(self):
+        for name, text in (("ops-common.sh", OPS_COMMON), ("cnpg-runtime-wait.sh", RUNTIME_WAIT)):
+            for verb, line in self.kube_calls(text):
+                self.assertIn(verb, {"auth", "get"}, (name, line))
+            self.assertNotRegex(text, r"kubectl[^\n]*\b(apply|patch|annotate|delete|exec|promote)\b", name)
+
+    def test_switchover_only_promotes_through_the_plugin(self):
+        for verb, line in self.kube_calls(OPS_SWITCHOVER):
+            self.assertIn(verb, {"auth", "get"}, line)
+        direct = [line for line in code_lines(OPS_SWITCHOVER) if re.match(r"kubectl\s", line)]
+        self.assertEqual(
+            ['kubectl cnpg promote "${CLUSTER}" "${TARGET}" -n "${NAMESPACE}" --context "${KUBE_CONTEXT}"'], direct)
+        for word in ("apply", "patch", "annotate", "delete", "exec", "pg_promote", "fencing", "restart"):
+            self.assertNotRegex("\n".join(code_lines(OPS_SWITCHOVER)), rf"\b(kube|kubectl)\b[^\n]*\b{word}\b"
+                                if word != "pg_promote" else r"pg_promote")
+        # Preflight (target format, verifier PASS, replica facts) comes first.
+        promote = OPS_SWITCHOVER.index('\nkubectl cnpg promote "${CLUSTER}"')
+        for guard in ("OPS_TARGET_INSTANCE must name", "--expect-from=live", "is fenced",
+                      "not a quorum standby", "Running, Ready replica", "hibernated"):
+            self.assertLess(OPS_SWITCHOVER.index(guard), promote, guard)
+        # Post-check reuses the shared streak and never promotes again.
+        self.assertIn("cnpg_wait_for_runtime live", OPS_SWITCHOVER[promote:])
+        self.assertEqual(1, "\n".join(code_lines(OPS_SWITCHOVER)).count("cnpg promote"))
+
+    def test_hibernation_only_toggles_its_annotation(self):
+        mutating = [(verb, line) for verb, line in self.kube_calls(OPS_HIBERNATION) if verb not in {"auth", "get"}]
+        self.assertEqual(
+            [("annotate", 'kube -n "${NAMESPACE}" annotate cluster "${CLUSTER}" --overwrite cnpg.io/hibernation=on'),
+             ("annotate", 'kube -n "${NAMESPACE}" annotate cluster "${CLUSTER}" cnpg.io/hibernation-')],
+            mutating)
+        self.assertFalse([line for line in code_lines(OPS_HIBERNATION) if re.match(r"kubectl\s", line)])
+        first_annotate = OPS_HIBERNATION.index(" annotate cluster")
+        for guard in ("already hibernated", "is not hibernated", "--expect-from=live",
+                      "cnpg_preflight.py\" single-node", "cnpg_preflight.py\" ha-nodes"):
+            self.assertLess(OPS_HIBERNATION.index(guard), first_annotate, guard)
+        self.assertIn("cnpg_wait_for_runtime live", OPS_HIBERNATION[first_annotate:])
+
+    def test_ops_scripts_share_the_context_guard(self):
+        for text in (OPS_SWITCHOVER, OPS_HIBERNATION):
+            self.assertIn('source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ops-common.sh"', text)
+        for guard in ('[[ "${KUBE_CONTEXT}" == "${EXPECTED_CONTEXT}" ]]',
+                      '[[ "$(kubectl config current-context)" == "${KUBE_CONTEXT}" ]]',
+                      'kubectl --context "${KUBE_CONTEXT}" "$@"'):
+            self.assertIn(guard, OPS_COMMON)
+
+    def test_plugin_install_is_pinned_and_verified(self):
+        self.assertIn('VERSION="1.30.1"', INSTALL_PLUGIN)
+        self.assertRegex(INSTALL_PLUGIN, r'SHA256="[0-9a-f]{64}"')
+        self.assertIn("sha256sum -c", INSTALL_PLUGIN)
+        self.assertLess(INSTALL_PLUGIN.index("sha256sum -c"), INSTALL_PLUGIN.index("tar "))
+        # The operator is installed outside Git; its upgrade procedure must
+        # name this pin so both move together.
+        readme = (SCRIPT_DIR.parent / "README.md").read_text(encoding="utf-8")
+        version = re.search(r'VERSION="([0-9.]+)"', INSTALL_PLUGIN).group(1)
+        self.assertIn(f"### Operator {version} maintenance procedure", readme)
+        self.assertIn("install-kubectl-cnpg.sh", readme)
 
 
 if __name__ == "__main__":

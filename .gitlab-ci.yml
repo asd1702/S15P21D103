@@ -19,8 +19,10 @@ workflow:
       when: never
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TARGET && ($OPS_TASK || $RUNTIME_CONFIG_ONLY)'
       when: never
-    # Known ops tasks only. Add new tasks here explicitly.
+    # Known ops tasks only. Add new tasks here explicitly. Read-only tasks may
+    # be scheduled; mutating tasks are started by a person (web) only.
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK =~ /^(cnpg-verify|schema-verify)$/'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TASK =~ /^(cnpg-switchover|cnpg-hibernate|cnpg-resume)$/'
     # Reconcile one component to HEAD (web only; components.yml names).
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(backend|redis|agent-server|mcp-server|flyway|cnpg|kafka)$/'
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'

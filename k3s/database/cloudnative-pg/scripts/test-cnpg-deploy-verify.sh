@@ -345,6 +345,28 @@ cp "${case_dir}/cluster-after.json" "${case_dir}/cluster.json"; make_tree "${cas
 rc=0; run_verify "${case_dir}" --expect-from=git || rc=$?
 expect "node down + sync not released: replication mode FAIL" '[[ ${rc} -ne 0 ]] && grep -q "^REPLICATION-MODE: FAIL(async: not applied at runtime: pg.synchronous_standby_names,pg.sync_state)$" "${case_dir}/out.log"'
 
+# ------------------------------------------------------------ hibernation
+hibernate_fixture() {
+  python3 - "$1" <<'PY'
+import json, sys
+path = sys.argv[1]
+cluster = json.load(open(path))
+cluster.setdefault("metadata", {}).setdefault("annotations", {})["cnpg.io/hibernation"] = "on"
+json.dump(cluster, open(path, "w"))
+PY
+}
+new_deploy_case hibernated ha-sync ha-sync yes
+hibernate_fixture "${case_dir}/cluster.json"
+rc=0; run_deploy "${case_dir}" "P P P" || rc=$?
+expect "hibernated cluster: deploy fails before any apply" '[[ ${rc} -ne 0 ]] && ! grep -q " apply " "${case_dir}/calls.log" && grep -q "OPS_TASK=cnpg-resume" "${case_dir}/out.log"'
+expect "hibernated cluster: RESULT is a preflight failure" '[[ "$(last_line "${case_dir}")" == "RESULT: preflight=FAIL, apply=NOT_RUN, converge=NOT_RUN, semantic=NOT_RUN, replication_mode=NOT_RUN" ]]'
+
+case_dir="${WORK}/verify-hibernated"; write_fixtures "${case_dir}" ha-sync ha-sync ok yes
+cp "${case_dir}/cluster-after.json" "${case_dir}/cluster.json"; make_tree "${case_dir}/tree"
+hibernate_fixture "${case_dir}/cluster.json"
+rc=0; run_verify "${case_dir}" --expect-from=live || rc=$?
+expect "verifier fails a hibernated cluster with the resume hint" '[[ ${rc} -ne 0 ]] && grep -q "cluster.not_hibernated" "${case_dir}/out.log" && grep -q "OPS_TASK=cnpg-resume" "${case_dir}/out.log"'
+
 if [[ "${failures}" -ne 0 ]]; then
   echo "${failures} CNPG deploy/verify behaviour test(s) failed." >&2
   exit 1

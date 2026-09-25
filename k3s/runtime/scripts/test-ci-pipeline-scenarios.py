@@ -42,7 +42,14 @@ EXPECTED_ENVIRONMENTS = {
     "kafka-deploy": "ci-infra/kafka",
 }
 READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify", "db-schema-check", "schema-verify"}
-OPS_TASK_JOBS = {"cnpg-verify": "cnpg-verify", "schema-verify": "schema-verify"}
+OPS_TASK_JOBS = {"cnpg-verify": "cnpg-verify", "schema-verify": "schema-verify",
+                 "cnpg-switchover": "cnpg-switchover", "cnpg-hibernate": "cnpg-hibernate",
+                 "cnpg-resume": "cnpg-resume"}
+# Mutating operator actions: their own deployment history, separate from the
+# topology/schema deploys, and never subject to the desired-state guard (they
+# act on the live cluster, not on a Git revision).
+OPS_MUTATION_JOBS = {"cnpg-switchover", "cnpg-hibernate", "cnpg-resume"}
+OPS_ENVIRONMENT = {"name": "dev/ops/database", "deployment_tier": "development"}
 RECONCILE = {
     "backend": ({"backend-test", "database-verify", "runtime-validate", "backend-build", "db-schema-check"},
                 "backend-deploy"),
@@ -297,6 +304,23 @@ def check_ops_flows():
     for task, job in OPS_TASK_JOBS.items():
         assert run(web(OPS_TASK=task)) == {job: "manual"}, task
     assert "$OPS_TASK =~ /^(cnpg-verify|schema-verify)$/" in workflow_text
+    assert "$OPS_TASK =~ /^(cnpg-switchover|cnpg-hibernate|cnpg-resume)$/" in workflow_text
+    workflow_tasks = set()
+    for match in re.finditer(r"\$OPS_TASK =~ /\^\(([^)]*)\)\$/", workflow_text):
+        workflow_tasks |= set(match.group(1).split("|"))
+    assert workflow_tasks == set(OPS_TASK_JOBS), workflow_tasks ^ set(OPS_TASK_JOBS)
+    # Read-only tasks may be scheduled; mutating tasks need a person (web).
+    # A scheduled mutating task would only yield an empty pipeline in the
+    # simulator, so the workflow rule itself is checked too.
+    for rule in CONFIG["workflow"]["rules"]:
+        condition = rule.get("if", "")
+        if any(task in condition for task in OPS_MUTATION_JOBS):
+            assert '$CI_PIPELINE_SOURCE == "web"' in condition and "schedule" not in condition, condition
+    for task in OPS_MUTATION_JOBS:
+        assert run(scenario("schedule", branch="Dev", variables={"OPS_TASK": task})) is None, task
+        assert run(scenario("web", branch="Dev_infra", variables={"OPS_TASK": task})) is None, task
+        assert run(web(OPS_TASK=task, OPS_TARGET="cnpg")) is None, task
+        assert set(run(web(OPS_TASK=task, DEPLOY_FREEZE="true"))) == {task, "freeze-notice"}, task
     # Ops-only jobs never exist in push or MR pipelines.
     ops_only = set(OPS_TASK_JOBS.values()) | {"backend-config-deploy"}
     for path in representative_files() + ["README.md"]:
@@ -304,8 +328,25 @@ def check_ops_flows():
             assert not ops_only & set(run(scen) or {}), (path, run(scen))
     # Read-only ops jobs carry no environment; they share the DB lock.
     for job in OPS_TASK_JOBS.values():
-        assert "environment" not in jobs(CONFIG)[job], job
-        assert jobs(CONFIG)[job]["resource_group"] == "saddallar-db-migration", job
+        definition = jobs(CONFIG)[job]
+        if job in OPS_MUTATION_JOBS:
+            assert definition.get("environment") == OPS_ENVIRONMENT, job
+            assert definition.get("allow_failure") is False, job
+            assert not any("require-latest-desired-state.sh" in line for line in definition["script"]), job
+        else:
+            assert "environment" not in definition, job
+        assert definition["resource_group"] == "saddallar-db-migration", job
+        assert definition.get("needs") == [], job
+        # One web rule for its task, then never.
+        assert definition["rules"] == [
+            {"if": f'$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TASK == "{job}"',
+             "when": "manual", "allow_failure": False},
+            {"when": "never"},
+        ], (job, definition["rules"])
+    # Only the switchover installs the (pinned) kubectl-cnpg plugin.
+    for job in OPS_MUTATION_JOBS:
+        installs = any("install-kubectl-cnpg.sh" in line for line in jobs(CONFIG)[job]["script"])
+        assert installs == (job == "cnpg-switchover"), job
 
 
 def check_deploy_freeze():
@@ -432,6 +473,11 @@ def check_mutations_only_in_push_or_explicit_web():
             assert condition, (name, rule)
             if '$CI_PIPELINE_SOURCE == "push"' in condition:
                 continue
+            if name in OPS_MUTATION_JOBS:
+                # Operator actions: web + their OPS_TASK only.
+                assert f'$OPS_TASK == "{name}"' in condition and '"web"' in condition, (name, condition)
+                assert "changes" not in rule, (name, rule)
+                continue
             if "$OPS_TARGET" in condition:
                 # Phase 6 reconcile: web only, one explicit click, no changes.
                 assert rule.get("when") == "manual" and "changes" not in rule, (name, rule)
@@ -444,12 +490,15 @@ def check_environments():
     all_jobs = jobs(CONFIG)
     mutation_jobs = {
         name for name in all_jobs
-        if stage_of(CONFIG, name) in {"migrate", "deploy"} and name not in READ_ONLY_IN_DEPLOY_STAGE
+        if stage_of(CONFIG, name) in {"migrate", "deploy"}
+        and name not in READ_ONLY_IN_DEPLOY_STAGE | OPS_MUTATION_JOBS
     }
     assert mutation_jobs == set(EXPECTED_ENVIRONMENTS), mutation_jobs ^ set(EXPECTED_ENVIRONMENTS)
     for name, job in all_jobs.items():
         environment = job.get("environment")
-        if name in EXPECTED_ENVIRONMENTS:
+        if name in OPS_MUTATION_JOBS:
+            assert environment == OPS_ENVIRONMENT, (name, environment)
+        elif name in EXPECTED_ENVIRONMENTS:
             # action defaults to start: the job creates a deployment and is
             # subject to "Prevent outdated deployment jobs".
             assert environment == {

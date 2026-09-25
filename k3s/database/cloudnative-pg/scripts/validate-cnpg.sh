@@ -32,7 +32,8 @@ if grep -Fq 'can_i create clusters.postgresql.cnpg.io' "${CNPG_DIR}/scripts/depl
   exit 1
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_preflight.py"
-for script in verify-cnpg-runtime.sh db-change-guard.sh test-cnpg-deploy-verify.sh test-db-change-guard.sh; do
+for script in verify-cnpg-runtime.sh db-change-guard.sh test-cnpg-deploy-verify.sh test-db-change-guard.sh \
+    cnpg-runtime-wait.sh ops-common.sh ops-cnpg-switchover.sh ops-cnpg-hibernation.sh install-kubectl-cnpg.sh test-cnpg-ops.sh; do
   bash -n "${CNPG_DIR}/scripts/${script}"
 done
 # Runtime verifier: verdict unit tests, static read-only contract, and fake
@@ -40,6 +41,9 @@ done
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify_scripts.py"
 PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-deploy-verify.sh"
+# Ops tasks (switchover, hibernate/resume): refusals before the single
+# mutating call, no automatic revert.
+PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-ops.sh"
 bash "${CNPG_DIR}/scripts/test-db-change-guard.sh"
 
 render() {

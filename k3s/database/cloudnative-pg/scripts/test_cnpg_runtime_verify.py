@@ -240,6 +240,22 @@ class ClusterGateTest(unittest.TestCase):
         snapshot["cluster"]["status"]["readyInstances"] = 2
         self.assertEqual({"cluster.ready_condition", "cluster.ready_instances"}, failed(snapshot, "ha-async"))
 
+    def test_hibernation_fails_closed(self):
+        snapshot = healthy("ha-sync")
+        snapshot["cluster"].setdefault("metadata", {}).setdefault("annotations", {})["cnpg.io/hibernation"] = "on"
+        self.assertIn("cluster.not_hibernated", failed(snapshot, "ha-sync"))
+        # Condition still True after the annotation was removed: still hibernated.
+        snapshot = healthy("ha-sync")
+        snapshot["cluster"]["status"].setdefault("conditions", []).append(
+            {"type": "cnpg.io/hibernation", "status": "True"})
+        self.assertIn("cluster.not_hibernated", failed(snapshot, "ha-sync"))
+        # "off" and a False condition are not hibernated.
+        snapshot = healthy("ha-sync")
+        snapshot["cluster"].setdefault("metadata", {}).setdefault("annotations", {})["cnpg.io/hibernation"] = "off"
+        snapshot["cluster"]["status"].setdefault("conditions", []).append(
+            {"type": "cnpg.io/hibernation", "status": "False"})
+        self.assertNotIn("cluster.not_hibernated", failed(snapshot, "ha-sync"))
+
     def test_phase_is_not_a_gate(self):
         snapshot = healthy("ha-async")
         snapshot["cluster"]["status"]["phase"] = "Waiting for the instances to become active"

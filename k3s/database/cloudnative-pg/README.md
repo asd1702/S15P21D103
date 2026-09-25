@@ -179,7 +179,8 @@ CloudNativePG 기본 upgrade 동작은 controller 변경 뒤 instance manager �
    kubectl -n cnpg-system logs deployment/cnpg-controller-manager --since=30m
    ```
 
-9. 위 확인이 끝난 뒤에만 아래 Phase 1 `ha-async` 전환을 시작한다. 실험을 1.30.0에서 먼저 시작한 뒤 1.30.1로 중간 업그레이드하는 순서는 권장하지 않는다.
+9. CI ops job(`cnpg-switchover`)이 쓰는 `kubectl-cnpg` 플러그인은 `scripts/install-kubectl-cnpg.sh`에 Operator와 같은 버전(현재 `1.30.1`)과 sha256으로 고정돼 있다. Operator를 올리면 이 pin도 같은 MR에서 올린다(공식 release의 `cnpg_<version>_checksums.txt`로 sha256 확인).
+10. 위 확인이 끝난 뒤에만 아래 Phase 1 `ha-async` 전환을 시작한다. 실험을 1.30.0에서 먼저 시작한 뒤 1.30.1로 중간 업그레이드하는 순서는 권장하지 않는다.
 
 ## Upgrade 후 HA 실험 (Phase 1–4)
 
