@@ -34,7 +34,7 @@
 - `changes` 기반 rule은 반드시 pipeline source 조건과 함께 쓴다
   (web/schedule pipeline에서 `rules:changes`는 항상 true).
 - 모든 deploy job에 `environment:` 부여 (배포 이력 + "Prevent outdated deployment jobs").
-- `resource_group`: `saddallar-db-migration`(cnpg-deploy, cnpg-verify, database-migrate) /
+- `resource_group`: `saddallar-db-migration`(cnpg-deploy, cnpg-verify, database-migrate, db-schema-check, Phase 6 DB ops job) /
   `runtime-deploy`(backend, redis, agent, mcp) / `infra-kafka-deploy`(kafka).
   이름은 바꾸지 않는다(Phase 2 결정: 이름 변경 중에는 옛 이름과 새 이름의 job이 서로 배제되지 않는 위험이 이득보다 큼).
 - 배포 정책: CNPG·Kafka·Flyway migrate·Redis = 항상 manual, Backend·Agent·MCP = auto
@@ -133,7 +133,7 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 | MR → Dev | `merge_request_event` + target `Dev` | 변경 경로에 해당하는 validate/test만 (backend/agent/mcp-test, database-verify, cnpg/kafka-validate) |
 | Dev push | `Dev` + `push` | validate/test, build, guard, migrate/deploy(manual) |
 | Dev web, config-only | `RUNTIME_CONFIG_ONLY=true` | runtime-validate, backend-config-deploy, (`REDIS_CONFIG_ONLY=true`이면) redis-deploy |
-| Dev web/schedule, ops | 알려진 `OPS_TASK`만 (현재 `cnpg-verify`) | 해당 ops job만 |
+| Dev web/schedule, ops | 알려진 `OPS_TASK`만 (Phase 6 표 참고) | 해당 ops job만 |
 | 그 외 | feature branch push, 변수 없는 web, 알 수 없는 `OPS_TASK`, ops와 config-only 동시 지정, Dev 외 브랜치로 가는 MR | pipeline 없음 |
 
 - 모든 `rules:changes`는 `$CI_PIPELINE_SOURCE == "push"`(Dev) 또는 `merge_request_event`(target Dev)와 함께 쓴다. web/schedule에서는 changes가 항상 true이므로 changes 기반 job이 생성되지 않는다.
@@ -284,3 +284,63 @@ ServiceAccount에 Kafka 권한을 주지 않는다. `kafka-deploy` job만 전용
 
 - (A)도 (B)도 migration의 **내용**(checksum)이 파일과 같은지는 보지 않는다. `database-migrate`의 Flyway `validate`가 이를 담당한다.
 - MCP의 스키마 호환성은 버전 일치로만 보장한다(MCP 쪽에는 ORM 검증이 없음).
+
+## Phase 6: ops/실험 흐름 분리 (완료)
+
+### web pipeline 변수 × 생성 job
+
+Dev 브랜치 **Run pipeline**에서만 생긴다. push/MR pipeline에는 ops job이 0개다(계약 테스트).
+
+| 변수 | 허용 source | 생성 job |
+| --- | --- | --- |
+| `OPS_TASK=cnpg-verify` | web, schedule | `cnpg-verify` (read-only, manual) |
+| `OPS_TASK=schema-verify` | web, schedule | `schema-verify` (read-only, manual) |
+| `OPS_TASK=cnpg-switchover` + `OPS_TARGET_INSTANCE=saddallar-db-<n>` | web | `cnpg-switchover` (manual) |
+| `OPS_TASK=cnpg-hibernate` | web | `cnpg-hibernate` (manual) |
+| `OPS_TASK=cnpg-resume` | web | `cnpg-resume` (manual) |
+| `OPS_TARGET=backend` | web | backend-test, database-verify, runtime-validate, backend-build, db-schema-check, `backend-deploy`(manual) |
+| `OPS_TARGET=redis` | web | runtime-validate, `redis-deploy`(manual) |
+| `OPS_TARGET=agent-server` | web | agent-test, agent-build, `agent-deploy`(manual) |
+| `OPS_TARGET=mcp-server` | web | mcp-test, mcp-build, db-schema-check, `mcp-deploy`(manual) |
+| `OPS_TARGET=flyway` | web | database-verify, flyway-build, `database-migrate`(manual) |
+| `OPS_TARGET=cnpg` | web | cnpg-validate, `cnpg-deploy`(manual) |
+| `OPS_TARGET=kafka` | web | kafka-validate, `kafka-deploy`(manual) |
+| `RUNTIME_CONFIG_ONLY=true` | web | 기존과 같음(Phase 1 표) |
+| 위 흐름 두 개 이상 동시 지정, 알 수 없는 값 | - | pipeline 없음 |
+
+`DEPLOY_FREEZE=true`(project CI/CD Variable)가 켜져 있으면 모든 pipeline에 `freeze-notice`(경고)가 추가된다. `OPS_TARGET`은 components.yml 이름이며 `ci_paths.py sync`가 각 job의 reconcile rule을 생성하고 `check`가 강제한다.
+
+### 결정 (D1–D9)
+
+- **D1 reconcile**: 별도 job을 만들지 않고 기존 job에 `OPS_TARGET` web rule을 첫 rule로 추가했다(생성: `ci_paths.py`). deploy 계열은 manual + `allow_failure: false`, 검증/build는 자동이다. 기존 desired-state guard와 environment가 그대로 적용된다.
+- **D2 `RUNTIME_CONFIG_ONLY`**: 이번 Phase에서는 현행 유지(흡수 안 함). 후속 작업 참고.
+- **D3 environment**: 읽기 전용 ops(`cnpg-verify`, `schema-verify`)는 environment가 없다. 변경 ops(`cnpg-switchover`, `cnpg-hibernate`, `cnpg-resume`)는 `dev/ops/database`(tier development, slug `dev-ops-database-o7523l`, 오프라인 계산)에 기록한다. topology/schema 배포 이력과 섞이지 않고, desired-state guard 대상이 아니다(Git revision이 아니라 live cluster에 작용).
+- **D4 플러그인**: `kubectl-cnpg` 1.30.1(Operator와 같은 버전)을 sha256 고정으로 설치한다(`install-kubectl-cnpg.sh`). Operator를 올리면 같은 MR에서 pin을 올린다(CNPG README Operator 절차 9번).
+- **D5 hibernation**: annotation `cnpg.io/hibernation`은 Git 밖에 둔다. `kubectl apply`가 이 annotation을 지우지 않는 것을 k3s v1.33에서 확인했다. 대신 `cnpg-deploy`(apply 전), runtime verifier(`cluster.not_hibernated` gate), schema 검사가 hibernation 상태에서 즉시 실패하고 `OPS_TASK=cnpg-resume`을 안내한다.
+- **D6/D7 loadtest, fault**: 이번 Phase에서 제외했다(후속 작업).
+- **D8 freeze**: `DEPLOY_FREEZE`는 project CI/CD Variable이다. 켜지면 Dev push의 auto 배포 rule 앞에 있는 freeze rule이 manual로 바꾼다. 이미 생성된 pipeline에는 영향이 없다.
+- **D9 profile 조합**: `check-profile-combo.py`가 `k3s/ACTIVE_PROFILE` × CNPG dev overlay를 검사한다. `ha × single`만 경고(통과), 나머지 5개 조합은 OK, 알 수 없는 값은 실패. `ci-policy-check`(모든 MR/push)와 `validate-cnpg.sh`에서 실행한다.
+
+### ops job 공통 규칙
+
+- rule: `Dev` + `web` + 자신의 `OPS_TASK`일 때만 manual, `allow_failure: false`. 그 외 never. `needs: []`.
+- `resource_group: saddallar-db-migration`: cnpg-deploy, database-migrate, 검증 job과 직렬화된다.
+- 스크립트는 `ops-common.sh`(context/namespace/current-context 이중 확인, `kube()` wrapper)를 공유한다. 변경 호출은 스크립트마다 하나뿐이고 모든 사전 점검 뒤에 온다(정적 계약 테스트): switchover는 `kubectl cnpg promote`, hibernation은 `annotate … cnpg.io/hibernation`.
+- 사후 확인은 `cnpg-runtime-wait.sh`(cnpg-deploy와 공유, live verifier 연속 3회 PASS, 실패 시 streak reset)를 쓴다. 실패하면 진단 번들을 남기고 멈춘다. 자동 원복은 없다.
+- 마지막 줄은 `RESULT:`이다. 보고서는 artifact `cnpg-verify-report/`.
+
+### 검증
+
+- 오프라인: `test-cnpg-ops.sh`(가짜 kubectl/플러그인/verifier, 51건: 거부 경로는 모두 변경 호출 0회, 성공 경로는 정확히 1회, 사후 실패 시 재시도·원복 없음), hibernation 경로(deploy/verifier/schema), `test-profile-combo.py`, 시나리오 테스트(작업별 생성 job, environment, schedule 거부). 새 테스트는 mutation 19건을 모두 잡는다(처음 놓친 3건은 테스트를 보강해 잡음).
+- GitLab: CI Lint valid, Lint dry-run(ref=Dev) 21 job과 `when`이 시뮬레이터와 일치.
+- **agent RBAC(커밋 2 검증 근거)**: runtime-dev agent ServiceAccount에서 `kubectl auth can-i`로 `patch clusters.postgresql.cnpg.io --subresource=status`, `list persistentvolumeclaims`, `get nodes`가 모두 `yes`임을 운영자가 확인했다(2026-09-25). 다른 필요 권한(get clusters, patch clusters, list pods)은 기존 cnpg-deploy가 이미 쓰고 있다.
+- 운영 절차: [HA 실험 runbook](runbooks/ha-experiment.md), [EC2 전체 중지/시작 runbook](runbooks/ec2-stop-start.md).
+
+### 후속 작업
+
+- **`RUNTIME_CONFIG_ONLY` 흡수 (D2)**: `OPS_TASK=backend-config`(+ `REDIS_CONFIG=true`)로 옮기고, 한 Phase 동안 `RUNTIME_CONFIG_ONLY=true`를 별칭으로 유지한다. 두 방식이 같은 job 집합을 만든다는 것을 시나리오 테스트로 강제한 뒤 별칭을 제거한다.
+- **k6 시나리오(로컬 실행) + 부하 runbook**: 실험 준비 때 별도 작업. 실행 위치(D6) 검토 결과를 반영한다.
+- **primary fault 주입 ops task**: 실험 준비 때 별도 작업(예: `OPS_CONFIRM=saddallar-db` 필수, before/after primary와 복구 시간 artifact, runbook 6.5 연계).
+- **access_as 설계 반영**: `dev/ops/database` 그룹용 Role(`clusters` get/patch, `clusters/status` patch, pods/pvc list, nodes get)을 [agent-access-as.md](design/agent-access-as.md) 표에 추가했다. 구현은 그 문서의 전환 순서를 따른다.
+- **CI 이미지 확인**: `test-cnpg-ops.sh`는 로컬 bash/GNU 환경에서만 실행했다. 첫 `cnpg-validate` 실행에서 CI 이미지(busybox 도구)로 통과하는지 확인한다.
+- schedule에서 도는 read-only task는 아직 등록하지 않았다(drift 검사 후보).

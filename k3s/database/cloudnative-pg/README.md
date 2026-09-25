@@ -128,6 +128,15 @@ Hard gate: Cluster `Ready` condition, `readyInstances`, `currentPrimary == targe
 
 이 `cnpg-deploy` 경로는 기존 `saddallar-db` Cluster만 update한다. Cluster가 없으면 거부하며 새 Cluster 생성은 하지 않는다. Cluster RBAC는 `get`/`patch`만 필수다.
 
+### 운영 ops task (Phase 6)
+
+Dev **Run pipeline**에서 `OPS_TASK`로만 생성된다(manual, DB resource group, environment `dev/ops/database`). 자동 원복은 없다.
+
+- `cnpg-switchover` (`OPS_TARGET_INSTANCE=saddallar-db-<n>`): 사전 점검(live verifier PASS, 대상이 Ready이고 fence되지 않은 replica, ha-sync면 quorum) → `kubectl cnpg promote`(1.30.1 고정) → 새 primary 확인 + 연속 3회 PASS. `scripts/ops-cnpg-switchover.sh`.
+- `cnpg-hibernate` / `cnpg-resume`: `cnpg.io/hibernation` annotation을 켜고 끈다(Pod 제거, PVC 유지). annotation은 Git 밖에 있으며, hibernation 중에는 `cnpg-deploy`·verifier·schema 검사가 `OPS_TASK=cnpg-resume`을 안내하며 실패한다. `scripts/ops-cnpg-hibernation.sh`.
+
+절차: [HA 실험 runbook](../../../docs/runbooks/ha-experiment.md), [EC2 전체 중지/시작 runbook](../../../docs/runbooks/ec2-stop-start.md).
+
 ## Operator upgrade baseline (Phase 0)
 
 Repository에는 CNPG Operator 설치 manifest/chart/values, 설치 스크립트, version pin 또는 Operator upgrade CI job이 없다. 따라서 **Operator installation is currently external/manual**이며 repository는 설치 source of truth나 현재 live version을 확정하지 않는다. 아래 Cluster manifest는 PostgreSQL operand인 `saddallar-db` 설정이지 Operator 설치 정의가 아니다. 기존 외부 설치 관리 경로를 먼저 찾아 같은 방식으로 Operator를 업그레이드해야 하며, 이번 변경에서 새 설치 방식을 만들지 않는다.
@@ -202,7 +211,7 @@ CloudNativePG 기본 upgrade 동작은 controller 변경 뒤 instance manager �
 
 ### Phase 4 — 실험
 
-1. 위 baseline 확인 이후 k6 부하, failover 및 SRE 실험을 시작한다.
+1. 위 baseline 확인 이후 [HA 실험 runbook](../../../docs/runbooks/ha-experiment.md)에 따라 실험한다(DEPLOY_FREEZE, switchover ops task, 기록 템플릿). k6 부하와 장애 주입 ops task는 후속 작업이다.
 
 ## HA → Single 축소
 

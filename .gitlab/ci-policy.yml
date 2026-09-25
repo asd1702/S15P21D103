@@ -27,6 +27,10 @@ ci-policy-check:
   script:
     # components.yml == CI YAML rules:changes lists == generated guard paths.
     - python3 k3s/runtime/scripts/ci_paths.py check
+    # App profile x Dev DB profile (Phase 6 D9): fails on unknown profiles,
+    # prints a WARNING line for ha x single.
+    - python3 k3s/runtime/scripts/check-profile-combo.py
+    - python3 k3s/runtime/scripts/test-profile-combo.py
     # Pipeline scenarios (change matrix) and CI contract tests.
     - python3 k3s/runtime/scripts/test-ci-pipeline-scenarios.py
     - python3 k3s/runtime/scripts/test-pre-live-ci-policy.py

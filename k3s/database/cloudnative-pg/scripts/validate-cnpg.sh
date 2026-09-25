@@ -45,6 +45,8 @@ PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-deploy-verify.sh"
 # mutating call, no automatic revert.
 PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-ops.sh"
 bash "${CNPG_DIR}/scripts/test-db-change-guard.sh"
+# The selected DB profile must fit k3s/ACTIVE_PROFILE (Phase 6 D9).
+python3 "${ROOT_DIR}/k3s/runtime/scripts/check-profile-combo.py" --root "${ROOT_DIR}"
 
 render() {
   local name="$1"
