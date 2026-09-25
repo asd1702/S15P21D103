@@ -20,6 +20,7 @@ mcp-test:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -40,6 +41,7 @@ mcp-test:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -80,6 +82,7 @@ mcp-build:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -139,6 +142,7 @@ mcp-deploy:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -154,6 +158,7 @@ mcp-deploy:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -168,6 +173,7 @@ mcp-deploy:
         - .gitlab/mcp-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE

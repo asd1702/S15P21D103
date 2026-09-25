@@ -11,6 +11,7 @@ k3s/backend/env/**/*
 k3s/backend/scripts/**/*
 k3s/runtime/scripts/deploy-backend-runtime.sh
 k3s/runtime/scripts/prune-runtime-generations.sh
+k3s/runtime/scripts/verify-app-rollout.sh
 k3s/runtime/overlays/**/*
 k3s/runtime/pruning/**/*
 k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -29,6 +30,7 @@ k3s/backend/env/**/*
 k3s/backend/scripts/**/*
 k3s/runtime/scripts/deploy-backend-runtime.sh
 k3s/runtime/scripts/prune-runtime-generations.sh
+k3s/runtime/scripts/verify-app-rollout.sh
 k3s/runtime/overlays/**/*
 k3s/runtime/pruning/**/*
 k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -61,6 +63,7 @@ k3s/agent-server/env/**/*
 .gitlab/agent-server.yml
 AI/contracts/**/*
 k3s/runtime/scripts/deploy-ai-runtime.sh
+k3s/runtime/scripts/verify-app-rollout.sh
 k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
 k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
 k3s/ACTIVE_PROFILE
@@ -73,6 +76,7 @@ k3s/mcp-server/env/**/*
 .gitlab/mcp-server.yml
 AI/contracts/**/*
 k3s/runtime/scripts/deploy-ai-runtime.sh
+k3s/runtime/scripts/verify-app-rollout.sh
 k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
 k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
 k3s/ACTIVE_PROFILE

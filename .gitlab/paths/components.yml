@@ -49,6 +49,7 @@ components:
       - AI/contracts/**/*
     ci-own:
       - k3s/runtime/scripts/deploy-ai-runtime.sh
+      - k3s/runtime/scripts/verify-app-rollout.sh
       - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
       - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
 
@@ -64,6 +65,7 @@ components:
       - k3s/backend/scripts/**/*
       - k3s/runtime/scripts/deploy-backend-runtime.sh
       - k3s/runtime/scripts/prune-runtime-generations.sh
+      - k3s/runtime/scripts/verify-app-rollout.sh
     uses: [runtime-shared, profile]
     # The rendered runtime overlay also carries the Redis resources.
     guard-extra:

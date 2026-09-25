@@ -20,6 +20,7 @@ agent-test:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -40,6 +41,7 @@ agent-test:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -80,6 +82,7 @@ agent-build:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -137,6 +140,7 @@ agent-deploy:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -152,6 +156,7 @@ agent-deploy:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE
@@ -166,6 +171,7 @@ agent-deploy:
         - .gitlab/agent-server.yml
         - AI/contracts/**/*
         - k3s/runtime/scripts/deploy-ai-runtime.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
         - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
         - k3s/ACTIVE_PROFILE

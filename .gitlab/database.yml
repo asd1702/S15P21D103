@@ -59,6 +59,7 @@ database-verify:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -89,6 +90,7 @@ database-verify:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
@@ -286,6 +288,7 @@ db-schema-check:
         - k3s/backend/scripts/**/*
         - k3s/runtime/scripts/deploy-backend-runtime.sh
         - k3s/runtime/scripts/prune-runtime-generations.sh
+        - k3s/runtime/scripts/verify-app-rollout.sh
         - k3s/runtime/overlays/**/*
         - k3s/runtime/pruning/**/*
         - k3s/runtime/scripts/materialize-runtime-inputs.sh
