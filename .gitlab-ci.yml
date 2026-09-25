@@ -1,7 +1,10 @@
 # Which pipelines exist at all. Job rules then decide what runs inside them.
 #
 # - MR into Dev: validation only (no build/migrate/deploy job matches it).
-# - Dev push: the only pipeline that builds, migrates and deploys.
+# - Dev push: the only pipeline that builds, migrates and deploys. Deploy
+#   policy is fixed per job (Phase 7): backend/agent/mcp deploy automatically
+#   (manual while the project variable DEPLOY_FREEZE is "true"); redis, cnpg,
+#   kafka and database-migrate are always manual.
 # - web/schedule on Dev: operator flows only, selected by an explicit
 #   variable (OPS_TASK, OPS_TARGET, RUNTIME_CONFIG_ONLY); changes-based rules
 #   never match them. Exactly one flow per pipeline.
@@ -45,8 +48,3 @@ include:
   - local: '.gitlab/kafka.yml'
   - local: '.gitlab/agent-server.yml'
   - local: '.gitlab/mcp-server.yml'
-
-variables:
-  # Fail closed for the first Dev runtime release. Set this explicitly to
-  # "auto" only after the manual deployment path has been verified.
-  RUNTIME_DEPLOY_MODE: "manual"

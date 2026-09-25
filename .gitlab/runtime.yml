@@ -9,39 +9,7 @@
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
-      changes:
-        - BE/**/*
-        - k3s/backend/base/**/*
-        - k3s/backend/overlays/**/*
-        - k3s/backend/env/**/*
-        - .gitlab/backend.yml
-        - k3s/backend/scripts/**/*
-        - k3s/runtime/scripts/deploy-backend-runtime.sh
-        - k3s/runtime/scripts/prune-runtime-generations.sh
-        - k3s/runtime/scripts/verify-app-rollout.sh
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/pruning/**/*
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/ACTIVE_PROFILE
-        - k3s/redis/base/**/*
-        - k3s/redis/env/**/*
-        - .gitlab/runtime.yml
-        - k3s/redis/scripts/**/*
-        - k3s/runtime/scripts/deploy-redis-runtime.sh
-        - .gitlab-ci.yml
-        - .gitlab/common.yml
-        - .gitlab/ci-policy.yml
-        - .gitlab/ops.yml
-        - .gitlab/paths/**/*
-        - k3s/runtime/gitlab/**/*
-        - k3s/runtime/scripts/require-latest-desired-state.sh
-      when: on_success
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - BE/**/*
         - k3s/backend/base/**/*
@@ -87,9 +55,7 @@
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true" && $REDIS_CONFIG_ONLY == "true"'
       when: on_success
 
-    # DEPLOY_FREEZE=true (project CI variable): an auto deploy falls back to
-    # manual. Must precede the auto rule; ops and manual deploys stay possible.
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $DEPLOY_FREEZE == "true"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - k3s/redis/base/**/*
         - k3s/redis/env/**/*
@@ -106,42 +72,9 @@
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
-      changes:
-        - k3s/redis/base/**/*
-        - k3s/redis/env/**/*
-        - .gitlab/runtime.yml
-        - k3s/redis/scripts/**/*
-        - k3s/runtime/scripts/deploy-redis-runtime.sh
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/pruning/**/*
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/ACTIVE_PROFILE
-      when: on_success
-
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
-      changes:
-        - k3s/redis/base/**/*
-        - k3s/redis/env/**/*
-        - .gitlab/runtime.yml
-        - k3s/redis/scripts/**/*
-        - k3s/runtime/scripts/deploy-redis-runtime.sh
-        - k3s/runtime/overlays/**/*
-        - k3s/runtime/pruning/**/*
-        - k3s/runtime/scripts/materialize-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-runtime-inputs.sh
-        - k3s/runtime/scripts/validate-runtime-inputs.sh
-        - k3s/runtime/scripts/sync-runtime-config.sh
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: false
-
-# runtime-validate is pure validation and may run automatically in either
-# deployment mode. It reads protected runtime secret File Variables, so it runs
-# only in Dev push and config-only web pipelines, never in MR pipelines.
+# runtime-validate is pure validation and runs automatically. It reads
+# protected runtime secret File Variables, so it runs only in Dev push and
+# config-only web pipelines, never in MR pipelines.
 runtime-validate:
   stage: test
 

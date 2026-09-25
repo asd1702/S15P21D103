@@ -47,23 +47,26 @@ docs="$(commit README.md docs/x.md)"; publish
 expect "newer unrelated commit does not block" 0 backend-deploy "${base}"
 
 be="$(commit BE/src/deep/nested/Service.java)"; publish
-expect "newer image source change blocks backend-deploy" 1 backend-deploy "${base}"
+expect "newer image source change blocks backend-deploy" 3 backend-deploy "${base}"
 grep -q "BE/src/deep/nested/Service.java" "${WORK}/out" || { echo "FAIL changed path is reported" >&2; failures=$((failures + 1)); }
+# Superseded (exit 3, allowed as a warning on automatic deploys) is only ever
+# reported with this marker; uncertain outcomes below keep exit 1.
+grep -q "SUPERSEDED - run backend-deploy from the newest Dev pipeline" "${WORK}/out" || { echo "FAIL superseded marker" >&2; failures=$((failures + 1)); }
 expect "same change does not block kafka-deploy" 0 kafka-deploy "${base}"
 expect "config-only ignores image sources" 0 backend-config-deploy "${base}"
 
 contracts="$(commit AI/contracts/schema.json)"; publish
-expect "shared AI contract change blocks agent-deploy" 1 agent-deploy "${be}"
-expect "shared AI contract change blocks mcp-deploy" 1 mcp-deploy "${be}"
+expect "shared AI contract change blocks agent-deploy" 3 agent-deploy "${be}"
+expect "shared AI contract change blocks mcp-deploy" 3 mcp-deploy "${be}"
 
 kafka="$(commit k3s/infra/kafka/workload/b.yaml)"; publish
-expect "kafka manifest change blocks an older kafka-deploy (ec4dc886 case)" 1 kafka-deploy "${contracts}"
+expect "kafka manifest change blocks an older kafka-deploy (ec4dc886 case)" 3 kafka-deploy "${contracts}"
 expect "latest pipeline passes" 0 kafka-deploy "${kafka}"
 
 ci="$(commit .gitlab-ci.yml .gitlab/common.yml)"; publish
 expect "shared CI files do not block (ci-shared is not desired state)" 0 cnpg-deploy "${kafka}"
 cnpg_ci="$(commit .gitlab/cnpg.yml)"; publish
-expect "the job's own CI definition (ci-own) blocks" 1 cnpg-deploy "${ci}"
+expect "the job's own CI definition (ci-own) blocks" 3 cnpg-deploy "${ci}"
 readme="$(commit k3s/database/cloudnative-pg/README.md)"; publish
 expect "component README does not block" 0 cnpg-deploy "${cnpg_ci}"
 

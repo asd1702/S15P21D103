@@ -9,7 +9,8 @@
 # (.gitlab/paths/desired-state-paths.txt, generated from components.yml by
 # ci_paths.py) between CI_COMMIT_SHA and the
 # current tip of Dev and fails if any of them changed since. It reads Git only
-# and runs before any Kubernetes call. Every uncertainty fails closed.
+# and runs before any Kubernetes call. Every uncertainty fails closed (exit 1);
+# a certain "superseded by a newer commit" exits 3 (Phase 7).
 set +xv
 set -euo pipefail
 
@@ -18,6 +19,7 @@ ROOT_DIR="${CI_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pw
 # Paths come from this script's own checkout (the same commit as CI_COMMIT_SHA).
 PATHS_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/.gitlab/paths/desired-state-paths.txt"
 DEPLOY_BRANCH="Dev"
+SUPERSEDED_EXIT_CODE=3
 TIP_REF="refs/desired-state-guard/${DEPLOY_BRANCH}"
 
 fail() {
@@ -64,6 +66,9 @@ CHANGED="$(git diff --name-only "${CI_COMMIT_SHA}" "${TIP_SHA}" -- "${PATHSPECS[
 if [[ -n "${CHANGED}" ]]; then
   echo "Latest desired-state guard: ${JOB_NAME} is outdated. ${DEPLOY_BRANCH} tip ${TIP_SHA} changed its desired state since ${CI_COMMIT_SHA}:" >&2
   sed -n '1,20s/^/  /p' <<< "${CHANGED}" >&2
-  fail "run ${JOB_NAME} from the newest ${DEPLOY_BRANCH} pipeline instead. Nothing was changed."
+  echo "Latest desired-state guard: SUPERSEDED - run ${JOB_NAME} from the newest ${DEPLOY_BRANCH} pipeline instead. Nothing was changed." >&2
+  # Exit 3 is reserved for "superseded" (the only certain, harmless outcome);
+  # automatic deploys allow it as a warning. Every uncertainty stays exit 1.
+  exit "${SUPERSEDED_EXIT_CODE}"
 fi
 echo "Latest desired-state guard: ${JOB_NAME} desired state at ${CI_COMMIT_SHA} equals ${DEPLOY_BRANCH} tip ${TIP_SHA}."

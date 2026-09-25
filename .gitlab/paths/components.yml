@@ -12,6 +12,8 @@
 #   build    = src + state + ci-own   (image tag is CI_COMMIT_SHA, so a
 #                                      state-only change must rebuild too)
 #   deploy   = src + state + ci-own   (ci-shared never exposes mutations)
+#   notice   = `only` (a subset of the component's deploy paths); Dev push
+#              warning jobs, never reconciled
 # `uses` adds another component's src/state/ci-own. `validate-uses` adds other
 # components' deploy paths to validation only (database-verify checks Backend
 # entities against the migrated schema). `validate-extra` / `guard-extra`
@@ -166,6 +168,8 @@ jobs:
   database-verify:       {components: [flyway], class: validate}
   flyway-build:          {components: [flyway], class: build}
   database-migrate:      {components: [flyway], class: deploy, guard: true}
+  # Warning when this push changes migrations (manual migrate gates the auto deploys).
+  migration-pending-notice: {components: [flyway], class: notice, only: [database/migrations/**/*]}
   # Read-only live schema version gate for the deploys that read the app schema.
   db-schema-check:       {components: [backend, mcp-server], class: deploy, read-only: true}
   cnpg-validate:         {components: [cnpg], class: validate}

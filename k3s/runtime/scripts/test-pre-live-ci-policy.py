@@ -111,6 +111,23 @@ def check_cnpg_runtime_verification(database):
     assert guard["script"] == ['bash "$CI_PROJECT_DIR/k3s/database/cloudnative-pg/scripts/db-change-guard.sh"']
 
 
+PUSH = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+
+
+def assert_auto_deploy(job):
+    """Phase 7 auto deploy: [freeze -> manual, then auto] on Dev push, same changes."""
+    push = [r for r in job["rules"] if '$CI_PIPELINE_SOURCE == "push"' in r["if"]]
+    assert len(push) == 2, push
+    freeze, auto = push
+    assert freeze["if"] == PUSH + ' && $DEPLOY_FREEZE == "true"'
+    assert_rule(freeze, when="manual", allow_failure=False)
+    assert auto["if"] == PUSH and auto.get("when") == "on_success"
+    # No rule-level allow_failure: the job-level superseded exit code applies.
+    assert "allow_failure" not in auto
+    assert freeze["changes"] == auto["changes"]
+    assert job["allow_failure"] == {"exit_codes": [3]}
+
+
 def main():
     root_ci = yaml.safe_load((ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     runtime = load_yaml("runtime.yml")
@@ -120,7 +137,12 @@ def main():
     mcp = load_yaml("mcp-server.yml")
     kafka = load_yaml("kafka.yml")
 
-    assert root_ci["variables"]["RUNTIME_DEPLOY_MODE"] == "manual"
+    # Phase 7: the deploy policy is fixed per job; the global mode is gone.
+    assert "RUNTIME_DEPLOY_MODE" not in (root_ci.get("variables") or {})
+    for ci_file in sorted(CI_DIR.glob("*.yml")) + [ROOT / ".gitlab-ci.yml"]:
+        assert "RUNTIME_DEPLOY_MODE" not in ci_file.read_text(encoding="utf-8"), ci_file.name
+    for script in sorted((ROOT / "k3s").rglob("*.sh")):
+        assert "RUNTIME_DEPLOY_MODE" not in script.read_text(encoding="utf-8"), script
 
     # Phase 3: validate = src/state/ci-own + bootstrap + ci-shared; deploy excludes
     # ci-shared and the operator-applied bootstrap.
@@ -196,8 +218,9 @@ def main():
     assert "gitlab-cd-default" not in deploy_script
 
     validate_rules = runtime[".runtime-config-rules"]
-    validate_manual = rule_with(validate_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
-    assert_rule(validate_manual, when="on_success")
+    validate_push = [r for r in validate_rules["rules"] if '$CI_PIPELINE_SOURCE == "push"' in r["if"]]
+    assert len(validate_push) == 1 and validate_push[0]["if"] == PUSH
+    assert_rule(validate_push[0], when="on_success")
 
     # The unused .runtime-deploy-rules template was removed (Phase 1); the
     # config-only flow is asserted on the jobs that implement it.
@@ -218,11 +241,9 @@ def main():
     assert 'REDIS_CONFIG_ONLY == "true"' in redis_config_only_rule["if"]
     first_redis_push = next(i for i, r in enumerate(redis_deploy_rules["rules"]) if '$CI_PIPELINE_SOURCE == "push"' in r["if"])
     assert redis_deploy_rules["rules"].index(redis_config_only_rule) < first_redis_push
-    # DEPLOY_FREEZE rule precedes the auto rule (Phase 6).
-    redis_freeze = rule_with(redis_deploy_rules, 'DEPLOY_FREEZE == "true"')
-    assert_rule(redis_freeze, when="manual", allow_failure=False)
-    assert redis_deploy_rules["rules"].index(redis_freeze) < redis_deploy_rules["rules"].index(
-        rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"'))
+    # Phase 7: Redis is always manual on Dev push (no auto rule, no freeze rule).
+    redis_push = [r for r in redis_deploy_rules["rules"] if '$CI_PIPELINE_SOURCE == "push"' in r["if"]]
+    assert len(redis_push) == 1 and redis_push[0]["if"] == PUSH, redis_push
     redis_paths = {
         "k3s/redis/base/**/*",
         "k3s/redis/env/**/*",
@@ -237,10 +258,7 @@ def main():
         "k3s/runtime/scripts/sync-runtime-config.sh",
         "k3s/ACTIVE_PROFILE",
     }
-    redis_auto = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"')
-    assert_rule(redis_auto, when="on_success")
-    assert set(redis_auto["changes"]) == redis_paths
-    redis_manual = rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "manual"')
+    redis_manual = redis_push[0]
     assert_rule(redis_manual, when="manual", allow_failure=False)
     assert set(redis_manual["changes"]) == redis_paths
     assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab-ci.yml", ".gitlab/common.yml"} & redis_paths
@@ -251,12 +269,7 @@ def main():
     assert redis["needs"] == ["runtime-validate"]
 
     backend_deploy = backend["backend-deploy"]
-    backend_manual = rule_with(backend_deploy, 'RUNTIME_DEPLOY_MODE == "manual"')
-    assert_rule(backend_manual, when="manual", allow_failure=False)
-    assert_rule(
-        rule_with(backend_deploy, 'RUNTIME_DEPLOY_MODE == "auto"'),
-        when="on_success",
-    )
+    assert_auto_deploy(backend_deploy)
     assert backend_deploy["resource_group"] == "runtime-deploy"
     backend_deploy_needs = {need if isinstance(need, str) else str(need) for need in backend_deploy["needs"]}
     assert backend_deploy_needs >= {
@@ -273,19 +286,10 @@ def main():
     assert config_deploy["needs"] == ["runtime-validate"]
     assert_rule(rule_with(config_deploy, "RUNTIME_CONFIG_ONLY"), when="on_success")
 
-    # Every non-DB workload mutator shares the runtime lock and is explicitly
-    # manual in manual mode.
+    # Agent/MCP share the runtime lock and deploy automatically like Backend.
     for job in (agent["agent-deploy"], mcp["mcp-deploy"]):
         assert job["resource_group"] == "runtime-deploy"
-        assert_rule(
-            rule_with(job, 'RUNTIME_DEPLOY_MODE == "manual"'),
-            when="manual",
-            allow_failure=False,
-        )
-        assert_rule(
-            rule_with(job, 'RUNTIME_DEPLOY_MODE == "auto"'),
-            when="on_success",
-        )
+        assert_auto_deploy(job)
 
     # Test/build remain automatic on Dev push. Tests also validate MRs into
     # Dev; builds never run in MR pipelines. Neither matches a web pipeline,
@@ -306,15 +310,11 @@ def main():
 
     db_migrate = database["database-migrate"]
     assert db_migrate["resource_group"] == "saddallar-db-migration"
-    assert_rule(
-        rule_with(db_migrate, 'RUNTIME_DEPLOY_MODE == "manual"'),
-        when="manual",
-        allow_failure=False,
-    )
-    assert_rule(
-        rule_with(db_migrate, 'RUNTIME_DEPLOY_MODE == "auto"'),
-        when="on_success",
-    )
+    # Phase 7: always manual on Dev push; no auto or freeze rule.
+    migrate_push = [r for r in db_migrate["rules"] if '$CI_PIPELINE_SOURCE == "push"' in r["if"]]
+    assert len(migrate_push) == 1 and migrate_push[0]["if"] == PUSH, migrate_push
+    assert_rule(migrate_push[0], when="manual", allow_failure=False)
+    assert "allow_failure" not in db_migrate or db_migrate["allow_failure"] is False
 
     check_cnpg_runtime_verification(database)
 

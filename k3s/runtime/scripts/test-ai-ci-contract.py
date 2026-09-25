@@ -15,8 +15,11 @@ CLEANER = ROOT / "k3s" / "runtime" / "scripts" / "cleanup-ai-runtime-inputs.sh"
 DEPLOYER = ROOT / "k3s" / "runtime" / "scripts" / "deploy-ai-runtime.sh"
 
 
-def manual_rule(job: dict) -> dict:
-    return next(rule for rule in job["rules"] if 'RUNTIME_DEPLOY_MODE == "manual"' in rule.get("if", ""))
+PUSH = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+
+
+def push_rules(job: dict) -> list:
+    return [rule for rule in job["rules"] if rule.get("if", "").startswith(PUSH)]
 
 
 def main() -> None:
@@ -33,8 +36,13 @@ def main() -> None:
     ):
         assert ".runtime-bash-deploy" in job["extends"]
         assert job["resource_group"] == "runtime-deploy"
-        assert manual_rule(job)["when"] == "manual"
-        assert manual_rule(job)["allow_failure"] is False
+        # Phase 7: Dev push deploys automatically unless DEPLOY_FREEZE is on.
+        freeze, auto = push_rules(job)
+        assert freeze["if"] == PUSH + ' && $DEPLOY_FREEZE == "true"'
+        assert (freeze["when"], freeze["allow_failure"]) == ("manual", False)
+        assert auto["if"] == PUSH and auto["when"] == "on_success" and "allow_failure" not in auto
+        assert freeze["changes"] == auto["changes"]
+        assert job["allow_failure"] == {"exit_codes": [3]}
         script = "\n".join(job["script"])
         assert "deploy-ai-runtime.sh" in script
         assert service in script
@@ -56,7 +64,7 @@ def main() -> None:
         "kustomize build",
         "--dry-run=client",
         "kubectl apply",
-        'for deployment_name in "${DEPLOYMENT_NAMES[@]}"',
+        'for index in "${!DEPLOYMENT_NAMES[@]}"',
         "rollout status",
         "ConfigMap reference is not hashed",
         "Secret reference is not hashed",

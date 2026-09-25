@@ -117,6 +117,14 @@ mcp-deploy:
 
   resource_group: runtime-deploy
 
+  # Automatic deploy (Phase 7): exit 3 = superseded by a newer Dev commit
+  # (require-latest-desired-state.sh) -> warning, nothing was deployed. Every
+  # other failure fails the pipeline. Manual rules set allow_failure: false,
+  # which clears these exit codes (GitLab seed/build.rb), so a superseded
+  # manual click still fails visibly.
+  allow_failure:
+    exit_codes: [3]
+
   # Deployment record + "Prevent outdated deployment jobs" scope.
   environment:
     name: dev/mcp-server
@@ -149,7 +157,7 @@ mcp-deploy:
       when: manual
       allow_failure: false
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "auto"'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
       changes:
         - AI/mcp-server/**/*
         - k3s/mcp-server/base/**/*
@@ -164,33 +172,8 @@ mcp-deploy:
         - k3s/ACTIVE_PROFILE
       when: on_success
 
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push" && $RUNTIME_DEPLOY_MODE == "manual"'
-      changes:
-        - AI/mcp-server/**/*
-        - k3s/mcp-server/base/**/*
-        - k3s/mcp-server/overlays/**/*
-        - k3s/mcp-server/env/**/*
-        - .gitlab/mcp-server.yml
-        - AI/contracts/**/*
-        - k3s/runtime/scripts/deploy-ai-runtime.sh
-        - k3s/runtime/scripts/verify-app-rollout.sh
-        - k3s/runtime/scripts/materialize-ai-runtime-inputs.sh
-        - k3s/runtime/scripts/cleanup-ai-runtime-inputs.sh
-        - k3s/ACTIVE_PROFILE
-      when: manual
-      allow_failure: false
-
   script:
     # Refuse to deploy from an outdated pipeline (fails closed; Git only).
     - bash "$CI_PROJECT_DIR/k3s/runtime/scripts/require-latest-desired-state.sh" mcp-deploy
-    - |
-      case "$RUNTIME_DEPLOY_MODE" in
-        manual|auto)
-          ;;
-        *)
-          echo "Invalid RUNTIME_DEPLOY_MODE: $RUNTIME_DEPLOY_MODE" >&2
-          exit 1
-          ;;
-      esac
     - chmod +x k3s/runtime/scripts/deploy-ai-runtime.sh
     - SERVICE_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${CI_COMMIT_SHA}" ./k3s/runtime/scripts/deploy-ai-runtime.sh mcp-server

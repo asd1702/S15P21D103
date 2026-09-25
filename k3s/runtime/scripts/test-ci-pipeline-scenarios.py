@@ -92,7 +92,11 @@ AGENT_FILE = "AI/agent-server/app/main.py"
 MCP_FILE = "AI/mcp-server/app/main.py"
 BACKEND_JOBS = {"backend-test", "database-verify", "runtime-validate", "backend-build", "db-schema-check",
                 "backend-deploy"}
-FLYWAY_JOBS = {"database-verify", "db-change-guard", "flyway-build", "database-migrate"}
+# Every FLYWAY_JOBS scenario changes a migration file, so the notice appears.
+FLYWAY_JOBS = {"database-verify", "db-change-guard", "flyway-build", "database-migrate", "migration-pending-notice"}
+# Phase 7 deploy policy: exactly these deploy automatically on Dev push
+# (manual while DEPLOY_FREEZE=true); every other mutation is manual.
+AUTO_DEPLOYS = {"backend-deploy", "agent-deploy", "mcp-deploy"}
 CHANGE_MATRIX = {
     "Backend only": ([BACKEND_FILE], BACKEND_JOBS),
     "CNPG manifest only": ([CNPG_FILE], {"cnpg-validate", "db-change-guard", "cnpg-deploy"}),
@@ -198,13 +202,14 @@ def check_requested_scenarios():
         assert created == expected | {"ci-policy-check"}, (label, created ^ (expected | {"ci-policy-check"}))
         mr_created = set(run(mr(*files)) or {})
         assert mr_created == {job for job in expected if stage_of(CONFIG, job) == "test"
-                              and job not in {"runtime-validate", "db-change-guard"}} | {"ci-policy-check"}, (
+                              and job not in {"runtime-validate", "db-change-guard",
+                                              "migration-pending-notice"}} | {"ci-policy-check"}, (
             label, mr_created)
     # The original incident: a CNPG-only change exposes no other mutation.
     mutations = {j for j in run(push(CNPG_FILE)) if stage_of(CONFIG, j) in {"migrate", "deploy"}}
     assert mutations == {"cnpg-deploy"}, mutations
-    # Mutations stay manual.
-    assert run(push(BACKEND_FILE))["backend-deploy"] == "manual"
+    # Phase 7: app deploys are automatic, stateful ones manual.
+    assert run(push(BACKEND_FILE))["backend-deploy"] == "on_success"
     assert run(push(CNPG_FILE))["cnpg-deploy"] == "manual"
     # A documentation-only MR still gets a pipeline (ci-policy-check only), so
     # "Pipelines must succeed" never blocks it for lack of a pipeline.
@@ -349,16 +354,67 @@ def check_ops_flows():
         assert installs == (job == "cnpg-switchover"), job
 
 
-def check_deploy_freeze():
-    auto = {"RUNTIME_DEPLOY_MODE": "auto"}
-    frozen = {"RUNTIME_DEPLOY_MODE": "auto", "DEPLOY_FREEZE": "true"}
+def check_deploy_policy():
+    """Phase 7 requested scenarios: fixed per-job policy, no global mode."""
+    frozen = {"DEPLOY_FREEZE": "true"}
+    # Backend / Agent / MCP only: the deploy is automatic.
     for files, deploy in (([BACKEND_FILE], "backend-deploy"), ([AGENT_FILE], "agent-deploy"),
-                          ([MCP_FILE], "mcp-deploy"), ([REDIS_FILE], "redis-deploy"),
-                          ([MIGRATION], "database-migrate")):
-        assert run(scenario("push", branch="Dev", variables=auto, changed_files=files))[deploy] == "on_success"
+                          ([MCP_FILE], "mcp-deploy")):
+        created = run(push(*files))
+        assert created[deploy] == "on_success", (deploy, created)
+        assert {j for j, w in created.items() if w == "manual"} == set(), (deploy, created)
+        # DEPLOY_FREEZE=true: the same deploy waits for a click, with the notice.
         created = run(scenario("push", branch="Dev", variables=frozen, changed_files=files))
-        assert created[deploy] == "manual", (deploy, created)
-        assert created["freeze-notice"] == "on_success"
+        assert created[deploy] == "manual" and created["freeze-notice"] == "on_success", (deploy, created)
+    # Freeze with all three at once: all three manual.
+    created = run(scenario("push", branch="Dev", variables=frozen, changed_files=[BACKEND_FILE, AGENT_FILE, MCP_FILE]))
+    assert {job: created[job] for job in AUTO_DEPLOYS} == dict.fromkeys(AUTO_DEPLOYS, "manual"), created
+    # Backend + Flyway: migrate is manual; backend-deploy is automatic but after it.
+    created = run(push(BACKEND_FILE, MIGRATION))
+    assert created["database-migrate"] == "manual" and created["backend-deploy"] == "on_success", created
+    assert depends_on(created, "backend-deploy", "database-migrate")
+    assert created["migration-pending-notice"] == "on_success"
+    assert "migration-pending-notice" not in run(push(BACKEND_FILE))
+    assert not any("migration-pending-notice" in str(job.get("needs")) for job in jobs(CONFIG).values())
+    # CNPG / Kafka / Redis / Flyway only: still manual, also under a freeze.
+    for files, deploy in (([CNPG_FILE], "cnpg-deploy"), ([KAFKA_FILE], "kafka-deploy"),
+                          ([REDIS_FILE], "redis-deploy"), ([MIGRATION], "database-migrate")):
+        assert run(push(*files))[deploy] == "manual", deploy
+        assert run(scenario("push", branch="Dev", variables=frozen, changed_files=files))[deploy] == "manual", deploy
+    # MR: no deploy at all.
+    for files in ([BACKEND_FILE], [AGENT_FILE], [MCP_FILE], [BACKEND_FILE, MIGRATION], [CNPG_FILE, KAFKA_FILE, REDIS_FILE]):
+        assert not {j for j in run(mr(*files)) or {} if stage_of(CONFIG, j) in MUTATION_STAGES}, files
+    # A stale RUNTIME_DEPLOY_MODE project variable no longer changes anything.
+    for value in ("manual", "auto"):
+        assert run(scenario("push", branch="Dev", variables={"RUNTIME_DEPLOY_MODE": value},
+                            changed_files=[BACKEND_FILE, MIGRATION, REDIS_FILE])) == run(
+            push(BACKEND_FILE, MIGRATION, REDIS_FILE)), value
+    # Contract: across every push rule, exactly AUTO_DEPLOYS can be automatic.
+    automatic = set()
+    for name, job in jobs(CONFIG).items():
+        if stage_of(CONFIG, name) not in {"migrate", "deploy"} or name in READ_ONLY_IN_DEPLOY_STAGE:
+            continue
+        for index, rule in enumerate(job.get("rules", [])):
+            if '$CI_PIPELINE_SOURCE == "push"' in rule.get("if", "") and rule.get("when", "on_success") != "manual":
+                automatic.add(name)
+                freeze = [r for r in job["rules"][:index] if 'DEPLOY_FREEZE == "true"' in r.get("if", "")]
+                assert len(freeze) == 1 and freeze[0]["when"] == "manual", (name, freeze)
+                assert freeze[0]["changes"] == rule["changes"], name
+    assert automatic == AUTO_DEPLOYS, automatic
+    # Superseded (guard exit 3) is a warning only where the deploy is automatic.
+    for name, job in jobs(CONFIG).items():
+        if name in AUTO_DEPLOYS:
+            assert job["allow_failure"] == {"exit_codes": [3]}, name
+            for rule in job["rules"]:
+                if rule.get("when") == "manual":
+                    assert rule.get("allow_failure") is False, (name, rule)  # clears exit codes
+                else:
+                    assert "allow_failure" not in rule, (name, rule)
+        elif stage_of(CONFIG, name) in {"migrate", "deploy"}:
+            assert job.get("allow_failure") in (None, False), (name, job.get("allow_failure"))
+
+
+def check_deploy_freeze():
     # Always-manual deploys stay manual either way; no freeze notice without a freeze.
     assert run(push(CNPG_FILE))["cnpg-deploy"] == "manual"
     assert "freeze-notice" not in run(push(BACKEND_FILE))
@@ -368,14 +424,10 @@ def check_deploy_freeze():
     notice = jobs(CONFIG)["freeze-notice"]
     assert notice["rules"][0] == {"if": '$DEPLOY_FREEZE == "true"', "allow_failure": True}
     assert not any("freeze-notice" in str(job.get("needs")) for job in jobs(CONFIG).values())
-    # Every auto rule is preceded by a DEPLOY_FREEZE rule with the same changes.
-    for name, job in jobs(CONFIG).items():
-        rules = job.get("rules", [])
-        for index, rule in enumerate(rules):
-            if 'RUNTIME_DEPLOY_MODE == "auto"' in rule.get("if", "") and stage_of(CONFIG, name) != "test":
-                freeze = [r for r in rules[:index] if 'DEPLOY_FREEZE == "true"' in r.get("if", "")]
-                assert len(freeze) == 1 and freeze[0]["when"] == "manual", (name, freeze)
-                assert freeze[0]["changes"] == rule["changes"], name
+    # Freeze rules exist only where they matter (the automatic deploys).
+    frozen_jobs = {name for name, job in jobs(CONFIG).items()
+                   if any('DEPLOY_FREEZE == "true"' in r.get("if", "") for r in job.get("rules", []))}
+    assert frozen_jobs == AUTO_DEPLOYS | {"freeze-notice"}, frozen_jobs
 
 
 def check_script_items_are_strings():
@@ -449,10 +501,10 @@ def check_invariants_for_every_path():
         assert "runtime-validate" not in mr_jobs, path
         # Push pipelines: every job's needs are satisfiable (simulate raises otherwise).
         push_jobs = run(push(path)) or {}
-        # Mutations stay manual in manual mode.
+        # Only the three app deploys are automatic; every other mutation is manual.
         for job, when in push_jobs.items():
             if stage_of(CONFIG, job) in {"migrate", "deploy"} and job not in READ_ONLY_IN_DEPLOY_STAGE:
-                assert when == "manual", (path, job, when)
+                assert when == ("on_success" if job in AUTO_DEPLOYS else "manual"), (path, job, when)
     # Everything at once (the Lint dry-run equivalent) is also consistent.
     everything = run(push(*files))
     assert "cnpg-verify" not in everything and "backend-config-deploy" not in everything
@@ -563,6 +615,7 @@ def main():
     check_ci_shared_never_mutates()
     check_flyway_separation()
     check_ops_flows()
+    check_deploy_policy()
     check_deploy_freeze()
     check_script_items_are_strings()
     check_ci_policy_check()
