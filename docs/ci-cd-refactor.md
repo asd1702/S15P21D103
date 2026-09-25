@@ -421,6 +421,14 @@ Dev 브랜치 **Run pipeline**에서만 생긴다. push/MR pipeline에는 ops jo
 
   스크립트는 `k3s/runtime/gitlab/resource-group-policy.env`의 값으로 맞추고 다시 읽어 확인한다. token과 응답 본문은 출력하지 않는다. token은 shell history에 남지 않게 입력한다.
 
+### merge 후 수정: 첫 backend-deploy 실패 (7d01f90c)
+
+- 증상: `App rollout verification: python3 is required.`, exit 1. 원인: `verify-app-rollout.sh`가 python3를 쓰는데, `.runtime-bash-deploy`(image `line/kubectl-kustomize`, Alpine + BusyBox)는 `bash git`만 설치했다. 로컬과 ci-policy-check에는 python3가 있어 테스트가 잡지 못했다.
+- cluster 변경 없음: 실패 지점은 apply 직전의 `--preflight`다. 그 전에는 guard(git), 입력 materialize(로컬 파일), `kubectl apply --dry-run=client`, `get deployment redis`/`get secret`만 실행됐다.
+- 수정: `.runtime-bash-deploy`가 `bash git python3`를 설치하고 셋 다 `command -v`로 확인한다(backend-, backend-config-, agent-, mcp-deploy).
+- 재발 방지: `test-ci-tool-dependencies.py`(ci-policy-check). job의 script와 before_script, 그리고 거기서 부르는 저장소 스크립트를 재귀로 따라가며 명령 위치의 도구와 python `yaml` import를 모은다. 이를 image 목록(`ci_tool_deps.IMAGE_TOOLS`, `--probe`로 docker 재확인)과 `apk add`로 설치되는 것에 대조한다. 이번 설정(`bash git`만)을 음성 케이스로 포함한다.
+- 실제 image 검증: `line/kubectl-kustomize:1.36.1-5.8.1`에서 옛 before_script는 같은 메시지로 실패했고, 새 before_script로는 `verify-app-rollout.sh` 동작 테스트 23건이 통과했다.
+
 ### 후속 작업
 
 - **MCP 계약 호출(E2)**: `tools/list`를 exec 없는 일회성 Job(streamable-http initialize → tools/list, 이미지 digest 고정)으로 확인하는 방식. 지금은 `/health`와 실제 이미지 SHA만 본다.
