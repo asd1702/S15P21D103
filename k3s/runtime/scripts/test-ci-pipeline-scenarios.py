@@ -41,7 +41,18 @@ EXPECTED_ENVIRONMENTS = {
     "mcp-deploy": "dev/mcp-server",
     "kafka-deploy": "ci-infra/kafka",
 }
-READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify", "db-schema-check"}
+READ_ONLY_IN_DEPLOY_STAGE = {"cnpg-verify", "db-schema-check", "schema-verify"}
+OPS_TASK_JOBS = {"cnpg-verify": "cnpg-verify", "schema-verify": "schema-verify"}
+RECONCILE = {
+    "backend": ({"backend-test", "database-verify", "runtime-validate", "backend-build", "db-schema-check"},
+                "backend-deploy"),
+    "redis": ({"runtime-validate"}, "redis-deploy"),
+    "agent-server": ({"agent-test", "agent-build"}, "agent-deploy"),
+    "mcp-server": ({"mcp-test", "mcp-build", "db-schema-check"}, "mcp-deploy"),
+    "flyway": ({"database-verify", "flyway-build"}, "database-migrate"),
+    "cnpg": ({"cnpg-validate"}, "cnpg-deploy"),
+    "kafka": ({"kafka-validate"}, "kafka-deploy"),
+}
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUARD_PATHS_FILE = REPO_ROOT / ".gitlab" / "paths" / "desired-state-paths.txt"
 COMPONENTS = __import__("yaml").safe_load((REPO_ROOT / ".gitlab" / "paths" / "components.yml").read_text())
@@ -259,6 +270,80 @@ def check_flyway_separation():
     assert "db-schema-check" in created and not depends_on(created, "backend-deploy", "database-migrate")
 
 
+def check_ops_flows():
+    # OPS_TARGET=<component>: reconcile exactly that component to HEAD; the
+    # deploy is the only manual job, validation/build run automatically.
+    for target, (automatic, deploy) in RECONCILE.items():
+        created = run(web(OPS_TARGET=target))
+        expected = {job: "on_success" for job in automatic} | {deploy: "manual"}
+        assert created == expected, (target, created)
+    assert run(web(OPS_TARGET="postgres")) is None  # unknown target: no pipeline
+    assert run(web(OPS_TARGET="backend", OPS_TASK="cnpg-verify")) is None
+    assert run(web(OPS_TARGET="backend", RUNTIME_CONFIG_ONLY="true")) is None
+    assert run(scenario("schedule", branch="Dev", variables={"OPS_TARGET": "backend"})) is None
+    assert run(scenario("web", branch="Dev_infra", variables={"OPS_TARGET": "backend"})) is None
+    # The workflow allow list == the targets the job rules reconcile.
+    import re
+    workflow_text = str(CONFIG["workflow"])
+    allowed = set(re.search(r"\$OPS_TARGET =~ /\^\(([^)]*)\)\$/", workflow_text).group(1).split("|"))
+    ruled = set()
+    for job in jobs(CONFIG).values():
+        for rule in job.get("rules", []):
+            match = re.search(r"\$OPS_TARGET =~ /\^\(([^)]*)\)\$/", rule.get("if", ""))
+            if match:
+                ruled |= set(match.group(1).split("|"))
+    assert allowed == ruled == set(RECONCILE), (allowed, ruled)
+    # OPS_TASK=<task>: only that task's job.
+    for task, job in OPS_TASK_JOBS.items():
+        assert run(web(OPS_TASK=task)) == {job: "manual"}, task
+    assert "$OPS_TASK =~ /^(cnpg-verify|schema-verify)$/" in workflow_text
+    # Ops-only jobs never exist in push or MR pipelines.
+    ops_only = set(OPS_TASK_JOBS.values()) | {"backend-config-deploy"}
+    for path in representative_files() + ["README.md"]:
+        for scen in (push(path), mr(path)):
+            assert not ops_only & set(run(scen) or {}), (path, run(scen))
+    # Read-only ops jobs carry no environment; they share the DB lock.
+    for job in OPS_TASK_JOBS.values():
+        assert "environment" not in jobs(CONFIG)[job], job
+        assert jobs(CONFIG)[job]["resource_group"] == "saddallar-db-migration", job
+
+
+def check_deploy_freeze():
+    auto = {"RUNTIME_DEPLOY_MODE": "auto"}
+    frozen = {"RUNTIME_DEPLOY_MODE": "auto", "DEPLOY_FREEZE": "true"}
+    for files, deploy in (([BACKEND_FILE], "backend-deploy"), ([AGENT_FILE], "agent-deploy"),
+                          ([MCP_FILE], "mcp-deploy"), ([REDIS_FILE], "redis-deploy"),
+                          ([MIGRATION], "database-migrate")):
+        assert run(scenario("push", branch="Dev", variables=auto, changed_files=files))[deploy] == "on_success"
+        created = run(scenario("push", branch="Dev", variables=frozen, changed_files=files))
+        assert created[deploy] == "manual", (deploy, created)
+        assert created["freeze-notice"] == "on_success"
+    # Always-manual deploys stay manual either way; no freeze notice without a freeze.
+    assert run(push(CNPG_FILE))["cnpg-deploy"] == "manual"
+    assert "freeze-notice" not in run(push(BACKEND_FILE))
+    # A freeze never blocks ops or reconcile pipelines.
+    assert run(web(OPS_TARGET="backend", DEPLOY_FREEZE="true"))["backend-deploy"] == "manual"
+    assert set(run(web(OPS_TASK="cnpg-verify", DEPLOY_FREEZE="true"))) == {"cnpg-verify", "freeze-notice"}
+    notice = jobs(CONFIG)["freeze-notice"]
+    assert notice["rules"][0] == {"if": '$DEPLOY_FREEZE == "true"', "allow_failure": True}
+    assert not any("freeze-notice" in str(job.get("needs")) for job in jobs(CONFIG).values())
+    # Every auto rule is preceded by a DEPLOY_FREEZE rule with the same changes.
+    for name, job in jobs(CONFIG).items():
+        rules = job.get("rules", [])
+        for index, rule in enumerate(rules):
+            if 'RUNTIME_DEPLOY_MODE == "auto"' in rule.get("if", "") and stage_of(CONFIG, name) != "test":
+                freeze = [r for r in rules[:index] if 'DEPLOY_FREEZE == "true"' in r.get("if", "")]
+                assert len(freeze) == 1 and freeze[0]["when"] == "manual", (name, freeze)
+                assert freeze[0]["changes"] == rule["changes"], name
+
+
+def check_script_items_are_strings():
+    for name, job in jobs(CONFIG).items():
+        for key in ("before_script", "script", "after_script"):
+            for item in job.get(key, []) or []:
+                assert isinstance(item, str), (name, key, item)
+
+
 def check_ci_shared_never_mutates():
     # Any shared CI file alone: validation only, never build/migrate/deploy.
     for pattern in CI_SHARED:
@@ -347,6 +432,10 @@ def check_mutations_only_in_push_or_explicit_web():
             assert condition, (name, rule)
             if '$CI_PIPELINE_SOURCE == "push"' in condition:
                 continue
+            if "$OPS_TARGET" in condition:
+                # Phase 6 reconcile: web only, one explicit click, no changes.
+                assert rule.get("when") == "manual" and "changes" not in rule, (name, rule)
+                continue
             assert name in web_flows and web_flows[name] in condition, (name, condition)
             assert "changes" not in rule, (name, rule)
 
@@ -424,6 +513,9 @@ def main():
     check_requested_scenarios()
     check_ci_shared_never_mutates()
     check_flyway_separation()
+    check_ops_flows()
+    check_deploy_freeze()
+    check_script_items_are_strings()
     check_ci_policy_check()
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()

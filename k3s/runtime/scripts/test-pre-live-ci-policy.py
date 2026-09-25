@@ -132,7 +132,7 @@ def main():
     }
     kafka_paths = kafka_deploy_paths | {
         "k3s/infra/kafka/bootstrap/**/*",
-        ".gitlab-ci.yml", ".gitlab/common.yml", ".gitlab/ci-policy.yml", ".gitlab/paths/**/*",
+        ".gitlab-ci.yml", ".gitlab/common.yml", ".gitlab/ci-policy.yml", ".gitlab/ops.yml", ".gitlab/paths/**/*",
         "k3s/runtime/gitlab/**/*", "k3s/runtime/scripts/require-latest-desired-state.sh",
     }
     kafka_rules = kafka[".kafka-change-rules"]
@@ -144,7 +144,7 @@ def main():
     assert_rule(mr_rule, when="on_success")
     assert set(mr_rule["changes"]) == kafka_paths
 
-    dev_validate_rule = rule_with(kafka_rules, 'CI_COMMIT_BRANCH == "Dev"')
+    dev_validate_rule = rule_with(kafka_rules, 'CI_PIPELINE_SOURCE == "push"')
     assert dev_validate_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
     assert_rule(dev_validate_rule, when="on_success")
     assert set(dev_validate_rule["changes"]) == kafka_paths
@@ -153,7 +153,13 @@ def main():
     kafka_deploy = kafka["kafka-deploy"]
     assert kafka_deploy["resource_group"] == "infra-kafka-deploy"
     assert kafka_deploy["needs"] == ["kafka-validate"]
-    deploy_rule = rule_with(kafka_deploy, 'CI_COMMIT_BRANCH == "Dev"')
+    deploy_rule = rule_with(kafka_deploy, 'CI_PIPELINE_SOURCE == "push"')
+    # Phase 6: OPS_TARGET=kafka reconciles to HEAD, still one manual click.
+    assert rule_with(kafka_deploy, '$OPS_TARGET') == {
+        "if": '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(kafka)$/',
+        "when": "manual",
+        "allow_failure": False,
+    }
     assert deploy_rule["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
     assert_rule(deploy_rule, when="manual", allow_failure=False)
     assert set(deploy_rule["changes"]) == kafka_deploy_paths
@@ -198,16 +204,25 @@ def main():
     assert ".runtime-deploy-rules" not in runtime
     validate_config_only = rule_with(validate_rules, "RUNTIME_CONFIG_ONLY")
     assert_rule(validate_config_only, when="on_success")
-    assert validate_rules["rules"].index(validate_config_only) == 0
+    # Web flows (OPS_TARGET reconcile, config-only) precede every push rule.
+    first_push = next(i for i, r in enumerate(validate_rules["rules"]) if '$CI_PIPELINE_SOURCE == "push"' in r["if"])
+    assert validate_rules["rules"].index(validate_config_only) < first_push
     for rule in validate_rules["rules"]:
         assert "merge_request_event" not in rule["if"], rule  # protected secrets
-        assert '$CI_PIPELINE_SOURCE == "push"' in rule["if"] or "RUNTIME_CONFIG_ONLY" in rule["if"], rule
+        assert ('$CI_PIPELINE_SOURCE == "push"' in rule["if"] or "RUNTIME_CONFIG_ONLY" in rule["if"]
+                or rule["if"].endswith('$OPS_TARGET =~ /^(backend|redis)$/')), rule
 
     redis_deploy_rules = runtime[".redis-deploy-rules"]
     redis_config_only_rule = rule_with(redis_deploy_rules, "RUNTIME_CONFIG_ONLY")
     assert_rule(redis_config_only_rule, when="on_success")
     assert 'REDIS_CONFIG_ONLY == "true"' in redis_config_only_rule["if"]
-    assert redis_deploy_rules["rules"].index(redis_config_only_rule) == 0
+    first_redis_push = next(i for i, r in enumerate(redis_deploy_rules["rules"]) if '$CI_PIPELINE_SOURCE == "push"' in r["if"])
+    assert redis_deploy_rules["rules"].index(redis_config_only_rule) < first_redis_push
+    # DEPLOY_FREEZE rule precedes the auto rule (Phase 6).
+    redis_freeze = rule_with(redis_deploy_rules, 'DEPLOY_FREEZE == "true"')
+    assert_rule(redis_freeze, when="manual", allow_failure=False)
+    assert redis_deploy_rules["rules"].index(redis_freeze) < redis_deploy_rules["rules"].index(
+        rule_with(redis_deploy_rules, 'RUNTIME_DEPLOY_MODE == "auto"'))
     redis_paths = {
         "k3s/redis/base/**/*",
         "k3s/redis/env/**/*",

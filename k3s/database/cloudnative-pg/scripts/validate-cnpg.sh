@@ -193,10 +193,13 @@ cnpg_paths = {
     "k3s/database/cloudnative-pg/scripts/**/*",
 }
 shared_ci_paths = {".gitlab-ci.yml", ".gitlab/common.yml"}
-for rule in cnpg_ci[".cnpg-change-rules"]["rules"][:2]:
+change_rules = [rule for rule in cnpg_ci[".cnpg-change-rules"]["rules"] if "changes" in rule]
+if len(change_rules) != 2:
+    raise AssertionError("CNPG validation must have exactly the MR and Dev push change rules")
+for rule in change_rules:
     if not (cnpg_paths | shared_ci_paths).issubset(set(rule.get("changes", []))):
         raise AssertionError("CNPG validation changes must include all CNPG paths and the shared CI files")
-deploy_rule = cnpg_ci["cnpg-deploy"]["rules"][0]
+deploy_rule = next(rule for rule in cnpg_ci["cnpg-deploy"]["rules"] if "changes" in rule)
 if deploy_rule.get("when") != "manual" or not cnpg_paths.issubset(set(deploy_rule.get("changes", []))):
     raise AssertionError("CNPG deploy must remain manual and include all CNPG paths")
 if shared_ci_paths & set(deploy_rule.get("changes", [])):

@@ -39,3 +39,29 @@ ci-policy-check:
     - python3 k3s/database/cloudnative-pg/scripts/test_cnpg_runtime_verify_scripts.py
     - python3 k3s/database/flyway/scripts/test_flyway_schema_check.py
     - bash k3s/database/flyway/scripts/test-verify-schema-version.sh
+
+# DEPLOY_FREEZE=true (project CI variable) makes every would-be auto deploy
+# manual. This notice makes the freeze visible in every pipeline; it is a
+# warning only (allow_failure) and nothing needs it.
+freeze-notice:
+  stage: test
+
+  tags:
+    - k3s-ci
+
+  image:
+    name: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    entrypoint: [""]
+
+  variables:
+    GIT_STRATEGY: none
+
+  rules:
+    - if: '$DEPLOY_FREEZE == "true"'
+      allow_failure: true
+    - when: never
+
+  script:
+    - 'echo "DEPLOY_FREEZE is on - automatic deploys wait for a manual click; ops tasks and manual deploys remain available."'
+    - exit 1
+
