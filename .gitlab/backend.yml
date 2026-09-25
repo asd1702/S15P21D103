@@ -83,6 +83,11 @@ backend-build:
   extends: .buildkit-ecr
 
   variables:
+    # Measured build-container peak ~1.07e9 bytes (2026-09-25) x 1.2, rounded
+    # up. Used only once the k3s-build runner sets
+    # memory_request_overwrite_max_allowed (1.5Gi); see
+    # k3s/infra/gitlab-runner/README.md.
+    KUBERNETES_MEMORY_REQUEST: "1.5Gi"
     ECR_REPOSITORY: "4dollar/backend"
 
   rules:

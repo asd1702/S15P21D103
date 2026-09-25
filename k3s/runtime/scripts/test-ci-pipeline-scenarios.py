@@ -6,6 +6,7 @@ variables, so these scenarios are evaluated offline with ci_pipeline_sim.py.
 Its push result was cross-checked against the Lint API dry-run (Phase 1).
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -430,13 +431,34 @@ def check_deploy_freeze():
     assert frozen_jobs == AUTO_DEPLOYS | {"freeze-notice"}, frozen_jobs
 
 
+# Measured per-job memory requests (k3s/infra/gitlab-runner/README.md): job ->
+# (runner tag, request). Each request must stay within that runner's
+# memory_request_overwrite_max_allowed.
+MEMORY_REQUESTS = {
+    "backend-test": ("k3s-ci", "2Gi"),
+    "database-verify": ("k3s-ci", "2Gi"),
+    "backend-build": ("k3s-build", "1.5Gi"),
+}
+MEMORY_REQUEST_CAPS = {"k3s-ci": "2Gi", "k3s-build": "1.5Gi"}
+
+
+def gibibytes(value):
+    number, unit = re.fullmatch(r"([0-9.]+)(Gi|Mi)", value).groups()
+    return float(number) / (1024 if unit == "Mi" else 1)
+
+
 def check_memory_requests():
-    """KUBERNETES_MEMORY_REQUEST only where measured (k3s/infra/gitlab-runner/README.md), <= runner cap 2Gi."""
-    raised = {name: (job.get("variables") or {}).get("KUBERNETES_MEMORY_REQUEST") for name, job in jobs(CONFIG).items()}
-    raised = {name: value for name, value in raised.items() if value is not None}
-    assert raised == {"backend-test": "2Gi", "database-verify": "2Gi"}, raised
-    for name in raised:
-        assert jobs(CONFIG)[name]["tags"] == ["k3s-ci"], name  # the runner whose cap is set
+    """KUBERNETES_MEMORY_REQUEST only where measured, never above the runner cap."""
+    raised = {}
+    for name, job in jobs(CONFIG).items():
+        value = (job.get("variables") or {}).get("KUBERNETES_MEMORY_REQUEST")
+        if value is not None:
+            tags = job.get("tags") or []
+            assert len(tags) == 1, (name, tags)  # one runner decides the cap
+            raised[name] = (tags[0], value)
+    assert raised == MEMORY_REQUESTS, raised
+    for name, (tag, value) in raised.items():
+        assert gibibytes(value) <= gibibytes(MEMORY_REQUEST_CAPS[tag]), (name, value, MEMORY_REQUEST_CAPS[tag])
 
 
 def check_script_items_are_strings():
