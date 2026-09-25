@@ -33,6 +33,8 @@ ci-policy-check:
     - python3 k3s/runtime/scripts/test-profile-combo.py
     # Pipeline scenarios (change matrix) and CI contract tests.
     - python3 k3s/runtime/scripts/test-ci-pipeline-scenarios.py
+    # Every job's tools (python3, git, ...) come from its image or before_script.
+    - python3 k3s/runtime/scripts/test-ci-tool-dependencies.py
     - python3 k3s/runtime/scripts/test-pre-live-ci-policy.py
     - python3 k3s/runtime/scripts/test-backend-ci-contract.py
     - python3 k3s/runtime/scripts/test-ai-ci-contract.py

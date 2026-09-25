@@ -77,7 +77,12 @@ variables:
   extends: .k8s-deploy
 
   before_script:
-    # git: require-latest-desired-state.sh compares with the tip of Dev.
-    - apk add --no-cache bash git
+    # The image (line/kubectl-kustomize, Alpine + BusyBox) has no bash, git or
+    # python3. git: require-latest-desired-state.sh compares with the tip of
+    # Dev. python3: verify-app-rollout.sh reads Deployment/Pod JSON.
+    # test-ci-tool-dependencies.py checks every job's tools against this.
+    - apk add --no-cache bash git python3
     - command -v bash >/dev/null
+    - command -v git >/dev/null
+    - command -v python3 >/dev/null
     - kubectl config use-context "$KUBE_CONTEXT"
