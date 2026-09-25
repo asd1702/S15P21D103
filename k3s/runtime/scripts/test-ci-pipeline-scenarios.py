@@ -430,6 +430,15 @@ def check_deploy_freeze():
     assert frozen_jobs == AUTO_DEPLOYS | {"freeze-notice"}, frozen_jobs
 
 
+def check_memory_requests():
+    """KUBERNETES_MEMORY_REQUEST only where measured (k3s/infra/gitlab-runner/README.md), <= runner cap 2Gi."""
+    raised = {name: (job.get("variables") or {}).get("KUBERNETES_MEMORY_REQUEST") for name, job in jobs(CONFIG).items()}
+    raised = {name: value for name, value in raised.items() if value is not None}
+    assert raised == {"backend-test": "2Gi", "database-verify": "2Gi"}, raised
+    for name in raised:
+        assert jobs(CONFIG)[name]["tags"] == ["k3s-ci"], name  # the runner whose cap is set
+
+
 def check_script_items_are_strings():
     for name, job in jobs(CONFIG).items():
         for key in ("before_script", "script", "after_script"):
@@ -618,6 +627,7 @@ def main():
     check_deploy_policy()
     check_deploy_freeze()
     check_script_items_are_strings()
+    check_memory_requests()
     check_ci_policy_check()
     check_ops_and_filtered_pipelines()
     check_invariants_for_every_path()

@@ -9,6 +9,10 @@ backend-test:
   # Deterministic test-only 32-byte AES key. Runtime keys are supplied only
   # through the production Secret delivery path, never through this job.
   variables:
+    # Measured build-container peak ~1.61GiB (2026-09-25) x 1.2. Used only once
+    # the k3s-ci runner sets memory_request_overwrite_max_allowed (2Gi);
+    # see k3s/infra/gitlab-runner/README.md.
+    KUBERNETES_MEMORY_REQUEST: "2Gi"
     APPKEY_ENC_CURRENT_KEY_ID: "v1"
     APPKEY_ENC_KEY_V1: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 

@@ -27,6 +27,10 @@ database-verify:
       alias: postgres
 
   variables:
+    # Measured build-container peak ~1.61GiB (2026-09-25) x 1.2. Used only once
+    # the k3s-ci runner sets memory_request_overwrite_max_allowed (2Gi);
+    # see k3s/infra/gitlab-runner/README.md.
+    KUBERNETES_MEMORY_REQUEST: "2Gi"
     POSTGRES_DB: flyway_verify
     POSTGRES_USER: flyway
     POSTGRES_PASSWORD: flyway
