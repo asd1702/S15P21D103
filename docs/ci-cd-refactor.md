@@ -436,3 +436,55 @@ Dev 브랜치 **Run pipeline**에서만 생긴다. push/MR pipeline에는 ops jo
 - **긴급 이미지 고정 ops task**: [runbook 6절](runbooks/app-deploy-failure.md). ECR lifecycle 정책 확인이 먼저다.
 - **`test-ai-runtime-env-delivery.sh` 기존 실패**: 커밋된 `k3s/mcp-server/env/prod.config.env`(`MCP_MODE=live`)와 테스트 기대값(mock)이 다르다. CI job에서 실행되지 않으며 Phase 7 변경과 무관하다. 담당자가 기대값을 정리한다.
 
+## CI 성능 (측정 → 1단계 (f))
+
+### 기준 측정 (2026-09-25, Dev push 10개, MR 8개, GitLab API + job 로그 타임스탬프)
+
+| job | 대기 | 준비 | Gradle/도구 다운로드 | 의존성+컴파일 | 테스트/빌드 | 합계 |
+| --- | --- | --- | --- | --- | --- | --- |
+| backend-test | 162 | 5 | wrapper 6 | 67+47 | 105 | 238 |
+| database-verify | 2 | 5 | apt 10, wrapper 6, Flyway CLI 5 | 57+41 | Flyway 9, smoke 25 | 156 |
+| agent-test / mcp-test | 181 / 228 | 5 | pip uv 7 | uv sync 4 | 28 / 42 | 47 / 57 |
+| backend-build | 2 | 5 | - | Dockerfile bootJar 74 | - | 104 |
+| agent-build / mcp-build | 1 / 34 | 5 | - | pip install 44 / 22 | export 13 / 5 | 89 / 61 |
+
+(중앙값, 초) 전체 변경 pipeline 222056: 554초. 가장 큰 단일 원인은 `k3s-ci` concurrent=2에 따른 test 대기이고, 그다음은 같은 커밋의 컴파일 3회와 매번 받는 Gradle 배포판(134MB), 의존성(122MB), Flyway CLI(277MB)다. 로컬 재현(같은 temurin, 2 CPU): 처음부터 실행한 의존성+컴파일 72초 vs 의존성이 캐시된 상태 18초.
+
+### (f) 적용
+
+- **CI job 이미지 digest 고정**: temurin, postgres service, buildkit, kubectl-kustomize, python:3.13-bookworm(alpine은 이미 고정). `test-ci-tool-dependencies.py`의 `ImagePinTest`가 모든 job과 service 이미지의 `@sha256:`를 강제한다. Dockerfile도 같은 원칙(테스트 = 배포)으로 고정했다: `FROM`, `# syntax=` frontend, 외부 이미지 `COPY --from=`(`DockerfilePinTest`가 강제하고, 중복 stage 이름도 금지). 모두 직전 CI 빌드 로그에 찍힌 digest와 같은 값이라 이미지 내용은 바뀌지 않는다. 이때 `BE/Dockerfile`에서 파일 전체가 두 번 들어 있던 문제(`builder` stage 중복, 앞쪽 ENTRYPOINT 줄에 `# syntax…`가 붙음)를 발견해 한 벌로 정리했다. 배포되던 것은 마지막 stage(깨끗한 두 번째 복사본)였으므로 결과 이미지는 같다(로컬 빌드: ENTRYPOINT, USER 10001, Java 17.0.20 확인).
+- **agent/mcp test**: `ghcr.io/astral-sh/uv:0.12.19-python3.14-trixie-slim@sha256:…`(uv와 Python 3.14.7, `python:3.14-slim`과 같은 Debian trixie). job마다 하던 `pip install uv`를 없앴다. `uv sync --locked --dev`: `pyproject.toml`과 `uv.lock`이 어긋나면 실패한다. 로컬에서 같은 이미지로 agent 694개, mcp 199개 테스트 통과.
+- **AI 이미지가 `uv.lock`을 그대로 설치** (lock은 적용 직전에 `uv lock --upgrade`로 최신화: 당시 lock이 운영 이미지보다 오래돼 그대로 쓰면 openai 3.19.2 → 3.7.0 같은 다운그레이드가 되기 때문. 최신화 뒤 새 lock 이미지와 범위 최신 설치 이미지의 차이는 agent 69개, mcp 37개 패키지 모두 0이었다): 기존 이미지는 `pip install .`로 `pyproject`의 `>=` 범위에서 빌드 시점의 최신 버전을 받았다. 그래서 **테스트한 의존성 조합과 배포 이미지가 달랐다**(당시 이미지와 lock의 차이: agent 40줄, mcp 29줄. 예: anyio 4.15.0 → 4.15.1, httpcore2 2.12.0 → 2.13.1). 이제 builder stage가 digest 고정 uv로 `uv sync --frozen --no-dev --no-install-project`를 한다. 새 이미지는 lock과 같다(플랫폼 전용 `pywin32`, `httpx2-jsfetch`, `tzdata` 제외). 로컬 빌드 시간: agent 43초 → 27초, mcp 39초 → 9초. import smoke 통과. 계약: `test-ai-ci-contract.py`(test job과 image의 uv 버전 일치, `--locked`/`--frozen`, `pip install` 없음).
+- **database-verify**: `apt-get update/install wget ca-certificates`(약 10초, 26MB) 제거. 고정한 temurin 이미지에 wget과 CA가 있으며 `command -v wget`으로 확인한다. 도구 계약이 temurin과 uv 이미지까지 넓어졌다(docker `--probe`로 목록 확인).
+
+### 이미지 digest 갱신 절차 (CI job 이미지와 Dockerfile base 공통)
+
+대상: `.gitlab/*.yml`의 job/service 이미지, 네 Dockerfile(`BE`, `database`, `AI/agent-server`, `AI/mcp-server`)의 `FROM`, `# syntax=`, `COPY --from=`. 태그는 그대로 두고 digest만 바꾼다.
+
+주기:
+- **월 1회**(첫째 주): 모든 대상의 digest를 갱신하는 MR 하나. 같은 MR에서 AI 의존성 lock도 최신화한다(아래 5).
+- **보안 공지 시 즉시**: 해당 base image(Temurin, Python, PostgreSQL, Flyway, BuildKit, uv 등)의 보안 공지가 나오면 그 이미지만 갱신하는 MR.
+
+절차:
+1. `docker buildx imagetools inspect <image>:<tag> --format '{{json .Manifest}}'`로 새 index digest를 확인한다.
+2. 같은 이미지를 쓰는 모든 곳을 함께 바꾼다. 예: temurin은 `.gitlab/backend.yml`, `.gitlab/database.yml`, `BE/Dockerfile`, `ci_tool_deps.IMAGE_TOOLS`. uv는 AI test job 이미지와 두 Dockerfile의 `COPY --from=ghcr.io/astral-sh/uv:<같은 버전>@sha256:…`(계약 테스트가 버전 일치를 검사).
+3. `python3 k3s/runtime/scripts/test-ci-tool-dependencies.py --probe`(docker)로 CI 이미지 도구 목록을 확인한다. 네 Dockerfile을 로컬에서 `docker build`한다.
+4. MR pipeline(검증)과 Dev pipeline(빌드)을 확인한다. 앱 base가 바뀌면 배포된 서비스의 기능 확인을 하고, 되돌리기는 revert MR로 한다.
+5. **AI lock 최신화**(월 1회): AI 이미지는 `uv.lock`을 그대로 설치하므로, lock을 갱신하지 않으면 배포 버전이 멈춘다. `pyproject.toml` 범위 안에서 최신화하고 CI 이미지로 테스트한다.
+
+   ```bash
+   UV=ghcr.io/astral-sh/uv:<CI와 같은 버전>-python3.14-trixie-slim@sha256:<CI와 같은 digest>
+   for svc in agent-server mcp-server; do
+     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/AI/$svc":/p -w /p --entrypoint "" "$UV" \
+       sh -c 'uv lock --upgrade && uv sync --locked --dev && uv run pytest -q -p no:cacheprovider'
+   done
+   ```
+
+   `uv lock --upgrade`가 출력한 변경 목록(`Updated x vA -> vB`)을 MR 설명에 붙인다. major 버전이 바뀐 패키지는 해당 기능을 배포 후 확인 목록에 넣는다. 보안 공지가 난 패키지는 월 주기를 기다리지 않고 `uv lock --upgrade-package <name>`으로 그 패키지만 올린다.
+
+### 다음 단계
+
+- **(e) runner 자원/동시성**: 제안과 적용 절차는 [k3s/infra/gitlab-runner/README.md](../k3s/infra/gitlab-runner/README.md)에 있다. (f) 효과를 측정한 뒤 적용한다.
+- 후보: (d) BuildKit registry cache, (a) Gradle/Flyway가 담긴 CI 이미지 또는 PVC Gradle cache, (c2) backend-build가 backend-test의 jar를 재사용, ECR credential helper(build job마다 4초, 체크섬 미검증)를 build 이미지에 포함.
+- 관측 스택 BestEffort(request/limit 없음): 후속 작업.
+

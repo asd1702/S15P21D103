@@ -82,7 +82,7 @@ runtime-validate:
     - k3s-ci
 
   image:
-    name: python:3.13-bookworm
+    name: python:3.13-bookworm@sha256:227b6570d6ee07061ae6ca2eb04dedfb6d2b34045835f343065b9869e4d427ea
     entrypoint: [""]
 
   extends:

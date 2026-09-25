@@ -50,6 +50,26 @@ def main() -> None:
         assert "<<<" not in script and "[[" not in script and "pipefail" not in script
         assert variable in MATERIALIZER.read_text(encoding="utf-8")
 
+    # Tests run against uv.lock and fail if it is stale; images install
+    # exactly uv.lock (not the newest versions pyproject ranges allow).
+    import re
+    for service, test_job_name in (("agent-server", "agent-test"), ("mcp-server", "mcp-test")):
+        ci = yaml.safe_load((ROOT / ".gitlab" / f"{service}.yml").read_text(encoding="utf-8"))
+        test_job = ci[test_job_name]
+        assert "uv sync --locked --dev" in test_job["script"], test_job_name
+        assert re.search(r"^ghcr\.io/astral-sh/uv:[0-9.]+-python3\.14-.*@sha256:[0-9a-f]{64}$", test_job["image"]["name"])
+        assert not any("pip install" in line for line in test_job.get("before_script", []) + test_job["script"])
+        dockerfile = (ROOT / "AI" / service / "Dockerfile").read_text(encoding="utf-8")
+        assert re.search(r"^COPY --from=ghcr\.io/astral-sh/uv:[0-9.]+@sha256:[0-9a-f]{64} /uv /usr/local/bin/uv$",
+                         dockerfile, re.M), service
+        assert f"COPY {service}/pyproject.toml {service}/uv.lock ./" in dockerfile, service
+        assert "uv sync --frozen --no-dev --no-install-project" in dockerfile, service
+        assert "UV_PYTHON_DOWNLOADS=never" in dockerfile and "pip install" not in dockerfile, service
+        # The uv binary in the image and in the test job are the same release.
+        test_uv = re.search(r"uv:([0-9.]+)-python", test_job["image"]["name"]).group(1)
+        image_uv = re.search(r"astral-sh/uv:([0-9.]+)@", dockerfile).group(1)
+        assert test_uv == image_uv, (service, test_uv, image_uv)
+
     for script in (MATERIALIZER, CLEANER, DEPLOYER):
         text = script.read_text(encoding="utf-8")
         assert text.startswith("#!/usr/bin/env bash\n")

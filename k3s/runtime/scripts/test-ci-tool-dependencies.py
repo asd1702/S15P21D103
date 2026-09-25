@@ -10,6 +10,7 @@ BusyBox image; the job failed with "python3 is required" (before any apply).
 """
 
 import copy
+import re
 import subprocess
 import sys
 import textwrap
@@ -78,8 +79,90 @@ class JobToolContractTest(unittest.TestCase):
             self.assertTrue(tools <= needs, f"{name}: {sorted(tools - needs)} not found")
 
     def test_runtime_image_really_lacks_what_before_script_installs(self):
-        image = deps.IMAGE_TOOLS["line/kubectl-kustomize:1.36.1-5.8.1"]
+        image = next(tools for ref, tools in deps.IMAGE_TOOLS.items() if ref.startswith("line/kubectl-kustomize:"))
         self.assertFalse({"bash", "git", "python3", "curl", "jq"} & image)
+
+
+class ImagePinTest(unittest.TestCase):
+    """Every job and service image is pinned by digest (tags move)."""
+
+    def refs(self):
+        for name, job in JOBS.items():
+            yield name, deps.image_name(job)
+            for service in job.get("services") or []:
+                yield name, service["name"] if isinstance(service, dict) else service
+
+    def test_all_images_are_digest_pinned(self):
+        for name, ref in self.refs():
+            self.assertRegex(ref or "", r"@sha256:[0-9a-f]{64}$", f"{name}: image {ref!r} is not pinned by digest")
+
+    def test_inventory_has_no_stale_images(self):
+        used = {ref for _, ref in self.refs()}
+        self.assertEqual(set(), set(deps.IMAGE_TOOLS) - used)
+
+
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def dockerfile_problems(text):
+    """Unpinned external images and duplicate stage names in a Dockerfile."""
+    problems, stages = [], set()
+    lines = text.splitlines()
+    for number, line in enumerate(lines, start=1):
+        syntax = re.match(r"^#\s*syntax\s*=\s*(\S+)", line)
+        if syntax and not DIGEST.search(syntax.group(1)):
+            problems.append(f"line {number}: syntax {syntax.group(1)} is not pinned")
+        match = re.match(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$", line, re.I)
+        if match:
+            ref, alias = match.group(1), (match.group(2) or "").lower()
+            if ref.lower() not in stages and ref != "scratch" and not DIGEST.search(ref):
+                problems.append(f"line {number}: FROM {ref} is not pinned")
+            if alias:
+                if alias in stages:
+                    problems.append(f"line {number}: duplicate stage name {alias}")
+                stages.add(alias)
+        for ref in re.findall(r"--from=(\S+)", line) if re.match(r"^\s*(COPY|RUN)\b", line, re.I) else []:
+            ref = ref.split(",")[0]
+            if ref.lower() not in stages and not ref.isdigit() and not DIGEST.search(ref):
+                problems.append(f"line {number}: --from={ref} is not pinned")
+    return problems
+
+
+class DockerfilePinTest(unittest.TestCase):
+    """Test = deploy: every base image a Dockerfile builds on is pinned by digest."""
+
+    def dockerfiles(self):
+        out = subprocess.run(["git", "-c", "safe.directory=*", "ls-files", "-co", "--exclude-standard"],
+                             cwd=deps.ROOT, check=True, capture_output=True, text=True).stdout.split()
+        return [deps.ROOT / f for f in out if re.search(r"(^|/)(Docker|Container)file[^/]*$", f)]
+
+    def test_all_dockerfiles_pin_their_bases(self):
+        files = self.dockerfiles()
+        self.assertGreaterEqual(len(files), 4, files)
+        for path in files:
+            self.assertEqual([], dockerfile_problems(path.read_text(encoding="utf-8")), path)
+
+    def test_every_built_dockerfile_is_checked(self):
+        checked = {str(p.relative_to(deps.ROOT)) for p in self.dockerfiles()}
+        for name, job in JOBS.items():
+            for line in job.get("script") or []:
+                match = re.search(r"--local dockerfile=(\S+)", line)
+                if match:
+                    self.assertIn(f"{match.group(1)}/Dockerfile", checked, name)
+
+    def test_checker_rejects_unpinned_and_duplicate(self):
+        pinned = "python:3.14-slim@sha256:" + "a" * 64
+        bad = textwrap.dedent(f"""\
+            # syntax=docker/dockerfile:1.7
+            FROM python:3.14-slim AS builder
+            COPY --from=ghcr.io/astral-sh/uv:0.12.19 /uv /uv
+            FROM {pinned} AS builder
+            FROM builder
+            COPY --from=builder /a /a
+            """)
+        problems = dockerfile_problems(bad)
+        self.assertEqual(4, len(problems), problems)  # syntax, FROM, --from, duplicate stage
+        self.assertEqual([], dockerfile_problems(f"FROM {pinned} AS b\nFROM b\nCOPY --from=b /x /x\nCOPY --from=0 /y /y\n"))
 
 
 class ScannerTest(unittest.TestCase):
@@ -120,7 +203,7 @@ class ScannerTest(unittest.TestCase):
 def probe():
     """Re-check IMAGE_TOOLS against the real images (needs docker)."""
     failures = 0
-    absent = {"bash", "git", "python3", "curl", "jq", "kubectl", "kustomize"}
+    absent = {"bash", "git", "python3", "curl", "jq", "kubectl", "kustomize", "java", "uv", "wget"}
     for image, tools in deps.IMAGE_TOOLS.items():
         candidates = sorted(tools | absent)
         script = "for c in " + " ".join(candidates) + '; do command -v "$c" >/dev/null && echo "$c"; done'
