@@ -1,25 +1,33 @@
 # Runtime Deploy 운영 가이드
 
-`ACTIVE_PROFILE`은 Git에 저장되는 Kubernetes desired state이고,
-`RUNTIME_DEPLOY_MODE`는 GitLab CI/CD Variable로 관리하는 배포 실행 정책이다.
+`ACTIVE_PROFILE`은 Git에 저장되는 Kubernetes desired state다. 배포 실행 정책은
+Phase 7부터 job마다 고정돼 있고(`.gitlab/*.yml`), 전역 `RUNTIME_DEPLOY_MODE`는
+없어졌다. 운영자가 바꾸는 것은 project CI/CD Variable `DEPLOY_FREEZE` 하나다.
+
+| job | Dev push | `DEPLOY_FREEZE=true` |
+|---|---|---|
+| `backend-deploy`, `agent-deploy`, `mcp-deploy` | 자동 | manual |
+| `database-migrate`, `redis-deploy`, `cnpg-deploy`, `kafka-deploy` | manual | manual |
+
+전체 change matrix는 [ci-cd-refactor.md Phase 7](ci-cd-refactor.md#phase-7-배포-정책-확정-완료)에 있다.
 
 ## 운영 모드
 
-| 상황 | `ACTIVE_PROFILE` | `RUNTIME_DEPLOY_MODE` | Runtime EC2 | CI | Deploy |
+| 상황 | `ACTIVE_PROFILE` | `DEPLOY_FREEZE` | Runtime EC2 | CI | Deploy |
 |---|---|---|---|---|---|
-| 평소 로컬 개발 | `low-cost` | `manual` | OFF | test/build/ECR push 자동 | migration 수동 승인 대기 |
-| 통합 테스트 | `low-cost` | `auto` 또는 `manual` | 필요한 CP/worker ON | test/build/ECR push 자동 | auto 또는 migration 승인 후 변경 서비스 배포 |
-| HA 테스트 | `ha` | `auto` 또는 `manual` | CP/app-01/app-02/app-03 ON | test/build/ECR push 자동 | 서비스별 3 replicas와 topology spread 적용 |
-| 테스트 종료 후 비용 절감 | `low-cost` | 보통 `manual` | 축소 배포 확인 후 app-02/app-03 또는 전체 runtime OFF | test/build/ECR push 자동 | 세 서비스 1 replica 적용 확인 |
+| 평소 로컬 개발 (runtime OFF) | `low-cost` | `true` | OFF | test/build/ECR push 자동 | 모든 deploy가 manual로 대기 |
+| 통합 테스트 | `low-cost` | 없음 | 필요한 CP/worker ON | test/build/ECR push 자동 | backend/agent/mcp 자동, migration은 수동 승인 |
+| HA 테스트 | `ha` | 실험 중 `true` ([HA 실험 runbook](runbooks/ha-experiment.md)) | CP/app-01/app-02/app-03 ON | test/build/ECR push 자동 | 서비스별 3 replicas와 topology spread 적용 |
+| 테스트 종료 후 비용 절감 | `low-cost` | 끄기 전에 `true` | 축소 배포 확인 후 app-02/app-03 또는 전체 runtime OFF | test/build/ECR push 자동 | 세 서비스 1 replica 적용 확인 |
 
-개발 기간의 기본 추천값은 GitLab CI/CD Variable
-`RUNTIME_DEPLOY_MODE=manual`이다. 통합 테스트나 상시 runtime 운영 기간에는
-`RUNTIME_DEPLOY_MODE=auto`로 변경할 수 있다. 허용값은 `manual`, `auto`뿐이다.
-변수가 비어 있거나 다른 값이면 migration 및 deploy job을 생성하지 않는다.
+**runtime이 꺼져 있는 동안에는 `DEPLOY_FREEZE=true`로 둔다.** 그렇지 않으면
+app 변경 push마다 자동 배포가 cluster에 닿지 못해 실패(빨간 pipeline)한다.
+DB가 hibernation 중이면 `db-schema-check`가 실패하므로 backend/mcp 배포도
+진행되지 않는다.
 
-`manual`에서도 test와 image build/ECR push는 자동 실행된다. 이때
-`database-migrate`가 유일한 blocking manual job으로 생성된다. runtime을 켠 뒤
-migration을 승인하면, 성공 후 변경된 서비스의 deploy job이 자동 실행된다.
+migration이 포함된 push에서는 `database-migrate`가 manual이고, backend/mcp
+자동 배포는 그 뒤에 온다. pipeline에 `migration-pending-notice` 경고가 붙는다.
+migration을 승인하면 이어서 자동 배포된다.
 
 ## Profile 변경 명령
 
@@ -49,52 +57,44 @@ git push origin <작업-브랜치>
 `ACTIVE_PROFILE` 변경은 Backend, Agent, MCP pipeline을 모두 실행한다. `ha`를
 Dev에 반영하기 전에 CP와 app-01/app-02/app-03을 모두 준비한다.
 
-## 수동/자동 배포 모드 변경
+## DEPLOY_FREEZE 켜기/끄기
 
-`RUNTIME_DEPLOY_MODE`는 Git에 commit하지 않고 GitLab project CI/CD Variable로
-관리한다. 아래 명령은 GitLab CLI인 `glab` 로그인과 project 변수 수정 권한이
-필요하며, 저장소 디렉터리에서 실행한다.
-
-변수를 처음 생성할 때:
+`DEPLOY_FREEZE`는 Git에 commit하지 않고 GitLab project CI/CD Variable로
+관리한다. 아래 명령은 `glab` 로그인과 project 변수 수정 권한이 필요하다.
 
 ```bash
-glab variable set RUNTIME_DEPLOY_MODE manual
-```
-
-자동 배포에서 수동 배포로 변경:
-
-```bash
-glab variable update RUNTIME_DEPLOY_MODE manual
-glab variable get RUNTIME_DEPLOY_MODE
-```
-
-수동 배포에서 자동 배포로 변경:
-
-```bash
-glab variable update RUNTIME_DEPLOY_MODE auto
-glab variable get RUNTIME_DEPLOY_MODE
+glab variable set DEPLOY_FREEZE true      # 처음 만들 때 (이미 있으면 update)
+glab variable update DEPLOY_FREEZE true   # 자동 배포 멈춤
+glab variable update DEPLOY_FREEZE false  # 자동 배포 재개 (또는 glab variable delete DEPLOY_FREEZE)
+glab variable get DEPLOY_FREEZE
 ```
 
 변수 변경은 이후 생성되는 pipeline부터 적용된다. 이미 생성된 pipeline의 manual
-job이 자동 job으로 바뀌거나, 자동 job이 manual job으로 바뀌지는 않는다.
+job이 자동으로 바뀌지는 않는다. freeze 동안 manual로 남은 배포는 필요한 것만
+`OPS_TARGET=<component>` reconcile pipeline으로 HEAD에 맞춘다.
 
 자주 사용하는 조합:
 
 | 전환 | 먼저 확인할 것 | 명령/변경 | 결과 |
 |---|---|---|---|
-| 로컬 개발 시작 | `ACTIVE_PROFILE=low-cost` 배포 완료 | `glab variable update RUNTIME_DEPLOY_MODE manual` | test/build 자동, migration 승인 대기 |
-| 통합 테스트 시작 | 필요한 runtime node `Ready` | 필요 시 `ACTIVE_PROFILE=low-cost`, 이후 mode를 `auto` 또는 `manual`로 설정 | 실제 cluster 배포 가능 |
+| 로컬 개발 시작 (runtime OFF) | `ACTIVE_PROFILE=low-cost` 배포 완료 | `glab variable update DEPLOY_FREEZE true` | test/build 자동, 배포는 manual 대기 |
+| 통합 테스트 시작 | 필요한 runtime node `Ready`, `cnpg-verify` PASS | `glab variable update DEPLOY_FREEZE false` | backend/agent/mcp 자동 배포 |
 | HA 테스트 시작 | CP와 worker 3대 `Ready` | `ACTIVE_PROFILE=ha`를 MR로 반영 | 서비스별 3 replicas와 topology spread |
-| HA 테스트 종료 | 세 서비스를 먼저 축소해야 함 | `ACTIVE_PROFILE=low-cost` 배포 후 mode를 `manual`로 변경 | worker 종료 준비 완료 |
+| HA 테스트 종료 | 세 서비스를 먼저 축소해야 함 | `ACTIVE_PROFILE=low-cost` 배포 후 freeze 켜기 | worker 종료 준비 완료 |
+
+`RUNTIME_DEPLOY_MODE` project 변수가 남아 있다면 더 이상 쓰이지 않는다.
+혼동을 막기 위해 삭제한다: `glab variable delete RUNTIME_DEPLOY_MODE`.
 
 ## Runtime 서버 재가동
 
 1. 필요한 EC2를 시작한다. HA profile이면 CP와 app-01/app-02/app-03을 모두 시작한다.
 2. `kubectl get nodes`로 필요한 node가 `Ready`인지 확인한다.
 3. `k3s/ACTIVE_PROFILE`이 원하는 `low-cost` 또는 `ha`인지 확인한다.
-4. `manual` 모드이면 최신 적절한 pipeline의 `database-migrate` job을 실행한다.
-   migration이 성공하면 변경된 서비스의 deploy job이 자동 실행된다.
-5. `auto` 모드이면 이후 Dev merge부터 영향받은 서비스가 자동 배포된다.
+4. DB를 hibernation했다면 `OPS_TASK=cnpg-resume`, `OPS_TASK=cnpg-verify` 순서로
+   먼저 되살린다([EC2 전체 중지/시작 runbook](runbooks/ec2-stop-start.md)).
+5. 꺼져 있던 동안 쌓인 변경은 서비스별 `OPS_TARGET=<component>` reconcile로
+   HEAD에 맞춘다(밀린 migration이 있으면 `OPS_TARGET=flyway` 먼저).
+   그 뒤 `glab variable update DEPLOY_FREEZE false`로 자동 배포를 재개한다.
 6. 배포 상태를 확인한다.
 
 ```bash

@@ -16,7 +16,7 @@
     (`deploy-kafka.sh`가 임시 kubeconfig를 직접 생성).
   - Runtime k3s (cp + app-01~03): Backend, Agent/MCP, Redis, CNPG(PostgreSQL 16).
     GitLab Agent context `s15-fintech-finance-sub1/S15P21D103:runtime-dev`로 배포(`.k8s-deploy`).
-- 배포 브랜치: `Dev`. `RUNTIME_DEPLOY_MODE=manual` (fail-closed).
+- 배포 브랜치: `Dev`. 배포 정책은 job마다 고정(Phase 7): backend/agent/mcp 자동(`DEPLOY_FREEZE=true`면 manual), redis·cnpg·kafka·database-migrate 항상 manual.
 - Git이 desired state의 source of truth다. live cluster를 `kubectl edit/patch`로 바꾸지 않는다.
 - CNPG profile(single/ha-async/ha-sync)은
   `k3s/database/cloudnative-pg/environments/dev/kustomization.yaml`, 앱 profile(low-cost/ha)은
@@ -38,7 +38,7 @@
   `runtime-deploy`(backend, redis, agent, mcp) / `infra-kafka-deploy`(kafka).
   이름은 바꾸지 않는다(Phase 2 결정: 이름 변경 중에는 옛 이름과 새 이름의 job이 서로 배제되지 않는 위험이 이득보다 큼).
 - 배포 정책: CNPG·Kafka·Flyway migrate·Redis = 항상 manual, Backend·Agent·MCP = auto
-  (마지막 Phase에서 전환).
+  (Phase 7에서 전환 완료).
 - 부하 테스트/HA 실험/reconcile은 web에서만 뜨는 별도 ops pipeline 흐름으로 분리.
 
 ## 판단 기준 (충돌 시 위쪽 우선)
@@ -344,3 +344,87 @@ Dev 브랜치 **Run pipeline**에서만 생긴다. push/MR pipeline에는 ops jo
 - **access_as 설계 반영**: `dev/ops/database` 그룹용 Role(`clusters` get/patch, `clusters/status` patch, pods/pvc list, nodes get)을 [agent-access-as.md](design/agent-access-as.md) 표에 추가했다. 구현은 그 문서의 전환 순서를 따른다.
 - **CI 이미지 확인**: `test-cnpg-ops.sh`는 로컬 bash/GNU 환경에서만 실행했다. 첫 `cnpg-validate` 실행에서 CI 이미지(busybox 도구)로 통과하는지 확인한다.
 - schedule에서 도는 read-only task는 아직 등록하지 않았다(drift 검사 후보).
+
+## Phase 7: 배포 정책 확정 (완료)
+
+### 배포 성공 조건 강화
+
+- `k3s/runtime/scripts/verify-app-rollout.sh`(읽기 전용: `auth can-i`, `get`, `get --raw` Pod proxy, `logs`)가 `rollout status` 뒤에 실행된다. 조건: generation 관찰, 모든 replica updated/ready/available, 이전 ReplicaSet Pod 없음, 현재 Pod 전부 Running/Ready, **container status 이미지 == `…:${CI_COMMIT_SHA}`**, `restartCount == 0`, HTTP 2xx(backend: readiness + `deploydb` + `deployredis` group, agent-server·agent-worker·mcp-server: `/health`). apply 전에 `--preflight`로 RBAC(`get pods/proxy` 포함)를 확인한다.
+- Pod 접근은 API server Pod proxy로 한다(E1: exec, port-forward, 일회성 Pod 없음).
+- `show-details: never`에서는 `/actuator/health/db` 같은 component 경로가 404다(Spring Boot 4.1.1 `HealthEndpointSupport`, 소스 확인). 그래서 배포 확인 전용 health group `deploydb`(db), `deployredis`(redis)를 env로 추가했다. group root는 세부 정보 없이 UP/DOWN을 반환한다. readiness group은 그대로 둔다(E1: DB 장애가 모든 Backend Pod를 Service에서 빼는 것을 막음).
+- 실패하면 진단(Pod, ReplicaSet, events, 현재/이전 로그)을 남기고 실패한다. 자동 rollback은 없다. rollout 실패 시 동작과 되돌리기: [앱 배포 실패 runbook](runbooks/app-deploy-failure.md).
+- redis와 kafka는 manual이므로 이번에 강화하지 않았다(후속 작업).
+
+### component별 고정 정책
+
+- 전역 `RUNTIME_DEPLOY_MODE`를 한 번에 제거했다(E3). 변수, rule 두 벌, job 안의 값 검사를 없앴다. 당시 값이 `manual`이었고, **`auto`로 바꾸면 `redis-deploy`와 `database-migrate`까지 자동이 되는 구조**였다. 제거 후에는 Git의 rule이 정책이다. project 변수가 남아 있어도 영향이 없다(시나리오 테스트).
+- `DEPLOY_FREEZE` rule은 자동 배포 3개에만 남았다. 항상 manual인 job에는 필요 없어서 지웠다.
+- 계약 테스트: Dev push에서 자동이 될 수 있는 mutation job은 정확히 `backend-deploy`, `agent-deploy`, `mcp-deploy`이고, 각각 앞에 같은 changes의 freeze rule이 있다.
+
+### 자동 배포와의 상호작용
+
+1. **migration이 있는 push**: `database-migrate`(manual) → `db-schema-check` → `backend-deploy`/`mcp-deploy`(auto) 순서는 needs가 보장한다. migrate를 누르지 않으면 자동 배포는 계속 대기한다. **의도된 동작이다**: 스키마보다 앱이 먼저 올라가지 않는다. 새 `migration-pending-notice`(test stage 경고, `database/migrations` 변경 push에서만)가 대기 이유를 pipeline에 표시한다. agent는 스키마를 쓰지 않으므로 기다리지 않는다.
+2. **superseded**: `require-latest-desired-state.sh`는 "더 새로운 Dev 커밋이 이 job의 desired state를 바꿨다"가 확실할 때만 **exit 3**을 낸다. fetch 실패, 모르는 커밋, 비교 실패는 계속 exit 1이다. 자동 배포 3개는 job 수준 `allow_failure: {exit_codes: [3]}`을 가진다. 그래서 superseded는 주황 경고(아무것도 배포하지 않음)로 보이고, 진짜 실패는 빨갛게 남는다. manual rule(freeze, reconcile)은 `allow_failure: false`를 명시한다. GitLab은 rule에 `allow_failure`가 있으면 exit code 기준을 지운다(`lib/gitlab/ci/pipeline/seed/build.rb` `allow_failure_criteria_attributes`, 소스 확인). 따라서 사람이 누른 오래된 manual job은 계속 실패로 보인다. Lint dry-run은 `allow_failure`를 boolean으로만 보여 주므로 exit code 부분은 소스 확인에 근거한다. **첫 superseded 사례에서 실제 표시를 확인한다.**
+3. **resource_group `runtime-deploy` process_mode**: `oldest_first`를 유지한다(E3).
+
+   | mode | 짧은 간격 push A → B (같은 component) | 결과 |
+   | --- | --- | --- |
+   | `oldest_first` | A의 배포가 먼저 시작하고 guard가 B의 변경을 보고 exit 3(아무것도 배포 안 함), 이어서 B 배포 | 배포 1회, 주황 경고 1개, 실패 0 |
+   | `newest_first` / `newest_ready_first` | B가 먼저 배포되고, 나중에 시작하는 A는 GitLab이 script 전에 "failed outdated deployment job"으로 실패 처리 | 배포 1회, **빨간 실패 1개**(guard exit code로 완화 불가) |
+   | `unordered` | 순서 보장 없음 | 사용하지 않음 |
+
+   A와 B가 서로 다른 component만 바꿨다면 A도 guard를 통과해 정상 배포된다(순서대로 둘 다 배포).
+4. **rollback**: rollback retry를 껐으므로 기본은 Git revert MR이다(약 15–20분, 최근 Dev pipeline 30개 약 5–9분 기준). 긴급 대안(이전 SHA 이미지 고정 ops task)은 제안만 했다: [runbook 6절](runbooks/app-deploy-failure.md).
+
+### 최종 change matrix
+
+`ci_pipeline_sim.py`로 생성했다(`DEPLOY_FREEZE` 없음이 기본). `db-schema-check`는 읽기 전용 검사다. auto/manual은 job의 `when`이다.
+
+| 경우 | validation (test) | build | migration (migrate) | deploy |
+| --- | --- | --- | --- | --- |
+| MR → Dev (어떤 경로든) | agent-test, backend-test, ci-policy-check, cnpg-validate, database-verify, kafka-validate, mcp-test | - | - | - |
+| Backend만 | backend-test, ci-policy-check, database-verify, runtime-validate | backend-build | db-schema-check **auto** | backend-deploy **auto** |
+| Agent만 | agent-test, ci-policy-check | agent-build | - | agent-deploy **auto** |
+| MCP만 | ci-policy-check, mcp-test | mcp-build | db-schema-check **auto** | mcp-deploy **auto** |
+| Backend + Flyway migration | backend-test, ci-policy-check, database-verify, db-change-guard, migration-pending-notice, runtime-validate | backend-build, flyway-build | database-migrate **manual**, db-schema-check **auto** | backend-deploy **auto** |
+| MCP + Flyway migration | ci-policy-check, database-verify, db-change-guard, mcp-test, migration-pending-notice | flyway-build, mcp-build | database-migrate **manual**, db-schema-check **auto** | mcp-deploy **auto** |
+| Flyway migration만 | ci-policy-check, database-verify, db-change-guard, migration-pending-notice | flyway-build | database-migrate **manual** | - |
+| Redis manifest만 | ci-policy-check, runtime-validate | - | - | redis-deploy **manual** |
+| CNPG manifest만 | ci-policy-check, cnpg-validate, db-change-guard | - | - | cnpg-deploy **manual** |
+| Kafka manifest만 | ci-policy-check, kafka-validate | - | - | kafka-deploy **manual** |
+| 공유 CI 파일만 (.gitlab-ci.yml) | agent-test, backend-test, ci-policy-check, cnpg-validate, database-verify, kafka-validate, mcp-test, runtime-validate | - | - | - |
+| docs만 | ci-policy-check | - | - | - |
+| Backend+Agent+MCP, DEPLOY_FREEZE=true | agent-test, backend-test, ci-policy-check, database-verify, freeze-notice, mcp-test, runtime-validate | agent-build, backend-build, mcp-build | db-schema-check **auto** | agent-deploy **manual**, backend-deploy **manual**, mcp-deploy **manual** |
+| Backend + Flyway, DEPLOY_FREEZE=true | backend-test, ci-policy-check, database-verify, db-change-guard, freeze-notice, migration-pending-notice, runtime-validate | backend-build, flyway-build | database-migrate **manual**, db-schema-check **auto** | backend-deploy **manual** |
+| web OPS_TARGET=backend | backend-test, database-verify, runtime-validate | backend-build | db-schema-check **auto** | backend-deploy **manual** |
+| web RUNTIME_CONFIG_ONLY=true | runtime-validate | - | - | backend-config-deploy **auto** |
+| web OPS_TASK=cnpg-verify | - | - | - | cnpg-verify **manual** |
+
+- 모든 push 시나리오에서 자동 mutation은 `backend-deploy`, `agent-deploy`, `mcp-deploy`뿐이다(`check_invariants_for_every_path`).
+- 교차 검증: "Dev push + 모든 경로" 22 job과 `when`이 GitLab Lint dry-run(ref=Dev)과 일치했다.
+
+### GitLab 설정 확인 (운영자)
+
+- process_mode 읽기 전용 확인:
+
+  ```bash
+  glab api projects/1446548/resource_groups/runtime-deploy | python3 -c 'import json,sys; print(json.load(sys.stdin)["process_mode"])'
+  ```
+
+- `oldest_first`가 아니면(Maintainer 이상, `api` scope token):
+
+  ```bash
+  CI_API_V4_URL=https://lab.ssafy.com/api/v4 CI_PROJECT_ID=1446548 \
+    GITLAB_RESOURCE_GROUP_TOKEN=<token> \
+    python3 k3s/runtime/scripts/configure-gitlab-resource-group.py
+  ```
+
+  스크립트는 `k3s/runtime/gitlab/resource-group-policy.env`의 값으로 맞추고 다시 읽어 확인한다. token과 응답 본문은 출력하지 않는다. token은 shell history에 남지 않게 입력한다.
+
+### 후속 작업
+
+- **MCP 계약 호출(E2)**: `tools/list`를 exec 없는 일회성 Job(streamable-http initialize → tools/list, 이미지 digest 고정)으로 확인하는 방식. 지금은 `/health`와 실제 이미지 SHA만 본다.
+- **redis/kafka 사후 검증 강화**: redis 인증 PING + backend `deployredis`, kafka broker 등록 3개 + under-replicated 0 + probe topic produce/consume.
+- **긴급 이미지 고정 ops task**: [runbook 6절](runbooks/app-deploy-failure.md). ECR lifecycle 정책 확인이 먼저다.
+- **`test-ai-runtime-env-delivery.sh` 기존 실패**: 커밋된 `k3s/mcp-server/env/prod.config.env`(`MCP_MODE=live`)와 테스트 기대값(mock)이 다르다. CI job에서 실행되지 않으며 Phase 7 변경과 무관하다. 담당자가 기대값을 정리한다.
+
