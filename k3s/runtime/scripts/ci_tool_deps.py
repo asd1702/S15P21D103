@@ -30,10 +30,16 @@ BUSYBOX = {
     "tac", "tail", "tar", "tee", "timeout", "touch", "tr", "uname", "uniq", "wc", "wget", "xargs",
 }
 IMAGE_TOOLS = {
-    "line/kubectl-kustomize:1.36.1-5.8.1": BUSYBOX | {"apk", "kubectl", "kustomize"},
+    "line/kubectl-kustomize:1.36.1-5.8.1@sha256:064f10f659382700e8c88ed0aa85c29fcaf0b295c910c797cf95f7036e5b5bd5": BUSYBOX | {"apk", "kubectl", "kustomize"},
     "alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc": BUSYBOX | {"apk"},
+    # Ubuntu (temurin): coreutils, bash, curl, wget, the JDK; no git, python3.
+    "eclipse-temurin:17-jdk@sha256:bc033b57e11b773c3043babfd664e7a5ef110805548b921cbfc3e8c67a0725d6":
+        BUSYBOX | {"bash", "curl", "java", "apt-get"},
+    # Debian trixie + Python 3.14 + uv (agent-test, mcp-test).
+    "ghcr.io/astral-sh/uv:0.12.19-python3.14-trixie-slim@sha256:a2657d5b8da6a702204e49b2ed2467597da15fb45eb9fee00304c127dad4b1e9":
+        (BUSYBOX - {"wget"}) | {"bash", "python3", "uv"},
     # Debian bookworm (buildpack-deps): coreutils, bash, git, curl, python3; no PyYAML, no kubectl.
-    "python:3.13-bookworm": BUSYBOX | {"bash", "git", "curl", "python3", "apt-get", "pip"},
+    "python:3.13-bookworm@sha256:227b6570d6ee07061ae6ca2eb04dedfb6d2b34045835f343065b9869e4d427ea": BUSYBOX | {"bash", "git", "curl", "python3", "apt-get", "pip"},
 }
 APK_PROVIDES = {
     "bash": {"bash"}, "git": {"git"}, "python3": {"python3"}, "py3-yaml": {"pymod:yaml"},
@@ -46,6 +52,8 @@ BUILTINS = {
     "command", "type", "unset", "wait", "break", "continue", ":", "umask", "exec", "time", "let",
     "shopt", "getopts", "hash", "!", "builtin", "kill", "ulimit",
 }
+# Build-tool wrappers committed to the repository and what they need to run.
+WRAPPERS = {"./gradlew": {"java"}}
 SEPARATORS = re.compile(r"\|\||&&|;;|[;|&(){}`]")
 KEYWORD_PREFIX = re.compile(r"^(?:then|do|else|elif|if|while|until|time|exec|!|in)\s+")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=\S*$")
@@ -297,6 +305,9 @@ def scan(text):
                 continue
             if SCRIPT_PATH.match(word):
                 calls.append(("python" if word.endswith(".py") else "exec", word))
+                continue
+            if word in WRAPPERS:
+                commands |= WRAPPERS[word]
                 continue
             if not re.fullmatch(r"[A-Za-z0-9_.+-]+", word):
                 raise ToolError(f"unparsed command word {word!r} in: {line.strip()[:160]}")

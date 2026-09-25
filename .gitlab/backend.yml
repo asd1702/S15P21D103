@@ -4,7 +4,7 @@ backend-test:
   tags:
     - k3s-ci
 
-  image: eclipse-temurin:17-jdk
+  image: eclipse-temurin:17-jdk@sha256:bc033b57e11b773c3043babfd664e7a5ef110805548b921cbfc3e8c67a0725d6
 
   # Deterministic test-only 32-byte AES key. Runtime keys are supplied only
   # through the production Secret delivery path, never through this job.

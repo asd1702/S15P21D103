@@ -20,10 +20,10 @@ database-verify:
   tags:
     - k3s-ci
 
-  image: eclipse-temurin:17-jdk
+  image: eclipse-temurin:17-jdk@sha256:bc033b57e11b773c3043babfd664e7a5ef110805548b921cbfc3e8c67a0725d6
 
   services:
-    - name: postgres:16
+    - name: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
       alias: postgres
 
   variables:
@@ -107,8 +107,8 @@ database-verify:
         - k3s/runtime/scripts/require-latest-desired-state.sh
 
   before_script:
-    - apt-get update
-    - apt-get install -y --no-install-recommends wget ca-certificates
+    # wget and CA certificates are part of the pinned temurin image.
+    - command -v wget >/dev/null
     - mkdir -p "$CI_PROJECT_DIR/.ci-tools"
     - |
       if [ ! -x "$CI_PROJECT_DIR/.ci-tools/flyway-${FLYWAY_VERSION}/flyway" ]; then

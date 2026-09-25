@@ -47,7 +47,7 @@ cnpg-validate:
     - k3s-ci
 
   image:
-    name: line/kubectl-kustomize:1.36.1-5.8.1
+    name: line/kubectl-kustomize:1.36.1-5.8.1@sha256:064f10f659382700e8c88ed0aa85c29fcaf0b295c910c797cf95f7036e5b5bd5
     entrypoint: [""]
 
   extends:
@@ -73,7 +73,7 @@ db-change-guard:
     - k3s-ci
 
   image:
-    name: line/kubectl-kustomize:1.36.1-5.8.1
+    name: line/kubectl-kustomize:1.36.1-5.8.1@sha256:064f10f659382700e8c88ed0aa85c29fcaf0b295c910c797cf95f7036e5b5bd5
     entrypoint: [""]
 
   variables:
