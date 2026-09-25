@@ -3,7 +3,8 @@
 # - MR into Dev: validation only (no build/migrate/deploy job matches it).
 # - Dev push: the only pipeline that builds, migrates and deploys.
 # - web/schedule on Dev: operator flows only, selected by an explicit
-#   variable; changes-based rules never match them.
+#   variable (OPS_TASK, OPS_TARGET, RUNTIME_CONFIG_ONLY); changes-based rules
+#   never match them. Exactly one flow per pipeline.
 # - Anything else (feature branch pushes, web without a known task): none.
 #
 # There is deliberately no $CI_OPEN_MERGE_REQUESTS rule: feature branch pushes
@@ -13,11 +14,17 @@ workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
-    # An ops task and the config-only flow are never mixed.
+    # Operator flows are never mixed.
     - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK && $RUNTIME_CONFIG_ONLY'
       when: never
-    # Known ops tasks only. Add new tasks here explicitly.
-    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK == "cnpg-verify"'
+    - if: '$CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TARGET && ($OPS_TASK || $RUNTIME_CONFIG_ONLY)'
+      when: never
+    # Known ops tasks only. Add new tasks here explicitly. Read-only tasks may
+    # be scheduled; mutating tasks are started by a person (web) only.
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE =~ /^(web|schedule)$/ && $OPS_TASK =~ /^(cnpg-verify|schema-verify)$/'
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TASK =~ /^(cnpg-switchover|cnpg-hibernate|cnpg-resume)$/'
+    # Reconcile one component to HEAD (web only; components.yml names).
+    - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(backend|redis|agent-server|mcp-server|flyway|cnpg|kafka)$/'
     - if: '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $RUNTIME_CONFIG_ONLY == "true"'
     - when: never
 
@@ -30,6 +37,7 @@ stages:
 include:
   - local: '.gitlab/common.yml'
   - local: '.gitlab/ci-policy.yml'
+  - local: '.gitlab/ops.yml'
   - local: '.gitlab/database.yml'
   - local: '.gitlab/cnpg.yml'
   - local: '.gitlab/runtime.yml'

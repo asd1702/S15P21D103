@@ -19,8 +19,10 @@ from pathlib import Path
 
 from cnpg_profiles import (
     PROFILE_RUNTIME,
+    RESUME_HINT,
     ProfileError,
     classify_profile,
+    is_hibernated,
     load_rendered_cluster_spec,
 )
 
@@ -185,6 +187,8 @@ def evaluate(snapshot, expected_profile):
     status = cluster.get("status") or {}
 
     # (1) Kubernetes / Cluster gates
+    add("cluster.not_hibernated", not is_hibernated(cluster),
+        "not hibernated" if not is_hibernated(cluster) else f"Cluster is hibernated; {RESUME_HINT}")
     try:
         live_profile = classify_profile(spec)
         add("cluster.spec_profile", live_profile == expected_profile,
@@ -380,6 +384,9 @@ def build_report(checks, expected_profile, expect_from, snapshot):
         # phase is informational only; it is never a gate.
         "cluster_phase": ((snapshot.get("cluster") or {}).get("status") or {}).get("phase"),
         "pg_conf_load_time": pg.get("conf_load_time"),
+        # Facts for ops preflights (e.g. switchover target sync_state); no secrets.
+        "current_primary": ((snapshot.get("cluster") or {}).get("status") or {}).get("currentPrimary"),
+        "replication": pg.get("replication"),
         "result": "FAIL" if failed else "PASS",
         "failed": failed,
         "checks": [check.__dict__ for check in checks],

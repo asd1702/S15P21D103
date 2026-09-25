@@ -32,7 +32,8 @@ if grep -Fq 'can_i create clusters.postgresql.cnpg.io' "${CNPG_DIR}/scripts/depl
   exit 1
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_preflight.py"
-for script in verify-cnpg-runtime.sh db-change-guard.sh test-cnpg-deploy-verify.sh test-db-change-guard.sh; do
+for script in verify-cnpg-runtime.sh db-change-guard.sh test-cnpg-deploy-verify.sh test-db-change-guard.sh \
+    cnpg-runtime-wait.sh ops-common.sh ops-cnpg-switchover.sh ops-cnpg-hibernation.sh install-kubectl-cnpg.sh test-cnpg-ops.sh; do
   bash -n "${CNPG_DIR}/scripts/${script}"
 done
 # Runtime verifier: verdict unit tests, static read-only contract, and fake
@@ -40,7 +41,12 @@ done
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "${CNPG_DIR}/scripts/test_cnpg_runtime_verify_scripts.py"
 PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-deploy-verify.sh"
+# Ops tasks (switchover, hibernate/resume): refusals before the single
+# mutating call, no automatic revert.
+PYTHONDONTWRITEBYTECODE=1 bash "${CNPG_DIR}/scripts/test-cnpg-ops.sh"
 bash "${CNPG_DIR}/scripts/test-db-change-guard.sh"
+# The selected DB profile must fit k3s/ACTIVE_PROFILE (Phase 6 D9).
+python3 "${ROOT_DIR}/k3s/runtime/scripts/check-profile-combo.py" --root "${ROOT_DIR}"
 
 render() {
   local name="$1"
@@ -193,10 +199,13 @@ cnpg_paths = {
     "k3s/database/cloudnative-pg/scripts/**/*",
 }
 shared_ci_paths = {".gitlab-ci.yml", ".gitlab/common.yml"}
-for rule in cnpg_ci[".cnpg-change-rules"]["rules"][:2]:
+change_rules = [rule for rule in cnpg_ci[".cnpg-change-rules"]["rules"] if "changes" in rule]
+if len(change_rules) != 2:
+    raise AssertionError("CNPG validation must have exactly the MR and Dev push change rules")
+for rule in change_rules:
     if not (cnpg_paths | shared_ci_paths).issubset(set(rule.get("changes", []))):
         raise AssertionError("CNPG validation changes must include all CNPG paths and the shared CI files")
-deploy_rule = cnpg_ci["cnpg-deploy"]["rules"][0]
+deploy_rule = next(rule for rule in cnpg_ci["cnpg-deploy"]["rules"] if "changes" in rule)
 if deploy_rule.get("when") != "manual" or not cnpg_paths.issubset(set(deploy_rule.get("changes", []))):
     raise AssertionError("CNPG deploy must remain manual and include all CNPG paths")
 if shared_ci_paths & set(deploy_rule.get("changes", [])):

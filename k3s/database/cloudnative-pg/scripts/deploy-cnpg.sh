@@ -29,7 +29,6 @@ POLL_INTERVAL_SECONDS="${CNPG_POLL_INTERVAL_SECONDS:-10}"
 PREP_MARGIN_SECONDS=240
 ROUND_OVERRUN_SECONDS=180
 DIAGNOSTICS_MARGIN_SECONDS=360
-REQUIRED_CONSECUTIVE_PASSES=3
 TMP_DIR="$(mktemp -d)"
 
 RESULT_PREFLIGHT="NOT_RUN"
@@ -53,22 +52,8 @@ fail() {
   exit 1
 }
 
-replication_mode_of() {
-  local line
-  line="$(grep '^REPLICATION-MODE:' "$1" | tail -n 1 || true)"
-  if [[ -n "${line}" ]]; then
-    printf '%s' "${line#REPLICATION-MODE: }"
-  else
-    printf 'UNKNOWN'
-  fi
-}
-
-summary_of() {
-  local line
-  line="$(grep '^SUMMARY:' "$1" | tail -n 1 || true)"
-  [[ -n "${line}" ]] || line="SUMMARY: FAIL(verifier error: $(tail -n 1 "$1"))"
-  printf '%s' "${line#SUMMARY: }"
-}
+# shellcheck source=cnpg-runtime-wait.sh
+source "${CNPG_DIR}/scripts/cnpg-runtime-wait.sh"
 
 section_start() {
   printf '\e[0Ksection_start:%s:%s[collapsed=%s]\r\e[0K%s\n' "$(date +%s)" "$1" "${3:-false}" "$2"
@@ -121,6 +106,8 @@ kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" get secret saddallar-
 kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" \
   get cluster saddallar-db -o json > "${TMP_DIR}/current.json" || \
   fail "Existing Cluster saddallar-db was not found; this deploy path only updates it."
+[[ "$(python3 "${CNPG_DIR}/scripts/cnpg_profiles.py" hibernated "${TMP_DIR}/current.json")" == "false" ]] || \
+  fail "Cluster saddallar-db is hibernated (cnpg.io/hibernation); run the ops pipeline OPS_TASK=cnpg-resume first. Nothing was applied."
 kubectl kustomize "${ENV_DIR}" > "${TMP_DIR}/desired.yaml"
 
 DESIRED_DATA="$(python3 "${CNPG_DIR}/scripts/cnpg_profiles.py" rendered "${TMP_DIR}/desired.yaml")" || \
@@ -323,34 +310,17 @@ RESULT_CONVERGE="OK"
 # failure resets the streak. Verifier failure is never downgraded.
 section_start cnpg_verify "(B) Runtime semantic verification"
 RESULT_SEMANTIC="FAIL"
-streak=0
-round=0
-last_summary="SUMMARY: FAIL(not run)"
-DEADLINE=$((SECONDS + SEMANTIC_SECONDS))
-while (( SECONDS < DEADLINE )); do
-  round=$((round + 1))
-  if bash "${VERIFY_SCRIPT}" --expect-from=git --no-diagnostics \
-      --report-dir="${REPORT_DIR}" --label="round-${round}" > "${TMP_DIR}/verify.out" 2>&1; then
-    streak=$((streak + 1))
-    echo "verify round ${round}: PASS (${streak}/${REQUIRED_CONSECUTIVE_PASSES})"
-  else
-    streak=0
-    last_summary="SUMMARY: $(summary_of "${TMP_DIR}/verify.out")"
-    echo "verify round ${round}: ${last_summary#SUMMARY: } (streak reset)"
-  fi
-  RESULT_REPLICATION_MODE="$(replication_mode_of "${TMP_DIR}/verify.out")"
-  if (( streak >= REQUIRED_CONSECUTIVE_PASSES )); then
-    break
-  fi
-  sleep "${POLL_INTERVAL_SECONDS}"
-done
-cat "${TMP_DIR}/verify.out"
+semantic_passed="false"
+if cnpg_wait_for_runtime git "${SEMANTIC_SECONDS}" "${POLL_INTERVAL_SECONDS}" round; then
+  semantic_passed="true"
+fi
+RESULT_REPLICATION_MODE="${CNPG_WAIT_REPLICATION_MODE}"
 section_end cnpg_verify
 
-if (( streak < REQUIRED_CONSECUTIVE_PASSES )); then
-  RESULT_SEMANTIC="${last_summary#SUMMARY: }"
+if [[ "${semantic_passed}" != "true" ]]; then
+  RESULT_SEMANTIC="${CNPG_WAIT_SUMMARY}"
   bash "${VERIFY_SCRIPT}" --diagnostics-only --report-dir="${REPORT_DIR}" || true
-  fail "CNPG runtime did not satisfy ${DESIRED_PROFILE} for ${REQUIRED_CONSECUTIVE_PASSES} consecutive checks within ${SEMANTIC_SECONDS}s. No corrective action was taken; see the diagnostics artifact and the CNPG deploy failure runbook."
+  fail "CNPG runtime did not satisfy ${DESIRED_PROFILE} for ${CNPG_REQUIRED_CONSECUTIVE_PASSES} consecutive checks within ${SEMANTIC_SECONDS}s. No corrective action was taken; see the diagnostics artifact and the CNPG deploy failure runbook."
 fi
 RESULT_SEMANTIC="OK"
-echo "CNPG deploy verified: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}, ${REQUIRED_CONSECUTIVE_PASSES} consecutive runtime passes"
+echo "CNPG deploy verified: profile=${DESIRED_PROFILE}, instances=${DESIRED_INSTANCES}, ${CNPG_REQUIRED_CONSECUTIVE_PASSES} consecutive runtime passes"

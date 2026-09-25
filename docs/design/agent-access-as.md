@@ -18,6 +18,7 @@
   | --- | --- |
   | `dev/database-topology` | `dev-database-topo-166tlf` |
   | `dev/database-schema` | `dev-database-sche-q00g1a` |
+  | `dev/ops/database` | `dev-ops-database-o7523l` |
   | `dev/backend` | `dev-backend-33ak8l` |
   | `dev/redis` | `dev-redis-gqog8k` |
   | `dev/agent-server` | `dev-agent-server-pe58da` |
@@ -34,6 +35,7 @@
 | `gitlab:project:1446548` | `ci-read` (+ ClusterRole `ci-read-nodes`) | clusters/failoverquorums/pods/pvc/events/services/deployments get·list·watch, pods/log get; nodes get·list(cluster) | 모든 agent job의 공통 기반(preflight, `can-i`, 진단) |
 | `gitlab:project:1446548` | `ci-runtime-collector` | jobs create/get/delete, `saddallar-db-monitor` Secret get(존재 확인) | `cnpg-verify`, `database-migrate` preflight, `cnpg-deploy` 사후 검증 |
 | `…:project_env:1446548:dev-database-topo-166tlf` | `ci-cnpg-deploy` | `clusters.postgresql.cnpg.io` get/patch (`resourceNames: [saddallar-db]`) | `cnpg-deploy` |
+| `…:project_env:1446548:dev-ops-database-o7523l` | `ci-cnpg-ops` | `clusters.postgresql.cnpg.io` get/patch, `clusters/status` patch (`resourceNames: [saddallar-db]`), pods/pvc list, nodes get(cluster) | `cnpg-switchover`, `cnpg-hibernate`, `cnpg-resume` (Phase 6) |
 | `…:project_env:1446548:dev-database-sche-q00g1a` | `ci-flyway-migrate` | `saddallar-db-rw` Service get, `saddallar-db-app` Secret get, jobs create/get/delete, pods/log get | `database-migrate` |
 | `…:project_env:1446548:dev-backend-33ak8l` | `ci-backend-deploy` | deployments/services/ingresses/servicemonitors get·create·patch, configmaps/secrets get·list·create·patch·**delete**(prune) | `backend-deploy`, `backend-config-deploy` |
 | `…:project_env:1446548:dev-redis-gqog8k` | `ci-redis-deploy` | redis deployment/service get·create·patch, secrets get·list·create·patch | `redis-deploy` |

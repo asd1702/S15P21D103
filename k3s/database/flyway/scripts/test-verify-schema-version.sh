@@ -18,6 +18,7 @@ args=" $* "
 if [[ "$1 $2" == "config current-context" ]]; then echo "${FAKE_CONTEXT}"; exit 0; fi
 case "${args}" in
   *" auth can-i "*) echo yes ;;
+  *" get cluster saddallar-db "*) cat "${FAKE_DIR}/cluster.json" ;;
   *" create -f "*)
     manifest="${@: -1}"
     cp "${manifest}" "${FAKE_DIR}/manifest.yaml"
@@ -54,6 +55,11 @@ run_case() {
   case_dir="${WORK}/${name}"
   mkdir -p "${case_dir}"
   : > "${case_dir}/calls.log"
+  if [[ "${mode}" == "hibernated" ]]; then
+    echo '{"kind":"Cluster","metadata":{"annotations":{"cnpg.io/hibernation":"on"}},"status":{}}' > "${case_dir}/cluster.json"
+  else
+    echo '{"kind":"Cluster","metadata":{"annotations":{}},"status":{"conditions":[]}}' > "${case_dir}/cluster.json"
+  fi
   if [[ "${mode}" == "denied" ]]; then
     printf '0 1' > "${case_dir}/job-status"
     printf 'PG_COLLECT_JSON_BEGIN\nERROR:  permission denied for table flyway_schema_history\n' > "${case_dir}/logs"
@@ -88,6 +94,9 @@ expect "database ahead fails with its own message" '[[ ${rc} -ne 0 ]] && grep -q
 
 run_case denied denied
 expect "unreadable history fails and names the grant migration" '[[ ${rc} -ne 0 ]] && grep -q "FAIL\[unreadable\]" "${LAST}/out.log" && grep -q "V202609251200__grant_monitor_read_flyway_history.sql" "${LAST}/out.log"'
+
+run_case hibernated hibernated
+expect "hibernated cluster fails closed before any Job" '[[ ${rc} -ne 0 ]] && grep -q "is hibernated" "${LAST}/out.log" && grep -q "OPS_TASK=cnpg-resume" "${LAST}/out.log" && ! grep -q " create " "${LAST}/calls.log"'
 
 run_case wrong-context equal "other-context"
 expect "mismatched kubectl context is refused before any Job" '[[ ${rc} -ne 0 ]] && ! grep -q " create " "${LAST}/calls.log"'

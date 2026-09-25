@@ -115,6 +115,8 @@ HA 테스트 후 worker를 줄일 때는 다음 순서를 지킨다.
 
 Runtime 전체를 장기간 사용하지 않는다면 축소 배포 상태를 확인한 뒤 control
 plane과 app-01을 포함한 runtime EC2 전체를 중지할 수 있다.
+전체 중지/시작은 DB hibernation을 포함한
+[EC2 전체 중지/시작 runbook](runbooks/ec2-stop-start.md)을 따른다(EC2는 terminate하지 않는다).
 
 ## 오래된 Pipeline
 

@@ -89,8 +89,16 @@ def main():
         assert "APPKEY_ENC_KEY_V1" not in job.get("variables", {})
 
     redis_rules = runtime[".redis-deploy-rules"]["rules"]
-    assert "RUNTIME_CONFIG_ONLY" in str(redis_rules[0])
-    assert "REDIS_CONFIG_ONLY" in str(redis_rules[0])
+    # Phase 6: the OPS_TARGET reconcile rule comes first (manual), then the
+    # config-only web flow; push rules follow. The web flows are exclusive
+    # (workflow:rules never admits both), so their order does not matter.
+    assert redis_rules[0] == {
+        "if": '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(redis)$/',
+        "when": "manual",
+        "allow_failure": False,
+    }
+    assert "RUNTIME_CONFIG_ONLY" in str(redis_rules[1])
+    assert "REDIS_CONFIG_ONLY" in str(redis_rules[1])
     # Phase 3: Redis deploy trigger = redis + runtime-shared + profile
     # (src/state/ci-own); shared CI files never expose the Redis mutation.
     expected_redis_changes = {
@@ -107,7 +115,10 @@ def main():
         "k3s/runtime/scripts/sync-runtime-config.sh",
         "k3s/ACTIVE_PROFILE",
     }
-    for rule in redis_rules[1:]:
+    push_rules = [rule for rule in redis_rules if "changes" in rule]
+    assert len(push_rules) == 3  # freeze, auto, manual
+    assert 'DEPLOY_FREEZE == "true"' in push_rules[0]["if"] and push_rules[0]["when"] == "manual"
+    for rule in push_rules:
         assert set(changes(rule)) == expected_redis_changes
         assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab/backend.yml"} & set(changes(rule))
         assert not {".gitlab-ci.yml", ".gitlab/common.yml"} & set(changes(rule))
@@ -153,12 +164,16 @@ def main():
     for job_name in ("backend-test", "backend-build", "backend-deploy"):
         for runtime_path in ("k3s/runtime/overlays/**/*", "k3s/runtime/scripts/deploy-backend-runtime.sh", "k3s/runtime/scripts/materialize-runtime-inputs.sh"):
             assert runtime_path in rules_text(backend[job_name]), (job_name, runtime_path)
+        reconcile_if = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(backend)$/'
         for rule in backend[job_name]["rules"]:
+            if rule["if"] == reconcile_if:
+                continue  # Phase 6 OPS_TARGET=backend reconcile; the only web rule allowed
             assert (
                 '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"]
                 or rule["if"] == '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
             ), (job_name, rule)
             assert "web" not in rule["if"], (job_name, rule)
+            assert "RUNTIME_CONFIG_ONLY" not in rule["if"], (job_name, rule)
     assert all("merge_request_event" not in rule["if"] for rule in backend["backend-build"]["rules"])
     assert all("merge_request_event" not in rule["if"] for rule in backend["backend-deploy"]["rules"])
 
@@ -172,7 +187,11 @@ def main():
         assert app_path not in rules_text(database["flyway-build"]), app_path
     # database-verify still runs the Backend schema smoke test on BE changes.
     assert "BE/**/*" in rules_text(database["database-verify"])
+    migrate_reconcile = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(flyway)$/'
     for rule in database["database-migrate"]["rules"]:
+        if rule["if"] == migrate_reconcile:
+            assert rule["when"] == "manual", rule  # Phase 6 reconcile: one explicit click
+            continue
         assert '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"], rule
 
     required_fragments = (

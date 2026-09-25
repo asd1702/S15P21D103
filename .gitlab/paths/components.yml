@@ -22,6 +22,7 @@ ci-shared:
   - .gitlab-ci.yml
   - .gitlab/common.yml
   - .gitlab/ci-policy.yml
+  - .gitlab/ops.yml
   - .gitlab/paths/**/*
   - k3s/runtime/gitlab/**/*
   - k3s/runtime/scripts/require-latest-desired-state.sh
@@ -138,6 +139,11 @@ components:
     validate-extra:
       - k3s/infra/kafka/bootstrap/**/*
 
+# OPS_TARGET=<component> web pipelines (Phase 6) reconcile one component to
+# HEAD: ci_paths.py sync gives every validate/build/deploy job an OPS_TARGET
+# rule for its components (validation also for validate-uses); deploys stay
+# manual, read-only jobs run automatically.
+#
 # Which trigger set each job uses. `components` lists the components whose
 # class set is unioned. `guard` marks mutation jobs: their latest
 # desired-state guard paths are the deploy set plus guard-extra
@@ -159,7 +165,7 @@ jobs:
   flyway-build:          {components: [flyway], class: build}
   database-migrate:      {components: [flyway], class: deploy, guard: true}
   # Read-only live schema version gate for the deploys that read the app schema.
-  db-schema-check:       {components: [backend, mcp-server], class: deploy}
+  db-schema-check:       {components: [backend, mcp-server], class: deploy, read-only: true}
   cnpg-validate:         {components: [cnpg], class: validate}
   cnpg-deploy:           {components: [cnpg], class: deploy, guard: true}
   kafka-validate:        {components: [kafka], class: validate}
