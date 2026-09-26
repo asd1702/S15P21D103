@@ -173,7 +173,10 @@ export default function MyPageMobile() {
               <span className={style.cardIcon}><ReceiptText size={18} strokeWidth={1.6} /></span>
             </div>
 
-            {isOrdersLoading ? (
+            {/* 계좌가 없으면 부를 내역 자체가 없다. 포트폴리오와 같은 말로 안내한다. */}
+            {accountStatus === "disconnected" ? (
+              <p className={style.cardState}>계좌를 연결하면 매매 내역이 보여요.</p>
+            ) : isOrdersLoading ? (
               <p className={style.cardState}>불러오는 중…</p>
             ) : ordersError ? (
               <p className={style.cardState}>{ordersError}</p>
@@ -196,9 +199,15 @@ export default function MyPageMobile() {
               </>
             )}
 
-            <Link className={style.cardCta} to="/orders">
-              매매 내역 보기<ChevronRight size={16} />
-            </Link>
+            {accountStatus !== "disconnected" ? (
+              <Link className={style.cardCta} to="/orders">
+                매매 내역 보기<ChevronRight size={16} />
+              </Link>
+            ) : (
+              <button type="button" className={style.cardCta} disabled>
+                매매 내역 보기<ChevronRight size={16} />
+              </button>
+            )}
           </section>
         </Carousel>
 
