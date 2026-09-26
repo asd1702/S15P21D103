@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronRight, LineChart, MessageSquarePlus, PanelLeft, Pencil, Plus, ReceiptText, Search, Settings, Trash2, Wallet, X } from "lucide-react";
+import { ArrowRight, ChevronRight, MessageSquarePlus, PanelLeft, Pencil, Plus, ReceiptText, Search, Settings, Trash2, Wallet, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import logo from "../../../assets/logo.svg";
 import { SERVER_EVENT } from "../../../api/eventStream";
@@ -22,8 +22,8 @@ import { useCreateChatRoom } from "../hooks/useCreateChatRoom";
 import { useDeleteChatRoom } from "../hooks/useDeleteChatRoom";
 import { useRenameChatRoom } from "../hooks/useRenameChatRoom";
 import style from "../css/Chat.mobile.module.css";
-// 랜딩과 같은 목록을 쓴다. 서랍의 "오늘의 시장" 카드도 여기 질문을 입력창에 채운다.
-import { MARKET_QUESTION, SUGGESTED_QUESTIONS } from "../../../data/exampleQuestions";
+// 랜딩과 같은 목록을 쓴다.
+import { SUGGESTED_QUESTIONS } from "../../../data/exampleQuestions";
 import BackgroundGlow from "../../../components/BackgroundGlow/BackgroundGlow";
 import NotificationBell from "../../../components/Notifications/NotificationBell";
 import { parseServerTime } from "../../../utils/serverTime";
@@ -427,21 +427,6 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
         */}
         {!query && (
           <div className={style.drawerSummary}>
-            <button
-              type="button"
-              className={style.summaryCard}
-              onClick={() => { setDraft(MARKET_QUESTION); closeDrawer(); setActiveChatId(null); }}
-            >
-              <span className={style.summaryHead}>
-                <LineChart size={15} aria-hidden="true" />오늘의 시장
-              </span>
-              <strong>오늘 시장 어땠는지 물어보기</strong>
-              <span className={style.summaryHint}>
-                사달라가 지수와 업종 흐름을 정리해 줘요
-                <ChevronRight size={14} aria-hidden="true" />
-              </span>
-            </button>
-
             <button
               type="button"
               className={style.summaryCard}

@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { getAccountBalance, type BalancePosition } from "../../../../api/accountApi";
+import { MARKET_QUESTION } from "../../../../data/exampleQuestions";
 import { ApiError } from "../../../../api/apiClient";
 import style from "./ComposerActionMenu.module.css";
 
@@ -449,6 +450,12 @@ export default function ComposerActionMenu({
                   <span className={style.actionCopy}>
                     <strong>주문 요청 만들기</strong>
                     <small>매수·매도 조건을 빠짐없이 작성해요</small>
+                  </span>
+                </button>
+                <button type="button" onClick={() => addDraft(MARKET_QUESTION)}>
+                  <span className={style.actionCopy}>
+                    <strong>오늘의 시장</strong>
+                    <small>지수와 업종 흐름을 물어봐요</small>
                   </span>
                 </button>
               </div>

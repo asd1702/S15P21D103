@@ -86,11 +86,15 @@
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  content: "01";
+  content: counter(action, decimal-leading-zero);
 }
 
-.actionList > button:nth-child(2)::before {
-  content: "02";
+.actionList {
+  counter-reset: action;
+}
+
+.actionList > button {
+  counter-increment: action;
 }
 
 .actionList > button:hover,
