@@ -230,7 +230,11 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
         </button>
         <h1 className={style.headerTitle}>{activeRoom?.chatTitle ?? "사달라"}</h1>
         <div className={style.headerActions}>
-          <NotificationBell inline />
+          {/*
+            서랍이 열리면 화면 대부분을 덮지만 오른쪽 끝은 반투명 막만 덮는다.
+            알림 버튼이 그 틈으로 비쳐 눌릴 것처럼 보여서, 열려 있는 동안 감춘다.
+          */}
+          {!isDrawerOpen && <NotificationBell inline />}
           <button
             type="button"
             className={style.headerButton}

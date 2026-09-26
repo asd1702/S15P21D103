@@ -163,6 +163,18 @@ export default function ComposerActionMenu({
       if (trigger === undefined) {
         return;
       }
+
+      /*
+       * 좁은 화면에서는 패널이 화면 아래에 붙는다(position: fixed). 이때는 입력줄
+       * 높이를 CSS 에 적어 둔 값으로 짐작하지 않고, 버튼 위치에서 직접 잰다.
+       * 탭바·키보드·안전영역에 따라 입력줄 높이가 달라져 겹치기 때문이다.
+       */
+      if (getComputedStyle(panel).position === "fixed") {
+        panel.style.bottom = `${window.innerHeight - trigger.top + PANEL_GAP}px`;
+        panel.style.maxHeight = `${Math.max(trigger.top - PANEL_GAP * 2, 200)}px`;
+        return;
+      }
+
       const height = panel.getBoundingClientRect().height;
       const below = window.innerHeight - trigger.bottom - PANEL_GAP;
       const above = trigger.top - PANEL_GAP;
