@@ -474,3 +474,43 @@
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
 }
+
+/* 고를 질문 목록. 종목 목록과 달리 오른쪽에 붙는 값이 없어 한 줄로 쌓는다. */
+.questionList {
+  display: grid;
+  gap: 6px;
+}
+
+.questionList > button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid rgb(255 255 255 / 6%);
+  border-radius: 11px;
+  background: rgb(5 5 7 / 55%);
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.questionList > button:hover,
+.questionList > button:focus-visible {
+  border-color: rgb(119 106 255 / 42%);
+  background: rgb(91 76 240 / 9%);
+  outline: none;
+}
+
+.questionList strong {
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.questionList small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}

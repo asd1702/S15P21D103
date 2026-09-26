@@ -73,6 +73,47 @@ export const MARKET_EXAMPLE_INDEX = EXAMPLE_QUESTIONS.findIndex(
 /** 채팅 추천 질문·서랍의 "오늘의 시장" 카드가 쓰는 질문 문장 */
 export const MARKET_QUESTION = EXAMPLE_QUESTIONS[MARKET_EXAMPLE_INDEX].question;
 
+export interface MarketQuestion {
+  /** 목록에 보이는 짧은 이름 */
+  label: string;
+  /** 입력창에 들어갈 문장 */
+  question: string;
+  /** 무엇을 받아볼 수 있는지 한 줄 설명 */
+  hint: string;
+}
+
+/**
+ * "오늘의 시장"에서 고를 수 있는 질문.
+ *
+ * <p>AI 가 실제로 쓸 수 있는 도구(지수·등락률·뉴스)에 맞춰 골랐다. 도구가 없는
+ * 질문을 넣으면 답을 못 만들고 시간만 쓴다.</p>
+ *
+ * <p>넷 다 사실을 묻는다. 무엇을 사고팔지 묻는 문장은 두지 않는다 — 그 판단은
+ * 자격을 갖춘 곳의 몫이고, AI 프롬프트도 권유를 막고 있다.</p>
+ */
+export const MARKET_QUESTIONS: readonly MarketQuestion[] = [
+  {
+    label: "오늘 시장 분위기",
+    question: MARKET_QUESTION,
+    hint: "지수와 업종 흐름을 한 번에 정리해요",
+  },
+  {
+    label: "코스피·코스닥 지수",
+    question: "코스피와 코스닥 지수 알려줘",
+    hint: "지금 지수와 전일 대비 등락을 확인해요",
+  },
+  {
+    label: "많이 오른 종목",
+    question: "오늘 많이 오른 종목 알려줘",
+    hint: "등락률 상위 종목을 확인해요",
+  },
+  {
+    label: "시장 뉴스",
+    question: "오늘 시장 주요 뉴스 정리해줘",
+    hint: "최근 뉴스를 모아서 정리해요",
+  },
+];
+
 /** 채팅 화면의 추천 질문 줄. 문장만 뽑아 쓴다. */
 export const SUGGESTED_QUESTIONS: readonly string[] = EXAMPLE_QUESTIONS.map(
   (example) => example.question,

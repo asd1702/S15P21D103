@@ -7,14 +7,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { getAccountBalance, type BalancePosition } from "../../../../api/accountApi";
-import { MARKET_QUESTION } from "../../../../data/exampleQuestions";
+import { MARKET_QUESTIONS } from "../../../../data/exampleQuestions";
 import { ApiError } from "../../../../api/apiClient";
 import style from "./ComposerActionMenu.module.css";
 
 type MenuView =
   | "menu"
   | "holdings"
-  | "order";
+  | "order"
+  | "market";
 type OrderSide = "BUY" | "SELL";
 type OrderType = "MARKET" | "LIMIT";
 type HoldingsState = "idle" | "loading" | "ready" | "disconnected" | "error";
@@ -440,6 +441,12 @@ export default function ComposerActionMenu({
                 </div>
               </div>
               <div className={style.actionList}>
+                <button type="button" onClick={() => { setView("market"); setError(""); }}>
+                  <span className={style.actionCopy}>
+                    <strong>오늘의 시장</strong>
+                    <small>지수와 업종 흐름을 물어봐요</small>
+                  </span>
+                </button>
                 <button type="button" onClick={openHoldings}>
                   <span className={style.actionCopy}>
                     <strong>보유종목 선택</strong>
@@ -450,12 +457,6 @@ export default function ComposerActionMenu({
                   <span className={style.actionCopy}>
                     <strong>주문 요청 만들기</strong>
                     <small>매수·매도 조건을 빠짐없이 작성해요</small>
-                  </span>
-                </button>
-                <button type="button" onClick={() => addDraft(MARKET_QUESTION)}>
-                  <span className={style.actionCopy}>
-                    <strong>오늘의 시장</strong>
-                    <small>지수와 업종 흐름을 물어봐요</small>
                   </span>
                 </button>
               </div>
@@ -737,6 +738,37 @@ export default function ComposerActionMenu({
               <button type="button" className={style.primaryButton} onClick={addOrder}>
                 주문 초안 추가
               </button>
+            </div>
+          )}
+
+          {view === "market" && (
+            <div className={style.detail}>
+              <button
+                type="button"
+                className={style.backButton}
+                aria-label="기능 목록으로 돌아가기"
+                onClick={() => {
+                  setView("menu");
+                  setError("");
+                }}
+              >
+                기능 목록
+              </button>
+              <h2>오늘의 시장</h2>
+              <p>궁금한 것을 고르면 질문이 입력창에 채워져요.</p>
+
+              <div className={style.questionList}>
+                {MARKET_QUESTIONS.map((item) => (
+                  <button
+                    type="button"
+                    key={item.question}
+                    onClick={() => addDraft(item.question)}
+                  >
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
