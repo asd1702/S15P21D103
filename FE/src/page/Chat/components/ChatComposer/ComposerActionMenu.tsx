@@ -7,13 +7,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { getAccountBalance, type BalancePosition } from "../../../../api/accountApi";
+import { MARKET_QUESTIONS } from "../../../../data/exampleQuestions";
 import { ApiError } from "../../../../api/apiClient";
 import style from "./ComposerActionMenu.module.css";
 
 type MenuView =
   | "menu"
   | "holdings"
-  | "order";
+  | "order"
+  | "market";
 type OrderSide = "BUY" | "SELL";
 type OrderType = "MARKET" | "LIMIT";
 type HoldingsState = "idle" | "loading" | "ready" | "disconnected" | "error";
@@ -161,6 +163,18 @@ export default function ComposerActionMenu({
       if (trigger === undefined) {
         return;
       }
+
+      /*
+       * 좁은 화면에서는 패널이 화면 아래에 붙는다(position: fixed). 이때는 입력줄
+       * 높이를 CSS 에 적어 둔 값으로 짐작하지 않고, 버튼 위치에서 직접 잰다.
+       * 탭바·키보드·안전영역에 따라 입력줄 높이가 달라져 겹치기 때문이다.
+       */
+      if (getComputedStyle(panel).position === "fixed") {
+        panel.style.bottom = `${window.innerHeight - trigger.top + PANEL_GAP}px`;
+        panel.style.maxHeight = `${Math.max(trigger.top - PANEL_GAP * 2, 200)}px`;
+        return;
+      }
+
       const height = panel.getBoundingClientRect().height;
       const below = window.innerHeight - trigger.bottom - PANEL_GAP;
       const above = trigger.top - PANEL_GAP;
@@ -439,6 +453,12 @@ export default function ComposerActionMenu({
                 </div>
               </div>
               <div className={style.actionList}>
+                <button type="button" onClick={() => { setView("market"); setError(""); }}>
+                  <span className={style.actionCopy}>
+                    <strong>오늘의 시장</strong>
+                    <small>지수와 업종 흐름을 물어봐요</small>
+                  </span>
+                </button>
                 <button type="button" onClick={openHoldings}>
                   <span className={style.actionCopy}>
                     <strong>보유종목 선택</strong>
@@ -730,6 +750,37 @@ export default function ComposerActionMenu({
               <button type="button" className={style.primaryButton} onClick={addOrder}>
                 주문 초안 추가
               </button>
+            </div>
+          )}
+
+          {view === "market" && (
+            <div className={style.detail}>
+              <button
+                type="button"
+                className={style.backButton}
+                aria-label="기능 목록으로 돌아가기"
+                onClick={() => {
+                  setView("menu");
+                  setError("");
+                }}
+              >
+                기능 목록
+              </button>
+              <h2>오늘의 시장</h2>
+              <p>궁금한 것을 고르면 질문이 입력창에 채워져요.</p>
+
+              <div className={style.questionList}>
+                {MARKET_QUESTIONS.map((item) => (
+                  <button
+                    type="button"
+                    key={item.question}
+                    onClick={() => addDraft(item.question)}
+                  >
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
