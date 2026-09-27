@@ -265,10 +265,24 @@ async def test_compare_searches_both_and_renders_side_by_side() -> None:
         stock_intent=intent_node(mode="COMPARE", stock="삼성전자", compare_stock="SK하이닉스"),
     )
 
-    assert fake.calls[:2] == [
-        ("search_stock", {"query": "삼성전자", "limit": 5}),
-        ("search_stock", {"query": "SK하이닉스", "limit": 5}),
+    # ToolNode는 한 메시지의 호출을 병렬로 실행하므로 실행 순서는 보장되지 않는다.
+    # 사용자가 말한 순서는 실행 기록이 아니라 호출 계획(AIMessage)에서 확인한다.
+    search_plan = next(
+        message
+        for message in result["messages"]
+        if isinstance(message, AIMessage) and message.tool_calls
+    )
+    assert [call["args"] for call in search_plan.tool_calls] == [
+        {"query": "삼성전자", "limit": 5},
+        {"query": "SK하이닉스", "limit": 5},
     ]
+    assert sorted(fake.calls[:2], key=str) == sorted(
+        [
+            ("search_stock", {"query": "삼성전자", "limit": 5}),
+            ("search_stock", {"query": "SK하이닉스", "limit": 5}),
+        ],
+        key=str,
+    )
     assert sorted(fake.calls[2:], key=str) == sorted(
         [
             ("get_stock_quote", {"symbol": "005930"}),
