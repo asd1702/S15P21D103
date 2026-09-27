@@ -38,6 +38,10 @@ GUARD_CODE = "CHAT_AI_JOB_IN_PROGRESS"
 DEFAULT_LEVELS = "2,5,10,20"
 DEFAULT_MESSAGE = "삼성전자 현재가 알려줘"
 CORRECTNESS_VERDICTS = {"GUARD_VIOLATION", "MESSAGE_MISMATCH"}
+# Second 202 arrived only after the first job's terminal event was observed: the
+# guard had legitimately been released. Not a correctness failure, but the round
+# did not test concurrency (jobs finish faster than the burst's arrival spread).
+REACCEPT_VERDICT = "SEQUENTIAL_REACCEPT"
 
 
 class B2Client:
@@ -99,6 +103,8 @@ class B2Client:
             "status": status,
             "error_code": error_code,
             "message_id": message_id,
+            "sent_mono": started,
+            "received_mono": started + elapsed_ms / 1000,
             "elapsed_ms": elapsed_ms,
             "transport_error": transport_error,
             "content": content,
@@ -138,6 +144,7 @@ class ChatEventRecorder(e1.SseListener):
             self.chat_events.setdefault(chat_id, []).append({
                 "eventType": payload.get("eventType"),
                 "aiJobId": payload.get("aiJobId"),
+                "mono": time.perf_counter(),
             })
             self.chat_condition.notify_all()
 
@@ -202,6 +209,16 @@ def run_round(
 
         events = recorder.events_for(chat_id)
         job_ids = {e["aiJobId"] for e in events if isinstance(e["aiJobId"], int)}
+        burst_start = min(r["sent_mono"] for r in burst)
+        burst_spread_ms = (max(r["received_mono"] for r in burst) - burst_start) * 1000
+        terminal_times = sorted(e["mono"] for e in events if e["eventType"] in e1.TERMINAL_EVENTS)
+        first_terminal_ms = (terminal_times[0] - burst_start) * 1000 if terminal_times else None
+        last_accept_mono = max((r["received_mono"] for r in accepted), default=None)
+        # Conservative: a 202 received after the first terminal event was observed
+        # may have been committed after the guard was released.
+        reaccept_after_release = (
+            len(accepted) == 2 and terminal_times and last_accept_mono > terminal_times[0]
+        )
         terminals = [e["eventType"] for e in events if e["eventType"] in e1.TERMINAL_EVENTS]
         completed = terminals.count(e1.SUCCESS_EVENT)
 
@@ -213,7 +230,7 @@ def run_round(
             + ([followup["content"]] if followup and followup["status"] == 202 else [])
         )
 
-        if len(accepted) > 1:
+        if len(accepted) > 1 and not reaccept_after_release:
             verdict = "GUARD_VIOLATION"
         elif user_contents != expected_user or assistant_count != completed:
             verdict = "MESSAGE_MISMATCH"
@@ -225,6 +242,8 @@ def run_round(
             verdict = "TERMINAL_MISSING"
         elif any(t != e1.SUCCESS_EVENT for t in terminals):
             verdict = "AI_FAILED"
+        elif reaccept_after_release:
+            verdict = REACCEPT_VERDICT if len(job_ids) == 2 and completed == 2 else "GUARD_VIOLATION"
         elif followup is None or followup["status"] != 202 or not followup_done:
             verdict = "RELEASE_FAIL"
         elif len(job_ids) != 2 or completed != 2:
@@ -244,6 +263,10 @@ def run_round(
                 f"{r['status']}:{r['error_code'] or r['transport_error'] or ''}" for r in unexpected
             ),
             "burst_latency_ms": [round(r["elapsed_ms"], 1) for r in burst],
+            "burst_spread_ms": round(burst_spread_ms, 1),
+            "first_terminal_after_burst_ms": round(first_terminal_ms, 1) if first_terminal_ms is not None else None,
+            # The round tests concurrency only if the first job outlives every burst request.
+            "condition_met": first_terminal_ms is not None and first_terminal_ms > burst_spread_ms,
             "followup_status": followup["status"] if followup else None,
             "distinct_ai_jobs": len(job_ids),
             "completed_events": completed,
@@ -263,6 +286,7 @@ ROUND_FIELDS = [
     "concurrency", "round", "chat_id", "verdict", "accepted", "guard_409", "unexpected",
     "unexpected_statuses", "followup_status", "distinct_ai_jobs", "completed_events",
     "terminal_events", "user_messages", "assistant_messages", "burst_latency_ms",
+    "burst_spread_ms", "first_terminal_after_burst_ms", "condition_met",
 ]
 
 
@@ -282,6 +306,8 @@ def summarize(rounds: list[dict[str, Any]], levels: list[int]) -> list[dict[str,
             "pass": verdicts.get("PASS", 0),
             "verdicts": verdicts,
             "correctness_violations": sum(verdicts.get(v, 0) for v in CORRECTNESS_VERDICTS),
+            "sequential_reaccepts": verdicts.get(REACCEPT_VERDICT, 0),
+            "rounds_condition_not_met": sum(1 for r in level_rounds if not r.get("condition_met", True)),
             "burst_request_latency": e1.latency_summary(latencies),
         })
     return summary
@@ -381,12 +407,17 @@ def main() -> int:
         levels_summary = summarize(rounds, levels)
         all_ran = len(rounds) == len(levels) * args.rounds
         correctness_violations = sum(s["correctness_violations"] for s in levels_summary)
+        condition_not_met = sum(s["rounds_condition_not_met"] for s in levels_summary)
         if correctness_violations:
             status = "CORRECTNESS_FAIL"
-        elif all_ran and all(r["verdict"] == "PASS" for r in rounds):
-            status = "PASS"
-        else:
+        elif not all_ran or any(r["verdict"] not in ("PASS", REACCEPT_VERDICT) for r in rounds):
             status = "FAIL"
+        elif condition_not_met or any(r["verdict"] == REACCEPT_VERDICT for r in rounds):
+            # Correct so far, but some rounds did not actually overlap the burst with
+            # an active job; raise LLM_MOCK_DELAY_MS and rerun to claim PASS.
+            status = "INCONCLUSIVE"
+        else:
+            status = "PASS"
         summary = {
             "schema_version": 1,
             "run_id": run_id,
@@ -399,6 +430,7 @@ def main() -> int:
             "status": status,
             "stop_reason": stop_reason,
             "correctness_violations": correctness_violations,
+            "rounds_condition_not_met": condition_not_met,
             "sse_listener_error": recorder.error,
             "levels": levels_summary,
             "created_at_utc": e1.iso_utc(),
@@ -406,7 +438,11 @@ def main() -> int:
         (run_root / "summary.json").write_text(
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-        print(f"[B2] status={status} correctness_violations={correctness_violations} results: {run_root}")
+        print(f"[B2] status={status} correctness_violations={correctness_violations} "
+              f"rounds_condition_not_met={condition_not_met} results: {run_root}")
+        if condition_not_met:
+            print("[B2] some jobs finished before the burst fully arrived; raise LLM_MOCK_DELAY_MS "
+                  "(e.g. 1500) so every burst request overlaps an active job", flush=True)
         return 0 if status == "PASS" else 2
     except (HarnessError, e1.SreInputError) as error:
         print(f"B2_HARNESS_ERROR: {error}", file=sys.stderr)

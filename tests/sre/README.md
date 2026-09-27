@@ -385,6 +385,8 @@ python3 tests/sre/scripts/run-b2-same-chat.py --env-file tests/sre/env/.env.e1 \
 
 결과는 `tests/sre/results/<RUN_ID>/`의 `summary.json`, `rounds.csv`, `sse-events.jsonl`이다. `GUARD_VIOLATION`(202가 2건 이상이거나 job 중복)과 `MESSAGE_MISMATCH`(거절된 요청의 메시지가 저장됨)는 correctness 위반이며 `status=CORRECTNESS_FAIL`이다. `UNEXPECTED_STATUS`(5xx, timeout, 다른 4xx), `TERMINAL_MISSING`, `AI_FAILED`, `RELEASE_FAIL`은 가용성/harness 실패로 따로 센다. `burst_request_latency`는 락 대기로 409 응답이 얼마나 늦어지는지 보는 지표다.
 
+동시 요청이 도착하는 시간 퍼짐(`burst_spread_ms`, 네트워크 꼬리로 최대 약 1.1초)보다 첫 job이 먼저 끝나면, 늦게 온 요청은 가드가 풀린 뒤 정상 수락된다. harness는 두 번째 202를 첫 job의 terminal event 관측 뒤에 받았으면 `SEQUENTIAL_REACCEPT`로 분류하고 correctness 위반으로 세지 않는다(SSE 전달 지연만큼은 보수적으로 위반 쪽으로 판정). 첫 job이 burst보다 오래 살아야 라운드가 실제로 동시성을 검증하므로(`condition_met`), 그렇지 않은 라운드가 있거나 `SEQUENTIAL_REACCEPT`가 있으면 전체 status는 `PASS`가 아니라 `INCONCLUSIVE`다. 이때는 LLM mock에 `LLM_MOCK_DELAY_MS=1500` 정도를 주고 다시 실행한다. 같은 chat은 같은 partition/worker로 가므로 SSE 순서만으로는 실제 이중 active job을 판별할 수 없다. 최종 판정이 필요하면 `ai_jobs`의 `created_at`/`finished_at` 구간 겹침을 DB에서 확인한다.
+
 클라이언트는 요청이 어느 Backend Pod로 갔는지 알 수 없다. 여러 Pod에 분산됐는지는 실행 후 각 Backend Pod 로그의 `/api/v1/chats/<chatId>/messages` 요청 수로 확인한다.
 
 ## Production 관찰과 run 무효 조건

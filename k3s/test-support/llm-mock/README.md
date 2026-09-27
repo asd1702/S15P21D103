@@ -111,4 +111,5 @@ kubectl -n saddallar set env deploy/llm-mock LLM_MOCK_DELAY_MS=100
 kubectl -n saddallar rollout status deploy/llm-mock
 ```
 
+The delay applies only to `/chat/completions`. `/health`, `/metrics` and 404 responses are never delayed, so probes (2 s timeout) keep passing and the rollout finishes even with delays above 2 s. Confirm the value the serving Pod actually uses from its first log line (`server_started` ... `delay_ms`).
 The delay also affects health probes. Keep it below probe timeouts or probes can fail. Reset it to `0` after the delay experiment.
