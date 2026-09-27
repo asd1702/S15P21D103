@@ -67,6 +67,15 @@ class BackendFailoverAnalysisTests(unittest.TestCase):
         self.assertEqual("RECOVERED", result["recovery"]["state"])
         self.assertEqual(2.0, result["recovery"]["recovered_after_s"])
 
+    def test_second_error_wave_delays_recovery(self):
+        lines = self.steady()
+        lines += [point(60.2, status="502") for _ in range(4)]
+        lines += [point(100.5, status="0", error_code="1050") for _ in range(3)]
+        result = self.run_case(lines)
+        self.assertEqual(2, result["error_window"]["seconds_with_errors"])
+        self.assertEqual("RECOVERED", result["recovery"]["state"])
+        self.assertEqual(41.0, result["recovery"]["recovered_after_s"])
+
     def test_no_errors_is_no_impact(self):
         result = self.run_case(self.steady())
         self.assertEqual(0, result["errors_after_action"])

@@ -6,8 +6,8 @@ from kill-backend-pod.sh. Every load request is one http_req_duration point
 (tags.phase == "load"); it is bucketed by completion second. Errors are any
 status other than 200 (status 0 = transport failure; error_code 1050 = timeout).
 
-Recovery: after the last error following the action, the first second that
-starts `stable_seconds` consecutive error-free seconds whose p99 is within the
+Recovery: the second after the last unhealthy second following the action, if
+it starts `stable_seconds` consecutive error-free seconds whose p99 is within the
 limit max(slo_p99_ms, p99_factor x pre-action p99).
 """
 
@@ -135,13 +135,13 @@ def analyze(requests: list[dict], marks: dict, *, stable_seconds: int = 5,
     def healthy(s):
         return s["requests"] > 0 and s["errors"] == 0 and (s["p99_ms"] is None or s["p99_ms"] <= limit)
 
-    degraded_from = next((i for i, s in enumerate(after_action) if not healthy(s)), None)
+    # Recovery is measured from the last unhealthy second, so a second wave of
+    # errors (e.g. the replacement Pod stalling once it turns Ready) is not missed.
+    unhealthy = [i for i, s in enumerate(after_action) if not healthy(s)]
+    degraded_from = unhealthy[0] if unhealthy else None
     recovered = None
-    if degraded_from is not None:
-        for i in range(degraded_from, len(after_action) - stable_seconds + 1):
-            if all(healthy(s) for s in after_action[i:i + stable_seconds]):
-                recovered = at(after_action[i])
-                break
+    if unhealthy and unhealthy[-1] + 1 + stable_seconds <= len(after_action):
+        recovered = at(after_action[unhealthy[-1] + 1])
 
     after = [r for r in requests if r["time"] >= action]
     classes = Counter(r["class"] for r in after if r["class"] != "ok")
