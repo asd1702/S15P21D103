@@ -356,16 +356,20 @@ python3 tests/sre/scripts/run-e1-integrated.py \
   --job-timeout 30 --cooldown 5 --run-id E1-20260927-stock-mock-r1
 ```
 
+단계별 job 수는 `max(--jobs-per-level, --jobs-factor × concurrency)`다(기본 factor 10, c48이면 480). 부하가 끝나면 accept됐지만 끝나지 않은 job을 `--drain-timeout`(기본 60초)까지 기다려 backlog가 다음 단계로 넘어가지 않게 한다. SSE emitter와 access token이 30분이므로 `--max-campaign-minutes`(기본 25분)를 넘기면 다음 단계를 시작하지 않는다. SSE 연결이 끊기면 캠페인을 멈춘다. 단계 중 오류나 Ctrl-C에도 생성한 Chat은 `finally`에서 soft delete한다.
+
 결과는 `tests/sre/results/<RUN_ID>/`의 `campaign-summary.json`, `sse-events.jsonl`, 단계별 `c<N>/jobs.csv`, `metrics-summary.json`, `metadata.json`이다.
 
 - `acceptance_latency`: message POST → Backend 202
-- `e2e_latency`: POST 시작 → `AI_JOB_COMPLETED` SSE 수신
+- `e2e_latency`: POST 시작 → `AI_JOB_COMPLETED` SSE 수신 (timeout 전에 끝난 job만)
+- `queue_wait_latency`: POST 시작 → `AI_JOB_STARTED` SSE 수신. Backend, outbox relay, Kafka 대기
+- `processing_latency`: `AI_JOB_STARTED` → terminal SSE 수신. worker, LLM mock, MCP mock 처리
+- `late_terminal`, `pending_after_drain`: timeout 뒤에 끝난 job, drain 후에도 안 끝난 job(`DRAIN_INCOMPLETE`)
 - `observed_completion_throughput_jobs_per_s`: 성공 job / (첫 POST → 마지막 terminal)
 - `post_accept_drain_ms`: 마지막 202 → 마지막 terminal event. Kafka consumer lag 회복 시간이 아니다. lag는 `ai-chat-workers` group을 broker tooling으로 따로 수집한다.
 
 해석 주의:
-- Backend AI outbox relay는 기본 `batch-size=1`, `poll-delay=500ms`라 Backend Pod당 Kafka 유입이 약 2 jobs/s로 제한된다. throughput이 Backend 수 × 약 2 jobs/s 근처에서 평평해지면 worker가 아니라 outbox relay가 병목일 수 있다.
-- `--jobs-per-level`이 concurrency에 비해 작으면(예: c48에 60 jobs) steady state 없이 burst와 drain만 측정한다.
+- Backend AI outbox relay는 기본 `batch-size=1`, `poll-delay=500ms`라 Backend Pod당 Kafka 유입이 약 2 jobs/s로 제한된다. concurrency를 올릴 때 `queue_wait`만 커지고 `processing`이 그대로면 병목은 worker가 아니라 outbox/Kafka 쪽이다. 반대로 `processing`이 커지면 worker(또는 LLM/MCP) 쪽이다. 두 값 모두 이벤트가 SSE로 돌아오는 경로 지연을 포함한다.
 - 이 harness는 B1 계정을 쓴다. 단계가 끝나면 생성 Chat을 soft delete하지만 중단되면 남을 수 있으므로, 이후 B1 전에 fixture를 다시 확인한다.
 
 ## Production 관찰과 run 무효 조건
