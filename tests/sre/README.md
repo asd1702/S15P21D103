@@ -403,6 +403,41 @@ python3 tests/sre/scripts/run-b2-same-chat.py --env-file tests/sre/env/.env.e1 \
 
 클라이언트는 요청이 어느 Backend Pod로 갔는지 알 수 없다. 여러 Pod에 분산됐는지는 실행 후 각 Backend Pod 로그의 `/api/v1/chats/<chatId>/messages` 요청 수로 확인한다.
 
+## Agent Worker 장애: consumer rebalance와 무손실 복구
+
+E1 지속 부하 중 `ai.chat.request` partition 하나를 소유한 agent-worker Pod를 죽이고, rebalance, lag 증가와 해소, E2E 영향, job 유실/중복을 측정한다. 핵심 invariant는 "수락된 AI job은 worker 장애에도 최종적으로 정확히 한 번의 정상 completion으로 수렴한다"이다. Kafka는 at-least-once라 재전달·재실행(`executions > 1`)은 허용하고 보고만 하며, 사용자 결과(assistant 메시지 1개, job 1개, COMPLETED)가 한 번인지로 판정한다.
+
+- 장애 방식: `kill-agent-worker.sh`가 해당 partition 소유 Pod를 `--grace-period=1`로 삭제한다(SIGTERM 후 1초 뒤 SIGKILL). worker는 PID 1이라 컨테이너 안 `kill -9 1`은 무시된다. `GRACE=30`은 rollout 같은 정상 종료 비교용이다.
+- 처리 중 job이 있어야 재전달 경로를 검증하므로 LLM mock에 `LLM_MOCK_DELAY_MS=1500`을 준다(job 약 3초, 3 worker 처리량 약 0.9 jobs/s). 부하는 포화가 아닌 c3 정도로 둔다.
+- SSE에는 terminal guard에 걸린 중복 completion 알림이 나가지 않으므로 중복/유실 판정은 DB(`query-worker-failover-db.sh`)로 한다.
+
+```bash
+# CP: mock delay
+kubectl -n saddallar set env deploy/llm-mock LLM_MOCK_DELAY_MS=1500
+
+# Kafka 클러스터 host: lag 기록 (끝나면 Ctrl-C → 요약 출력)
+bash tests/sre/scripts/poll-kafka-lag.sh lag-wkill-r1.csv
+
+# WSL: E1 지속 부하 (약 5분)
+python3 tests/sre/scripts/run-e1-integrated.py --env-file tests/sre/env/.env.e1 \
+  --levels 3 --jobs-per-level 240 --jobs-factor 0 --job-timeout 90 --drain-timeout 120 \
+  --run-id E1-20260927-wkill-r1
+
+# CP: 부하 시작 약 2분 뒤 P0 소유 worker kill → timeline JSON
+PARTITION=0 GRACE=1 bash tests/sre/scripts/kill-agent-worker.sh > wkill-r1-timeline.json
+
+# CP: E1 종료 후 DB invariant 확인
+bash tests/sre/scripts/query-worker-failover-db.sh E1-20260927-wkill-r1
+
+# WSL: timeline JSON을 results에 옮긴 뒤 전/중/후와 recovery 계산
+python3 tests/sre/scripts/analyze-worker-failover.py \
+  --jobs-csv tests/sre/results/E1-20260927-wkill-r1/c3/jobs.csv \
+  --timeline-json tests/sre/results/E1-20260927-wkill-r1/timeline.json \
+  --output tests/sre/results/E1-20260927-wkill-r1/failover-analysis.json
+```
+
+PASS 조건: DB summary의 `not_completed`, `assistant_message_violations`, `job_count_violations`가 모두 0이고 E1 결과에 `never_terminal`(유실)이 0. `re_executed`와 `multiple_completed_events`는 재전달이 실제로 일어났다는 관찰값이다. Recovery는 kill 뒤 E2E p95가 kill 전 p95의 1.5배 이내이고 처리량이 kill 전의 80% 이상인 10초 window가 3개 연속으로 이어지기 시작한 시각이다. 부하가 끝난 뒤의 drain 구간은 판정에서 제외한다.
+
 ## Production 관찰과 run 무효 조건
 
 모든 production run에서 별도 B1/DB-SWITCH identity, token TTL, fixture/account, profile, baseline 상태를 확인한다. P0에는 자동 environment snapshot이나 자동 abort가 없다. 수동 abort 기준은 실제 사용자 영향, Pod restart/OOM, 지속적인 대규모 5xx, p99 수 초 지속, 예상하지 못한 cluster 불안정이다. Capacity SLO p99 500ms 초과 하나만으로 자동 abort하지 않는다.
