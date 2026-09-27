@@ -298,7 +298,12 @@ export default function MyPageDesktop() {
               </span>
             </div>
 
-            {isOrdersLoading ? (
+            {/* 계좌가 없으면 부를 내역 자체가 없다. 포트폴리오와 같은 말로 안내한다. */}
+            {accountStatus === "disconnected" ? (
+              <p className={style.accountState}>
+                계좌를 연결하면 매매 내역이 보여요.
+              </p>
+            ) : isOrdersLoading ? (
               <p className={style.accountState}>주문 내역을 불러오는 중이에요…</p>
             ) : ordersError ? (
               <p className={style.accountState}>{ordersError}</p>
@@ -324,10 +329,17 @@ export default function MyPageDesktop() {
             )}
 
             <p className={style.note}>주문 상태와 체결 내역을 기간별로 확인할 수 있어요.</p>
-            <Link className={style.actionLink} to="/orders">
-              매매 내역 보기
-              <ChevronRight />
-            </Link>
+            {accountStatus !== "disconnected" ? (
+              <Link className={style.actionLink} to="/orders">
+                매매 내역 보기
+                <ChevronRight />
+              </Link>
+            ) : (
+              <button type="button" className={style.actionLink} disabled>
+                매매 내역 보기
+                <ChevronRight />
+              </button>
+            )}
           </section>
         </div>
 
