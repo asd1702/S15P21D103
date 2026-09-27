@@ -21,6 +21,9 @@ spec:
       nodeSelector:
         saddallar-role: app
 
+      # preStop sleep (5s) + Spring graceful shutdown (up to 30s) must fit.
+      terminationGracePeriodSeconds: 45
+
       containers:
         - name: backend
           image: backend
@@ -30,6 +33,13 @@ spec:
               containerPort: 8080
             - name: management
               containerPort: 8081
+
+          # Keep serving while Traefik drops this Pod from its EndpointSlice view;
+          # without it the first ~1-2 s after deletion returned 502 (B1 Pod failover).
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
 
           readinessProbe:
             httpGet:
