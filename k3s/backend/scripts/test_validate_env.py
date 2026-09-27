@@ -46,6 +46,12 @@ class ValidationTests(unittest.TestCase):
         # Optional tuning knob: allowed when present, not required when absent.
         validate(CONFIG + b"AI_OUTBOX_RELAY_BATCH_SIZE=10\n", SECRET)
         validate(CONFIG + b"AI_OUTBOX_RELAY_POLL_DELAY_MS=100\n", SECRET)
+        validate(
+            CONFIG
+            + b"ORDER_NOTIFICATION_WRITE_ENABLED=true\n"
+            + b"ORDER_NOTIFICATION_PUBLISHER_ENABLED=false\n",
+            SECRET,
+        )
         with self.assertRaises(ValueError):
             validate(CONFIG, SECRET.replace(b"x" * 32, ("가" * 10).encode()))
 
@@ -76,6 +82,7 @@ class ValidationTests(unittest.TestCase):
             "non-integer-outbox-batch": (CONFIG + b"AI_OUTBOX_RELAY_BATCH_SIZE=ten\n", SECRET),
             "zero-outbox-poll-delay": (CONFIG + b"AI_OUTBOX_RELAY_POLL_DELAY_MS=0\n", SECRET),
             "duration-outbox-poll-delay": (CONFIG + b"AI_OUTBOX_RELAY_POLL_DELAY_MS=100ms\n", SECRET),
+            "invalid-order-notification-switch": (CONFIG + b"ORDER_NOTIFICATION_WRITE_ENABLED=yes\n", SECRET),
             "missing-current-encryption-key": (
                 CONFIG.replace(b"APPKEY_ENC_CURRENT_KEY_ID=v1", b"APPKEY_ENC_CURRENT_KEY_ID=v2"),
                 SECRET,

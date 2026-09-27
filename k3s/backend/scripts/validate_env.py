@@ -29,6 +29,13 @@ CONFIG_KEYS = {
 OPTIONAL_CONFIG_KEYS = {
     "AI_OUTBOX_RELAY_BATCH_SIZE",
     "AI_OUTBOX_RELAY_POLL_DELAY_MS",
+    "ORDER_NOTIFICATION_WRITE_ENABLED",
+    "ORDER_NOTIFICATION_PUBLISHER_ENABLED",
+}
+# Optional feature switches: when present they must be true or false.
+OPTIONAL_BOOLEAN_CONFIG_KEYS = {
+    "ORDER_NOTIFICATION_WRITE_ENABLED",
+    "ORDER_NOTIFICATION_PUBLISHER_ENABLED",
 }
 POSITIVE_INT_CONFIG_KEYS = {
     "AI_OUTBOX_RELAY_BATCH_SIZE",
@@ -128,7 +135,7 @@ def validate(config_raw: bytes, secret_raw: bytes) -> None:
 
     if config["SPRING_PROFILES_ACTIVE"] != "prod":
         raise ValueError("SPRING_PROFILES_ACTIVE must be prod.")
-    for key in BOOLEAN_CONFIG_KEYS:
+    for key in BOOLEAN_CONFIG_KEYS | (OPTIONAL_BOOLEAN_CONFIG_KEYS & config.keys()):
         if config[key] not in {"true", "false"}:
             raise ValueError(f"{key} must be true or false.")
     for key in POSITIVE_INT_CONFIG_KEYS & config.keys():
