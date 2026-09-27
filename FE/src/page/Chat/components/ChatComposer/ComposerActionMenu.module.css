@@ -194,6 +194,17 @@
   gap: 10px;
 }
 
+/* 두 입력 사이의 "와". 라벨 아래 입력칸과 같은 줄에 오도록 아래에 맞춘다. */
+.compareJoin {
+  display: flex;
+  align-items: center;
+  height: 42px;
+  align-self: flex-end;
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: 0.78rem;
+}
+
 .inputWithUnit {
   position: relative;
 }
