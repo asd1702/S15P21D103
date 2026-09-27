@@ -81,7 +81,7 @@ def _resolved_from_candidate(candidate: StockSearchCandidate) -> ResolvedStock:
 def resolve_search_candidates(
     message: AnyMessage | None,
     *,
-    stock: str,
+    stock: str | None,
     symbol: str | None = None,
 ) -> SearchResolution:
     """search_stock 응답을 검증하고 정확히 일치한 종목만 확정한다.
@@ -89,7 +89,12 @@ def resolve_search_candidates(
     종목명이 정확히 같은 후보가 하나일 때만 RESOLVED가 된다. 유사 문자열로
     보정하거나 첫 후보를 고르지 않으므로, 여러 종목이 걸리면 AMBIGUOUS로 두고
     호출 측이 사용자에게 되묻는다.
+
+    종목명 없이 코드로 검색했다면 코드가 정확히 같은 후보 하나만 확정한다. 종목명과
+    시장을 검색 결과에서 채우기 위한 경로다.
     """
+    if stock is None and symbol is None:
+        raise ValueError("종목 검색 결과 판정에는 종목명이나 종목코드가 필요합니다.")
     if message is None or not isinstance(message, ToolMessage):
         return SearchResolution("INVALID_RESULT")
     if message.name != "search_stock":
@@ -122,6 +127,18 @@ def resolve_search_candidates(
         return SearchResolution("INVALID_RESULT")
     if not candidates:
         return SearchResolution("NOT_FOUND")
+
+    if stock is None:
+        symbol_matches = tuple(
+            candidate for candidate in candidates if candidate.symbol == symbol
+        )
+        if len(symbol_matches) == 1:
+            return SearchResolution(
+                "RESOLVED",
+                candidates=candidates,
+                resolved=_resolved_from_candidate(symbol_matches[0]),
+            )
+        return SearchResolution("NOT_FOUND", candidates=candidates)
 
     exact_name_matches = tuple(
         candidate for candidate in candidates if candidate.name == stock
