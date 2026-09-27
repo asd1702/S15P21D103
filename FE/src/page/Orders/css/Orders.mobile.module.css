@@ -81,15 +81,6 @@
 
 .count { margin: 0 2px 4px; color: #8f8f9d; font-size: 0.8125rem; }
 
-/* 건수 아래 한 줄. 목록을 보기 전에 읽히도록 목록 위에 둔다. */
-.cancelNote {
-  margin: 0 2px 12px;
-  color: #8f8f9d;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  word-break: keep-all;
-}
-
 .orders { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 
 .order {
@@ -228,6 +219,26 @@
 
 /* 주문번호는 길다. 자르면 문의할 때 못 쓰므로 줄바꿈을 허용한다. */
 .orderId { font-weight: 500; font-size: 0.75rem; color: #a5a5b4; overflow-wrap: anywhere; }
+
+.detailCancelNote {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgb(117 105 237 / 20%);
+  border-radius: 12px;
+  background: rgb(91 76 240 / 6%);
+  color: #9696a8;
+  font-size: 0.7813rem;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+
+.detailCancelNote strong {
+  color: #c0baff;
+  font-size: 0.8125rem;
+}
 
 .askButton {
   display: flex;

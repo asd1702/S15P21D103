@@ -76,13 +76,6 @@
   font-size: 0.88rem;
 }
 
-/* 제목 설명 아래 한 줄. 본문보다 한 단계 작게 둔다. */
-.titleBlock .cancelNote {
-  margin-top: 4px;
-  color: #8f8f9d;
-  font-size: 0.8rem;
-}
-
 .filters {
   display: flex;
   justify-content: space-between;
@@ -348,6 +341,25 @@
   margin: 0;
   overflow-wrap: anywhere;
   text-align: right;
+}
+
+.detailCancelNote {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 16px 20px 0;
+  padding: 12px 14px;
+  border: 1px solid rgb(117 105 237 / 20%);
+  border-radius: 11px;
+  background: rgb(91 76 240 / 6%);
+  color: var(--color-text-secondary);
+  font-size: 0.77rem;
+  line-height: 1.55;
+}
+
+.detailCancelNote strong {
+  color: #c0baff;
+  font-size: 0.78rem;
 }
 
 .askButton {

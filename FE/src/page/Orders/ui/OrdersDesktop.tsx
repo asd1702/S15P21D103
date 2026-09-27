@@ -52,6 +52,10 @@ const orderQuestion = (order: OrderHistoryItem) => {
   return `${order.name}(${order.symbol}) ${side} 주문 ${order.orderId}의 현재 상태가 ${STATUS_LABEL[order.status]}인 이유와 확인할 점을 설명해줘`;
 };
 
+const needsBrokerAppGuide = (order: OrderHistoryItem) =>
+  (order.status === "PENDING" || order.status === "PARTIAL") &&
+  order.remainQty > 0;
+
 export default function OrdersDesktop() {
   const navigate = useNavigate();
   const [period, setPeriod] = useState<OrderPeriod>({ days: 7 });
@@ -95,10 +99,6 @@ export default function OrdersDesktop() {
           <div>
             <h1>주문·체결 내역</h1>
             <p>주문 접수부터 체결까지 한곳에서 확인하세요.</p>
-            {/* 이 서비스는 취소·정정을 하지 않는다. AI 도 물으면 증권사 앱으로 안내한다. */}
-            <p className={style.cancelNote}>
-              미체결 주문의 취소·정정은 한국투자증권 앱(HTS·MTS)에서 할 수 있어요.
-            </p>
           </div>
         </div>
 
@@ -256,6 +256,18 @@ export default function OrdersDesktop() {
                   <div><dt>주문 시각</dt><dd>{formatDateTime(selectedOrder.orderedAt)}</dd></div>
                   <div><dt>주문번호</dt><dd>{selectedOrder.orderId}</dd></div>
                 </dl>
+                {needsBrokerAppGuide(selectedOrder) && (
+                  <div
+                    className={style.detailCancelNote}
+                    aria-label="취소·정정 안내"
+                  >
+                    <strong>취소·정정 안내</strong>
+                    <span>
+                      남은 {selectedOrder.remainQty.toLocaleString("ko-KR")}주를
+                      취소·정정하려면 한국투자증권 앱(HTS·MTS)을 이용해 주세요.
+                    </span>
+                  </div>
+                )}
                 <button
                   type="button"
                   className={style.askButton}
