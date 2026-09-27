@@ -157,6 +157,10 @@ export default function OrdersMobile() {
         ) : (
           <>
             <p className={style.count}>{orders.length}건</p>
+            {/* 이 서비스는 취소·정정을 하지 않는다. AI 도 물으면 증권사 앱으로 안내한다. */}
+            <p className={style.cancelNote}>
+              미체결 주문의 취소·정정은 한국투자증권 앱(HTS·MTS)에서 할 수 있어요.
+            </p>
             <ul className={style.orders}>
               {orders.map((order) => (
                 <li key={order.orderId}>

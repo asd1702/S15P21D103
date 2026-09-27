@@ -95,6 +95,10 @@ export default function OrdersDesktop() {
           <div>
             <h1>주문·체결 내역</h1>
             <p>주문 접수부터 체결까지 한곳에서 확인하세요.</p>
+            {/* 이 서비스는 취소·정정을 하지 않는다. AI 도 물으면 증권사 앱으로 안내한다. */}
+            <p className={style.cancelNote}>
+              미체결 주문의 취소·정정은 한국투자증권 앱(HTS·MTS)에서 할 수 있어요.
+            </p>
           </div>
         </div>
 

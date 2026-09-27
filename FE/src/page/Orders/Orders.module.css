@@ -76,6 +76,13 @@
   font-size: 0.88rem;
 }
 
+/* 제목 설명 아래 한 줄. 본문보다 한 단계 작게 둔다. */
+.titleBlock .cancelNote {
+  margin-top: 4px;
+  color: #8f8f9d;
+  font-size: 0.8rem;
+}
+
 .filters {
   display: flex;
   justify-content: space-between;
