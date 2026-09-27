@@ -134,12 +134,16 @@ def classify_http_result(
     return "OTHER_HTTP_STATUS"
 
 
-def run_open_loop(rate, duration_seconds, send_request, *, max_in_flight, sleep=time.sleep, clock=time.monotonic):
+def run_open_loop(
+    rate, duration_seconds, send_request, *, max_in_flight, sleep=time.sleep, clock=time.monotonic, on_start=None,
+):
     """Dispatch by scheduled slots; request completion never gates later slots."""
     if rate <= 0 or duration_seconds <= 0 or max_in_flight < 1:
         raise ValueError("rate, duration, and max_in_flight must be positive")
     start_mono = clock()
     start_wall = datetime.now(timezone.utc)
+    if on_start is not None:
+        on_start(start_mono, start_wall)
     request_count = math.ceil(rate * duration_seconds)
     rows = []
     rows_lock = threading.Lock()
@@ -177,6 +181,20 @@ class ChatWriter:
         self.write_rate = write_rate
         self.planned_count = planned_count
         self.opener = api.opener  # Redirects are refused; urllib has no retry adapter enabled.
+        # (monotonic, wall) origin of the open-loop schedule. Scheduling delay is
+        # measured on the monotonic clock: the WSL wall clock is slewed by time sync
+        # and drifted ~10 ms behind monotonic over 3 min, producing negative delays.
+        self.origin = None
+
+    def set_origin(self, start_mono, start_wall):
+        self.origin = (start_mono, start_wall)
+
+    def delay_ms(self, intended_send, actual_send, actual_mono):
+        if self.origin is None or actual_mono is None:
+            return scheduling_delay_ms(intended_send, actual_send)
+        start_mono, start_wall = self.origin
+        intended_mono = start_mono + (intended_send - start_wall).total_seconds()
+        return round((actual_mono - intended_mono) * 1000, 3)
 
     def exception_row(self, sequence, intended_send, error, *, actual_send=None, started=None):
         completion = datetime.now(timezone.utc)
@@ -216,6 +234,7 @@ class ChatWriter:
         response_mismatch = False
         actual_send = None
         started = None
+        actual_mono = None
         try:
             encoded = json.dumps({"message": marker}).encode("utf-8")
             request = Request(
@@ -232,6 +251,7 @@ class ChatWriter:
             )
             actual_send = datetime.now(timezone.utc)
             started = time.monotonic()
+            actual_mono = started
             with self.opener.open(request, timeout=self.timeout_seconds) as response:
                 status = response.getcode()
                 date_header = response.headers.get("Date", "")
@@ -292,7 +312,7 @@ class ChatWriter:
             "intended_send_ts": intended_send.isoformat(timespec="milliseconds"),
             "actual_send_ts": actual_send.isoformat(timespec="milliseconds") if actual_send else "",
             "completion_ts": completion.isoformat(timespec="milliseconds"),
-            "scheduling_delay_ms": scheduling_delay_ms(intended_send, actual_send) if actual_send else "",
+            "scheduling_delay_ms": self.delay_ms(intended_send, actual_send, actual_mono) if actual_send else "",
             "http_status": status,
             "latency_ms": round((time.monotonic() - started) * 1000, 3) if started else "",
             "response_chat_id": response_chat_id,
@@ -373,6 +393,7 @@ def write_run(args):
             duration,
             send_and_persist,
             max_in_flight=max_in_flight,
+            on_start=writer.set_origin,
         )
 
     max_delay = max(

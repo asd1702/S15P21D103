@@ -19,6 +19,7 @@ DEGRADED_RESULTS = {"AMBIGUOUS_COMMITTED", "ERROR_RESPONSE_BUT_COMMITTED", "FAIL
 INVALID_RESULTS = {"AUTH_INVALID", "OTHER_4XX", "CLIENT_EXCEPTION", "OTHER_HTTP_STATUS", "ORPHAN_ROW"}
 CONTROL_MUST_BE_ZERO = CORRECTNESS_FAILURES | DEGRADED_RESULTS | INVALID_RESULTS
 REQUEST_ID_RE = re.compile(r"^(?P<run_id>[a-z0-9]{4,8}):(?P<sequence>[0-9]{6,})$")
+SCHEDULING_CLOCK_TOLERANCE_MS = 50.0
 WRITER_ERROR_CLASSES = {
     "HTTP_2XX", "TIMEOUT", "NETWORK_TRANSPORT", "CLIENT_EXCEPTION", "AUTH_INVALID",
     "OTHER_4XX", "HTTP_5XX", "RESPONSE_MISMATCH", "OTHER_HTTP_STATUS",
@@ -188,7 +189,9 @@ def validate_artifacts(writer_rows, readback_artifact, run_id, settling_seconds)
             invalid_reasons.append("ERROR_CLASSIFICATION_INVALID")
         try:
             delay = float(row.get("scheduling_delay_ms", ""))
-            if not math.isfinite(delay) or delay < 0:
+            # Older writer CSVs derived the delay from the wall clock, which WSL
+            # time sync slews; tolerate that small negative jitter.
+            if not math.isfinite(delay) or delay < -SCHEDULING_CLOCK_TOLERANCE_MS:
                 raise ValueError
         except (TypeError, ValueError):
             invalid_reasons.append("SCHEDULING_DELAY_INVALID")
