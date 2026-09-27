@@ -181,3 +181,9 @@ management:
 app:
   cors:
     allowed-origins: []
+  # Loopback warm-up before readiness (see WarmupRunner). Off by default; prod turns it on.
+  warmup:
+    enabled: ${APP_WARMUP_ENABLED:false}
+    duration: ${APP_WARMUP_DURATION:20s}
+    concurrency: ${APP_WARMUP_CONCURRENCY:4}
+    path: /api/v1/chats
