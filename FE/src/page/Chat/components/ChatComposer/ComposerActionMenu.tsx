@@ -25,8 +25,13 @@ type HoldingsState = "idle" | "loading" | "ready" | "disconnected" | "error";
  *
  * <p>사실을 묻는 것만 둔다. 사고팔지, 계속 들고 갈지 같은 판단은 자격을 갖춘
  * 곳만 할 수 있고, 이 서비스의 AI 프롬프트도 그런 권유를 막고 있다.</p>
+ *
+ * <p>투자의견도 같은 원칙이다. 서비스의 판단이 아니라 증권사가 낸 의견을 출처와
+ * 함께 전하는 것이고, AI 도 "증권사 의견"임을 밝히도록 묶여 있다.</p>
  */
-type HoldingIntent = "STATUS" | "TREND" | "NEWS";
+type HoldingIntent = "STATUS" | "TREND" | "NEWS" | "OPINION";
+/** 두 종목을 나란히 볼지, 한 종목과 비슷한 종목을 찾을지. */
+type CompareMode = "PAIR" | "SIMILAR";
 type PanelPlacement = "below" | "above";
 
 const ACCOUNT_NOT_FOUND_STATUS = 404;
@@ -57,6 +62,8 @@ const HOLDING_INTENTS: { value: HoldingIntent; label: string }[] = [
   { value: "STATUS", label: "현황" },
   { value: "TREND", label: "가격 추세" },
   { value: "NEWS", label: "뉴스" },
+  // "증권사 의견"은 모바일에서 네 칸에 들어가지 않아 짧게 쓴다.
+  { value: "OPINION", label: "투자의견" },
 ];
 
 /**
@@ -78,6 +85,8 @@ const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): strin
       return `${stock}의 최근 가격 흐름을 알려줘`;
     case "NEWS":
       return `${stock} 관련 최근 뉴스를 정리해줘`;
+    case "OPINION":
+      return `${stock} 증권사 투자의견 알려줘`;
     case "STATUS":
       return `내 보유종목 중 ${stock}의 평가금액과 손익을 알려줘`;
   }
@@ -137,6 +146,16 @@ const compareQuestion = (left: string, right: string): string =>
   `${left}${hasFinalConsonant(left) ? "과" : "와"} ` +
   `${right}${hasFinalConsonant(right) ? "을" : "를"} 비교해줘`;
 
+/**
+ * 한 종목과 비슷한 종목을 찾아 달라는 문장을 만든다.
+ *
+ * <p>AI 가 후보 이름을 내면 코드가 검색하고 시세를 조회해 같은 업종으로 확인된 것만
+ * 보여 준다. 지어낸 종목은 나오지 않는다. 살 만한 종목이 아니라 같은 업종의 다른
+ * 종목을 보여 줄 뿐이다.</p>
+ */
+const similarQuestion = (name: string): string =>
+  `${name}${hasFinalConsonant(name) ? "과" : "와"} 비슷한 종목 알려줘`;
+
 const joinDraft = (current: string, addition: string, maxLength?: number) => {
   const next = current.trim() === "" ? addition : `${current.trim()} ${addition}`;
   return maxLength === undefined ? next : next.slice(0, maxLength);
@@ -169,8 +188,11 @@ export default function ComposerActionMenu({
   const [quantity, setQuantity] = useState("1");
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [price, setPrice] = useState("");
+  const [compareMode, setCompareMode] = useState<CompareMode>("PAIR");
   const [compareLeft, setCompareLeft] = useState("");
   const [compareRight, setCompareRight] = useState("");
+  /** 매도할 때 보유 전량을 팔지. 수량은 서버가 매도 가능 수량으로 정한다. */
+  const [fullSell, setFullSell] = useState(false);
   const [error, setError] = useState("");
   /** 방금 이 메뉴로 넣은 문장. 이어서 또 고르면 뒤에 붙이지 않고 이 부분만 바꾼다. */
   const lastAdditionRef = useRef("");
@@ -315,6 +337,7 @@ export default function ComposerActionMenu({
     setOrderStock(holding.name);
     setQuantity("1");
     setPrice("");
+    setFullSell(false);
     setError("");
     setView("order");
   };
@@ -331,7 +354,8 @@ export default function ComposerActionMenu({
       setError(invalidName);
       return;
     }
-    if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+    // 전량이면 수량은 서버가 정한다. 칸에 남은 값은 보지 않는다.
+    if (!sellsAll && (!Number.isInteger(parsedQuantity) || parsedQuantity < 1)) {
       setError("수량은 1 이상의 정수로 입력해 주세요.");
       return;
     }
@@ -340,7 +364,12 @@ export default function ComposerActionMenu({
       return;
     }
     // 보유 수량보다 많이 팔 수는 없다. 여기서 막으면 증권사까지 가지 않는다.
-    if (side === "SELL" && matchedHolding !== null && parsedQuantity > matchedHolding.qty) {
+    if (
+      side === "SELL" &&
+      !sellsAll &&
+      matchedHolding !== null &&
+      parsedQuantity > matchedHolding.qty
+    ) {
       setError(
         `매도할 수 있는 수량은 ${matchedHolding.qty.toLocaleString("ko-KR")}주예요.`,
       );
@@ -361,17 +390,35 @@ export default function ComposerActionMenu({
     const stock =
       matchedHolding !== null && !SYMBOL_PATTERN.test(name) ? matchedHolding.name : name;
 
-    addDraft(
-      `${stock} ${parsedQuantity.toLocaleString("ko-KR")}주를 ${condition} ${sideLabel}할 주문 승인안을 만들어줘`,
-    );
+    // "전량"이라고 쓰면 AI 가 수량을 ALL 로 받아 매도 가능 수량(결제 전 수량 제외)으로
+    // 채운다. 보유 수량을 그대로 적으면 결제 전 몫까지 섞여 증권사가 거절할 수 있다.
+    const amount = sellsAll ? "보유 전량을" : `${parsedQuantity.toLocaleString("ko-KR")}주를`;
+
+    addDraft(`${stock} ${amount} ${condition} ${sideLabel}할 주문 승인안을 만들어줘`);
     setOrderStock("");
     setQuantity("1");
     setPrice("");
+    setFullSell(false);
   };
 
   const addCompare = () => {
     const left = compareLeft.trim();
     const right = compareRight.trim();
+
+    if (compareMode === "SIMILAR") {
+      if (left === "") {
+        setError("기준 종목을 입력해 주세요.");
+        return;
+      }
+      const invalidBase = stockInputError(left);
+      if (invalidBase !== null) {
+        setError(invalidBase);
+        return;
+      }
+      addDraft(similarQuestion(left));
+      setCompareLeft("");
+      return;
+    }
 
     if (left === "" || right === "") {
       setError("비교할 종목을 둘 다 입력해 주세요.");
@@ -395,13 +442,24 @@ export default function ComposerActionMenu({
   };
 
   /** 지금 입력으로 만들어질 문장. 넣기 전에 무엇이 들어갈지 보여 준다. */
-  const comparePreview =
-    compareLeft.trim() !== "" && compareRight.trim() !== ""
-      ? compareQuestion(compareLeft.trim(), compareRight.trim())
-      : null;
+  const comparePreview = (() => {
+    const left = compareLeft.trim();
+    const right = compareRight.trim();
+    if (compareMode === "SIMILAR") {
+      return left !== "" ? similarQuestion(left) : null;
+    }
+    return left !== "" && right !== "" ? compareQuestion(left, right) : null;
+  })();
+
+  const chooseCompareMode = (next: CompareMode) => {
+    setCompareMode(next);
+    setError("");
+  };
 
   const parsedQuantity = Number(quantity);
   const parsedPrice = Number(price);
+  /** 보유 전량을 파는 주문인지. 매수에는 전량이 없다. */
+  const sellsAll = side === "SELL" && fullSell;
 
   /**
    * 입력한 종목이 보유 목록에 있는지.
@@ -433,6 +491,15 @@ export default function ComposerActionMenu({
     orderStock.trim() !== "" &&
     matchedHolding === null;
   /**
+   * 금액 안내에 쓸 수량.
+   *
+   * <p>전량 매도는 보유 수량으로 본다. 서버는 결제 전 몫을 뺀 매도 가능 수량을 쓰므로
+   * 실제 수량은 이보다 적을 수 있다 — 한도를 넘는지 볼 때는 큰 쪽이 안전하다.
+   * 보유 목록에서 못 찾으면 알 수 없어 null 이다.</p>
+   */
+  const orderQuantity = sellsAll ? (matchedHolding?.qty ?? null) : parsedQuantity;
+
+  /**
    * 지정가 주문에 들어갈 금액.
    *
    * <p>시장가는 체결가를 알 수 없어 계산하지 않는다. 짐작한 값을 보여 주면
@@ -440,12 +507,29 @@ export default function ComposerActionMenu({
    */
   const limitAmount =
     orderType === "LIMIT" &&
-    Number.isInteger(parsedQuantity) &&
-    parsedQuantity > 0 &&
+    orderQuantity !== null &&
+    Number.isInteger(orderQuantity) &&
+    orderQuantity > 0 &&
     Number.isInteger(parsedPrice) &&
     parsedPrice > 0
-      ? parsedQuantity * parsedPrice
+      ? orderQuantity * parsedPrice
       : null;
+
+  /**
+   * 주문이 1 회 한도에 걸릴 수 있는지.
+   *
+   * <p>지정가는 주문금액으로 정확히 안다. 시장가 전량 매도는 서버가 하한가 × 수량으로
+   * 재는데, 하한가는 여기서 알 수 없어 지금 평가금액으로 본다. 평가금액이 한도를 넘으면
+   * 걸릴 수 있다고만 알린다 — 금액을 짐작해 보여 주지는 않는다.</p>
+   *
+   * <p>한도는 매수·매도를 가리지 않는다. 잘못 판 것도 손실이라 같은 선을 둔다.</p>
+   */
+  const mayExceedOrderLimit =
+    (limitAmount !== null && limitAmount > ORDER_AMOUNT_LIMIT) ||
+    (orderType === "MARKET" &&
+      sellsAll &&
+      matchedHolding !== null &&
+      matchedHolding.evalAmount > ORDER_AMOUNT_LIMIT);
 
   /**
    * 매수 금액이 주문 가능 금액을 넘는지.
@@ -460,6 +544,10 @@ export default function ComposerActionMenu({
 
   const chooseSide = (next: OrderSide) => {
     setSide(next);
+    // 전량 매수는 없다. 매수로 바꾸면 전량 선택을 푼다.
+    if (next === "BUY") {
+      setFullSell(false);
+    }
     setError("");
   };
 
@@ -561,13 +649,15 @@ export default function ComposerActionMenu({
                 <button
                   type="button"
                   onClick={() => {
+                    // 메뉴 이름이 "종목 비교"라 열 때는 두 종목 비교부터 보여 준다.
+                    setCompareMode("PAIR");
                     setView("compare");
                     setError("");
                   }}
                 >
                   <span className={style.actionCopy}>
                     <strong>종목 비교</strong>
-                    <small>두 종목을 나란히 놓고 물어봐요</small>
+                    <small>두 종목을 견주거나 비슷한 종목을 찾아요</small>
                   </span>
                 </button>
                 <button type="button" onClick={openOrderView}>
@@ -744,6 +834,20 @@ export default function ComposerActionMenu({
                 </button>
               </div>
 
+              {side === "SELL" && (
+                <label className={style.checkRow}>
+                  <input
+                    type="checkbox"
+                    checked={fullSell}
+                    onChange={(event) => {
+                      setFullSell(event.target.checked);
+                      setError("");
+                    }}
+                  />
+                  <span>보유 전량 매도</span>
+                </label>
+              )}
+
               <div className={style.fieldRow}>
                 <label className={style.field}>
                   <span>수량</span>
@@ -753,7 +857,9 @@ export default function ComposerActionMenu({
                       inputMode="numeric"
                       min="1"
                       step="1"
-                      value={quantity}
+                      value={sellsAll ? "" : quantity}
+                      placeholder={sellsAll ? "전량" : undefined}
+                      disabled={sellsAll}
                       onChange={(event) => {
                         setQuantity(event.target.value);
                         setError("");
@@ -828,6 +934,15 @@ export default function ComposerActionMenu({
                 </p>
               )}
 
+              {sellsAll && (
+                <p className={style.amountNote}>
+                  <small>
+                    수량은 증권사 기준 매도 가능 수량으로 정해져요. 결제되지 않은 수량은
+                    빠질 수 있어요.
+                  </small>
+                </p>
+              )}
+
               {limitAmount !== null && (
                 <p className={style.amountNote}>
                   주문금액 {limitAmount.toLocaleString("ko-KR")}원
@@ -841,10 +956,11 @@ export default function ComposerActionMenu({
                 </p>
               )}
 
-              {limitAmount !== null && limitAmount > ORDER_AMOUNT_LIMIT && (
+              {mayExceedOrderLimit && (
                 <p className={style.warnNote}>
                   1회 주문 한도({ORDER_AMOUNT_LIMIT.toLocaleString("ko-KR")}원)를 넘어
                   주문이 거절될 수 있어요.
+                  {sellsAll && " 전량 대신 수량을 나눠 매도해 주세요."}
                 </p>
               )}
               {orderType === "MARKET" && (
@@ -874,7 +990,30 @@ export default function ComposerActionMenu({
                 기능 목록
               </button>
               <h2>종목 비교</h2>
-              <p>두 종목을 적으면 비교 질문이 입력창에 채워져요.</p>
+              <p>
+                {compareMode === "PAIR"
+                  ? "두 종목을 적으면 비교 질문이 입력창에 채워져요."
+                  : "기준 종목을 적으면 같은 업종의 종목을 찾는 질문이 채워져요."}
+              </p>
+
+              <div className={style.segmentGroup} aria-label="비교 방식">
+                <button
+                  type="button"
+                  className={compareMode === "PAIR" ? style.selected : ""}
+                  aria-pressed={compareMode === "PAIR"}
+                  onClick={() => chooseCompareMode("PAIR")}
+                >
+                  두 종목 비교
+                </button>
+                <button
+                  type="button"
+                  className={compareMode === "SIMILAR" ? style.selected : ""}
+                  aria-pressed={compareMode === "SIMILAR"}
+                  onClick={() => chooseCompareMode("SIMILAR")}
+                >
+                  비슷한 종목
+                </button>
+              </div>
 
               <div className={style.fieldRow}>
                 <label className={style.field}>
@@ -892,23 +1031,27 @@ export default function ComposerActionMenu({
                     onKeyDown={(event) => handleEnter(event, addCompare)}
                   />
                 </label>
-                <span className={style.compareJoin} aria-hidden="true">
-                  와
-                </span>
-                <label className={style.field}>
-                  <span>비교할 종목</span>
-                  <input
-                    type="text"
-                    value={compareRight}
-                    maxLength={30}
-                    placeholder="예: 삼성전기"
-                    onChange={(event) => {
-                      setCompareRight(event.target.value);
-                      setError("");
-                    }}
-                    onKeyDown={(event) => handleEnter(event, addCompare)}
-                  />
-                </label>
+                {compareMode === "PAIR" && (
+                  <>
+                    <span className={style.compareJoin} aria-hidden="true">
+                      와
+                    </span>
+                    <label className={style.field}>
+                      <span>비교할 종목</span>
+                      <input
+                        type="text"
+                        value={compareRight}
+                        maxLength={30}
+                        placeholder="예: 삼성전기"
+                        onChange={(event) => {
+                          setCompareRight(event.target.value);
+                          setError("");
+                        }}
+                        onKeyDown={(event) => handleEnter(event, addCompare)}
+                      />
+                    </label>
+                  </>
+                )}
               </div>
 
               {comparePreview !== null && (
@@ -919,7 +1062,7 @@ export default function ComposerActionMenu({
 
               {error && <p className={style.error}>{error}</p>}
               <button type="button" className={style.primaryButton} onClick={addCompare}>
-                비교 질문 추가
+                {compareMode === "PAIR" ? "비교 질문 추가" : "비슷한 종목 질문 추가"}
               </button>
             </div>
           )}

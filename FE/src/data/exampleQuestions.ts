@@ -88,8 +88,11 @@ export interface MarketQuestion {
  * <p>AI 가 실제로 쓸 수 있는 도구(지수·등락률·뉴스)에 맞춰 골랐다. 도구가 없는
  * 질문을 넣으면 답을 못 만들고 시간만 쓴다.</p>
  *
- * <p>넷 다 사실을 묻는다. 무엇을 사고팔지 묻는 문장은 두지 않는다 — 그 판단은
+ * <p>모두 사실을 묻는다. 무엇을 사고팔지 묻는 문장은 두지 않는다 — 그 판단은
  * 자격을 갖춘 곳의 몫이고, AI 프롬프트도 권유를 막고 있다.</p>
+ *
+ * <p>오른 종목과 내린 종목을 함께 둔다. 오른 쪽만 있으면 목록이 "살 만한 종목"처럼
+ * 읽힌다. 둘 다 움직임이 큰 종목일 뿐이다.</p>
  */
 export const MARKET_QUESTIONS: readonly MarketQuestion[] = [
   {
@@ -106,6 +109,11 @@ export const MARKET_QUESTIONS: readonly MarketQuestion[] = [
     label: "많이 오른 종목",
     question: "오늘 많이 오른 종목 알려줘",
     hint: "등락률 상위 종목을 확인해요",
+  },
+  {
+    label: "많이 내린 종목",
+    question: "오늘 많이 내린 종목 알려줘",
+    hint: "등락률 하위 종목을 확인해요",
   },
   {
     label: "시장 뉴스",

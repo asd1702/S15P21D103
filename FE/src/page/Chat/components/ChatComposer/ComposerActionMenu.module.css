@@ -189,6 +189,31 @@
   box-shadow: 0 0 0 3px rgb(91 76 240 / 12%);
 }
 
+/* 전량 매도처럼 서버가 값을 정하는 칸. 입력할 수 없다는 게 보이게 흐리게 둔다. */
+.field input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 매도할 때만 나오는 "보유 전량 매도" 선택 */
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.checkRow input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #776aff;
+  cursor: pointer;
+}
+
 .fieldRow {
   display: flex;
   gap: 10px;
