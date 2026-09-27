@@ -59,6 +59,13 @@ logging:
   level:
     root: INFO
 
+order:
+  guard:
+    # 주문을 내보낼지 여부. false 면 코드 변경 없이(환경변수 수정 + 파드 재시작) 주문만 막는다.
+    enabled: ${ORDER_GUARD_ENABLED:true}
+    # 주문 한 건이 넘을 수 없는 금액(원). 0 이면 한도를 두지 않는다.
+    max-amount: ${ORDER_MAX_AMOUNT:1000000}
+
 jwt:
   secret: ${JWT_SECRET}
   access-exp-ms: 1800000
@@ -88,6 +95,20 @@ ib:
         max-claims-per-tick: ${ORDER_RECONCILIATION_MAX_CLAIMS_PER_TICK:1}
         lease-recovery-batch-size: ${ORDER_RECONCILIATION_LEASE_RECOVERY_BATCH_SIZE:50}
         repair-batch-size: ${ORDER_RECONCILIATION_REPAIR_BATCH_SIZE:50}
+    order-notification:
+      write-enabled: ${ORDER_NOTIFICATION_WRITE_ENABLED:false}
+      publisher-enabled: ${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}
+      relay-enabled: ${ORDER_NOTIFICATION_RELAY_ENABLED:${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}}
+      subscriber-enabled: ${ORDER_NOTIFICATION_SUBSCRIBER_ENABLED:${ORDER_NOTIFICATION_PUBLISHER_ENABLED:false}}
+      instance-id: ${ORDER_NOTIFICATION_PUBLISHER_INSTANCE_ID:${HOSTNAME:local}}
+      redis-channel: ${ORDER_NOTIFICATION_REDIS_CHANNEL:order.notifications}
+      sse-event-name: ${ORDER_NOTIFICATION_SSE_EVENT_NAME:order-state-event}
+      poll-delay-ms: ${ORDER_NOTIFICATION_PUBLISHER_POLL_DELAY_MS:500}
+      batch-size: ${ORDER_NOTIFICATION_PUBLISHER_BATCH_SIZE:50}
+      lease-duration: ${ORDER_NOTIFICATION_PUBLISHER_LEASE_DURATION:30s}
+      max-attempts: ${ORDER_NOTIFICATION_PUBLISHER_MAX_ATTEMPTS:10}
+      retry-base-delay: ${ORDER_NOTIFICATION_PUBLISHER_RETRY_BASE_DELAY:1s}
+      retry-max-delay: ${ORDER_NOTIFICATION_PUBLISHER_RETRY_MAX_DELAY:30s}
 
 account:
   coordination:
@@ -147,6 +168,15 @@ management:
       show-details: never
       probes:
         enabled: true
+
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      minimum-expected-value:
+        http.server.requests: 1ms
+      maximum-expected-value:
+        http.server.requests: 10s
 
 app:
   cors:

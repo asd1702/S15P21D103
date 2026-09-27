@@ -2,6 +2,7 @@ package com.ssafy._dollars.domain.chat.repository;
 
 import com.ssafy._dollars.domain.chat.entity.Message;
 import com.ssafy._dollars.domain.chat.entity.MessageRole;
+import com.ssafy._dollars.domain.chat.entity.MessageSource;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,8 @@ import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -91,11 +94,33 @@ class MessageRepositoryTest {
         assertThat(reloaded.getCreatedAt()).isNotNull();
     }
 
+    @Test
+    @DisplayName("AI context 조회는 ORDER_SYSTEM을 DB에서 제외한 뒤 limit을 적용한다")
+    void excludesOrderSystemBeforeApplyingContextLimit() {
+        save(CHAT, MessageRole.USER, "legacy-null-1", false);
+        save(CHAT, MessageRole.ASSISTANT, "legacy-null-2", false);
+        save(CHAT, MessageRole.ASSISTANT, "system-1", false, MessageSource.ORDER_SYSTEM);
+        save(CHAT, MessageRole.ASSISTANT, "system-2", false, MessageSource.ORDER_SYSTEM);
+        save(CHAT, MessageRole.USER, "user-3", false);
+        Message current = save(CHAT, MessageRole.ASSISTANT, "current", false);
+
+        List<Message> context = messageRepository.findRecentForContext(
+                CHAT, current.getId(), PageRequest.of(0, 3));
+
+        assertThat(context).extracting(Message::getContent)
+                .containsExactly("user-3", "legacy-null-2", "legacy-null-1");
+    }
+
     private Message save(Long chatId, MessageRole role, String content, boolean deleted) {
+        return save(chatId, role, content, deleted, null);
+    }
+
+    private Message save(Long chatId, MessageRole role, String content, boolean deleted, MessageSource source) {
         Message message = Message.builder()
                 .chatId(chatId)
                 .role(role)
                 .content(content)
+                .source(source)
                 .build();
         ReflectionTestUtils.setField(message, "deleted", deleted);
         return messageRepository.saveAndFlush(message);

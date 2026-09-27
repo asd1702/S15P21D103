@@ -48,6 +48,7 @@ logging:
   level:
     root: INFO
     com.ssafy._dollars: INFO
+    com.ssafy._dollars.domain.investment_bank.client.KisOrderRestClient: DEBUG
   structured:
     format:
       console: logstash

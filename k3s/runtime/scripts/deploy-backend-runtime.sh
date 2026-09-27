@@ -227,6 +227,8 @@ if [[ "${EXPECTED_REDIS_SECRET_NAME}" != "${CURRENT_REDIS_SECRET_NAME}" ]]; then
 fi
 kubectl -n "${KUBE_NAMESPACE}" get secret "${CURRENT_REDIS_SECRET_NAME}" -o name >/dev/null
 
+# A deploy that cannot be verified is never started.
+bash "${SCRIPT_DIR}/verify-app-rollout.sh" --preflight
 # Backend deploy depends on Redis availability, not on a Redis re-apply.
 ensure_redis_ready
 
@@ -294,6 +296,11 @@ fi
 kubectl -n "${KUBE_NAMESPACE}" get configmap "${ACTUAL_CONFIG_NAME}" -o name >/dev/null
 kubectl -n "${KUBE_NAMESPACE}" get secret "${ACTUAL_BACKEND_SECRET_NAME}" -o name >/dev/null
 kubectl -n "${KUBE_NAMESPACE}" get secret "${ACTUAL_REDIS_SECRET_NAME}" -o name >/dev/null
+
+# Running Pods (not only the template) carry the image, never restarted, and
+# answer readiness plus the DB/Redis dependency groups.
+bash "${SCRIPT_DIR}/verify-app-rollout.sh" backend backend "${BACKEND_IMAGE}" management \
+  /actuator/health/readiness /actuator/health/deploydb /actuator/health/deployredis
 
 chmod +x "${SCRIPT_DIR}/prune-runtime-generations.sh"
 "${SCRIPT_DIR}/prune-runtime-generations.sh" --apply

@@ -3,11 +3,16 @@ package com.ssafy._dollars.domain.order.service;
 import com.ssafy._dollars.domain.order.dto.request.OrderApprovalCommand;
 import com.ssafy._dollars.domain.order.dto.response.OrderApprovalResponse;
 import com.ssafy._dollars.domain.order.entity.ApprovalStatus;
+import com.ssafy._dollars.domain.order.entity.Order;
 import com.ssafy._dollars.domain.order.entity.OrderApproval;
 import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.entity.TradeEnvironment;
+import com.ssafy._dollars.domain.order.guard.OrderGuard;
+import com.ssafy._dollars.domain.order.entity.OrderExecution;
 import com.ssafy._dollars.domain.order.repository.OrderApprovalRepository;
+import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
+import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import com.ssafy._dollars.global.exception.BusinessException;
 import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +35,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -39,15 +45,32 @@ public class OrderApprovalService {
     private static final String SAVE_FAILED_EVENT = "order_approval_save_failed";
 
     private final OrderApprovalRepository orderApprovalRepository;
+    private final OrderExecutionRepository orderExecutionRepository;
+    private final OrderRepository orderRepository;
+    private final OrderGuard orderGuard;
     private final Clock clock;
 
-    public OrderApprovalService(OrderApprovalRepository orderApprovalRepository) {
-        this(orderApprovalRepository, Clock.systemUTC());
+    public OrderApprovalService(
+            OrderApprovalRepository orderApprovalRepository,
+            OrderExecutionRepository orderExecutionRepository,
+            OrderRepository orderRepository,
+            OrderGuard orderGuard
+    ) {
+        this(orderApprovalRepository, orderExecutionRepository, orderRepository, orderGuard, Clock.systemUTC());
     }
 
     @Autowired
-    public OrderApprovalService(OrderApprovalRepository orderApprovalRepository, Clock clock) {
+    public OrderApprovalService(
+            OrderApprovalRepository orderApprovalRepository,
+            OrderExecutionRepository orderExecutionRepository,
+            OrderRepository orderRepository,
+            OrderGuard orderGuard,
+            Clock clock
+    ) {
         this.orderApprovalRepository = orderApprovalRepository;
+        this.orderExecutionRepository = orderExecutionRepository;
+        this.orderRepository = orderRepository;
+        this.orderGuard = orderGuard;
         this.clock = clock;
     }
 
@@ -97,6 +120,8 @@ public class OrderApprovalService {
         if (approval.isExpired(now)) {
             throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
         }
+        // 마지막 관문이다. 여기서 막히면 승인안은 READY 로 남아, 나중에 다시 누를 수 있다.
+        orderGuard.check(approval);
 
         approval.approve();
         log.atInfo()
@@ -107,6 +132,30 @@ public class OrderApprovalService {
         return OrderApprovalResponse.of(approval, now);
     }
 
+    @Transactional
+    public OrderApprovalResponse decline(Long userId, String approvalId) {
+        OrderApproval approval = findOwnedByApprovalIdForUpdate(approvalId, userId);
+        LocalDateTime now = now();
+
+        if (approval.getStatus() == ApprovalStatus.DECLINED) {
+            return OrderApprovalResponse.of(approval, now);
+        }
+        if (approval.getStatus() != ApprovalStatus.READY) {
+            throw new BusinessException(ErrorCode.ORDER_APPROVAL_NOT_DECLINABLE);
+        }
+        if (approval.isExpired(now)) {
+            throw new BusinessException(ErrorCode.ORDER_APPROVAL_EXPIRED);
+        }
+
+        approval.decline();
+        log.atInfo()
+                .addKeyValue("event", "order_approval_declined")
+                .addKeyValue("approvalId", approvalId)
+                .addKeyValue("userId", userId)
+                .log("Order approval declined by user");
+        return OrderApprovalResponse.of(approval, now);
+    }
+
     public Map<Long, OrderApprovalResponse> findByMessageIds(Collection<Long> messageIds) {
         if (messageIds.isEmpty()) {
             return Map.of();
@@ -114,11 +163,25 @@ public class OrderApprovalService {
 
         LocalDateTime now = now();
         List<OrderApproval> approvals = findAllByMessageIds(messageIds);
+        Map<String, OrderExecution> executions = approvals.isEmpty()
+                ? Map.of()
+                : orderExecutionRepository.findByApprovalIdIn(
+                        approvals.stream().map(OrderApproval::getApprovalId).toList()
+                ).stream().collect(Collectors.toMap(OrderExecution::getApprovalId, Function.identity()));
+        // 체결 상태는 대사가 orders 에 적어 둔 값을 쓴다.
+        Map<Long, Order> orders = approvals.isEmpty()
+                ? Map.of()
+                : orderRepository.findByOrderApprovalIdIn(
+                        approvals.stream().map(OrderApproval::getId).toList()
+                ).stream().collect(Collectors.toMap(Order::getOrderApprovalId, Function.identity()));
 
         return approvals.stream()
                 .collect(Collectors.toMap(
                         OrderApproval::getMessageId,
-                        approval -> OrderApprovalResponse.of(approval, now),
+                        approval -> OrderApprovalResponse.of(
+                                approval, now,
+                                executions.get(approval.getApprovalId()),
+                                orders.get(approval.getId())),
                         (first, second) -> second
                 ));
     }

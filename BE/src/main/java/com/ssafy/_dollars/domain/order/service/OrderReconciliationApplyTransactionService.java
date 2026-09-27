@@ -14,6 +14,7 @@ import com.ssafy._dollars.domain.order.repository.OrderExecutionRepository;
 import com.ssafy._dollars.domain.order.repository.OrderReconciliationJobRepository;
 import com.ssafy._dollars.domain.order.repository.OrderRepository;
 import jakarta.persistence.EntityNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +32,28 @@ public class OrderReconciliationApplyTransactionService {
     private final OrderSnapshotInterpreter interpreter;
     private final OrderReconciliationCompletionPolicy completionPolicy;
     private final ObjectMapper objectMapper;
+    private final OrderNotificationTransactionWriter notificationWriter;
 
+    @Autowired
+    public OrderReconciliationApplyTransactionService(
+            OrderReconciliationJobRepository jobRepository,
+            OrderRepository orderRepository,
+            OrderExecutionRepository executionRepository,
+            OrderSnapshotInterpreter interpreter,
+            OrderReconciliationCompletionPolicy completionPolicy,
+            ObjectMapper objectMapper,
+            OrderNotificationTransactionWriter notificationWriter
+    ) {
+        this.jobRepository = jobRepository;
+        this.orderRepository = orderRepository;
+        this.executionRepository = executionRepository;
+        this.interpreter = interpreter;
+        this.completionPolicy = completionPolicy;
+        this.objectMapper = objectMapper;
+        this.notificationWriter = notificationWriter;
+    }
+
+    /** Compatibility constructor for focused unit tests that do not enable notifications. */
     public OrderReconciliationApplyTransactionService(
             OrderReconciliationJobRepository jobRepository,
             OrderRepository orderRepository,
@@ -40,12 +62,8 @@ public class OrderReconciliationApplyTransactionService {
             OrderReconciliationCompletionPolicy completionPolicy,
             ObjectMapper objectMapper
     ) {
-        this.jobRepository = jobRepository;
-        this.orderRepository = orderRepository;
-        this.executionRepository = executionRepository;
-        this.interpreter = interpreter;
-        this.completionPolicy = completionPolicy;
-        this.objectMapper = objectMapper;
+        this(jobRepository, orderRepository, executionRepository, interpreter,
+                completionPolicy, objectMapper, null);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -74,7 +92,11 @@ public class OrderReconciliationApplyTransactionService {
 
         if (interpretation instanceof OrderSnapshotInterpretationResult.Interpreted valid) {
             var previousStatus = order.getStatus();
+            long previousStateVersion = order.getStateVersion();
             boolean changed = order.applyReconciliation(valid.interpretation(), now);
+            if (notificationWriter != null) {
+                notificationWriter.write(order, previousStatus, previousStateVersion, now);
+            }
             completionPolicy.completeValidRead(job, order, claim, previousStatus, changed, now);
             return new OrderReconciliationApplyResult.Applied(
                     order.getId(), order.getStatus(), order.getStateVersion(), changed);

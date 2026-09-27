@@ -25,6 +25,15 @@ CONFIG_KEYS = {
     "AI_NOTIFICATIONS_ENABLED",
     "AI_JOB_WATCHDOG_ENABLED",
 }
+# Allowed but not required: tuning knobs whose absence means the application default.
+OPTIONAL_CONFIG_KEYS = {
+    "AI_OUTBOX_RELAY_BATCH_SIZE",
+    "AI_OUTBOX_RELAY_POLL_DELAY_MS",
+}
+POSITIVE_INT_CONFIG_KEYS = {
+    "AI_OUTBOX_RELAY_BATCH_SIZE",
+    "AI_OUTBOX_RELAY_POLL_DELAY_MS",
+}
 SECRET_KEYS = {
     "JWT_SECRET",
     "GOOGLE_CLIENT_SECRET",
@@ -106,7 +115,7 @@ def validate_encryption_key(name: str, value: str) -> None:
 def validate(config_raw: bytes, secret_raw: bytes) -> None:
     config = parse_env(
         config_raw,
-        lambda key: key in CONFIG_KEYS,
+        lambda key: key in CONFIG_KEYS or key in OPTIONAL_CONFIG_KEYS,
         CONFIG_KEYS,
         "prod.config.env",
     )
@@ -122,6 +131,9 @@ def validate(config_raw: bytes, secret_raw: bytes) -> None:
     for key in BOOLEAN_CONFIG_KEYS:
         if config[key] not in {"true", "false"}:
             raise ValueError(f"{key} must be true or false.")
+    for key in POSITIVE_INT_CONFIG_KEYS & config.keys():
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", config[key]):
+            raise ValueError(f"{key} must be an integer between 1 and 9999.")
     if not config["SPRING_DATASOURCE_URL"].startswith("jdbc:postgresql://"):
         raise ValueError("SPRING_DATASOURCE_URL must use a jdbc:postgresql:// URL.")
     validate_port(config["SPRING_DATA_REDIS_PORT"])

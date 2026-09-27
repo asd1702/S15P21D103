@@ -9,6 +9,7 @@ command -v kubectl >/dev/null 2>&1 || {
 }
 
 KAFKA_NAMESPACE="kafka"
+EXPECTED_SERVICE_ACCOUNT="system:serviceaccount:gitlab-cd:kafka-deployer"
 SERVICE_ACCOUNT_DIR="/var/run/secrets/kubernetes.io/serviceaccount"
 TOKEN_FILE="${SERVICE_ACCOUNT_DIR}/token"
 CA_FILE="${SERVICE_ACCOUNT_DIR}/ca.crt"
@@ -50,7 +51,7 @@ clusters:
       certificate-authority: ${CA_FILE}
       server: https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}
 users:
-  - name: gitlab-cd-default
+  - name: gitlab-cd-kafka-deployer
     user:
       tokenFile: ${TOKEN_FILE}
 contexts:
@@ -58,11 +59,19 @@ contexts:
     context:
       cluster: infra
       namespace: ${KAFKA_NAMESPACE}
-      user: gitlab-cd-default
+      user: gitlab-cd-kafka-deployer
 current-context: infra
 EOF
 chmod 600 "$KUBECONFIG_FILE"
 export KUBECONFIG="$KUBECONFIG_FILE"
+
+# Fail closed unless the API server authenticates this Pod as the dedicated
+# Kafka deploy ServiceAccount (not the runner's shared default identity).
+current_service_account="$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')"
+[[ "$current_service_account" == "$EXPECTED_SERVICE_ACCOUNT" ]] || {
+  echo "Kafka deploy must run as ${EXPECTED_SERVICE_ACCOUNT}; got ${current_service_account:-<empty>}." >&2
+  exit 1
+}
 
 can_i() {
   local verb="$1"

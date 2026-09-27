@@ -89,24 +89,41 @@ def main():
         assert "APPKEY_ENC_KEY_V1" not in job.get("variables", {})
 
     redis_rules = runtime[".redis-deploy-rules"]["rules"]
-    assert "RUNTIME_CONFIG_ONLY" in str(redis_rules[0])
-    assert "REDIS_CONFIG_ONLY" in str(redis_rules[0])
+    # Phase 6: the OPS_TARGET reconcile rule comes first (manual), then the
+    # config-only web flow; push rules follow. The web flows are exclusive
+    # (workflow:rules never admits both), so their order does not matter.
+    assert redis_rules[0] == {
+        "if": '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(redis)$/',
+        "when": "manual",
+        "allow_failure": False,
+    }
+    assert "RUNTIME_CONFIG_ONLY" in str(redis_rules[1])
+    assert "REDIS_CONFIG_ONLY" in str(redis_rules[1])
+    # Phase 3: Redis deploy trigger = redis + runtime-shared + profile
+    # (src/state/ci-own); shared CI files never expose the Redis mutation.
     expected_redis_changes = {
-        "k3s/redis/**/*",
-        "k3s/runtime/overlays/**/*",
-        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
-        "k3s/runtime/scripts/deploy-redis-runtime.sh",
-        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
-        "k3s/runtime/scripts/sync-runtime-config.sh",
-        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        "k3s/redis/base/**/*",
+        "k3s/redis/env/**/*",
         ".gitlab/runtime.yml",
-        ".gitlab/common.yml",
-        ".gitlab-ci.yml",
+        "k3s/redis/scripts/**/*",
+        "k3s/runtime/scripts/deploy-redis-runtime.sh",
+        "k3s/runtime/overlays/**/*",
+        "k3s/runtime/pruning/**/*",
+        "k3s/runtime/scripts/materialize-runtime-inputs.sh",
+        "k3s/runtime/scripts/cleanup-runtime-inputs.sh",
+        "k3s/runtime/scripts/validate-runtime-inputs.sh",
+        "k3s/runtime/scripts/sync-runtime-config.sh",
         "k3s/ACTIVE_PROFILE",
     }
-    for rule in redis_rules[1:]:
+    push_rules = [rule for rule in redis_rules if "changes" in rule]
+    # Phase 7: Redis is always manual on Dev push (one rule, no auto/freeze).
+    assert len(push_rules) == 1, push_rules
+    assert push_rules[0]["if"] == '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"'
+    assert (push_rules[0]["when"], push_rules[0]["allow_failure"]) == ("manual", False)
+    for rule in push_rules:
         assert set(changes(rule)) == expected_redis_changes
         assert not {"BE/**/*", "k3s/backend/**/*", "k3s/runtime/**/*", ".gitlab/backend.yml"} & set(changes(rule))
+        assert not {".gitlab-ci.yml", ".gitlab/common.yml"} & set(changes(rule))
 
     config_job = backend["backend-config-deploy"]
     assert config_job["resource_group"] == "runtime-deploy"
@@ -123,29 +140,61 @@ def main():
 
     normal_job = backend["backend-deploy"]
     assert normal_job["resource_group"] == "runtime-deploy"
-    assert set(normal_job["needs"]) >= {
+    normal_job_needs = {need if isinstance(need, str) else str(need) for need in normal_job["needs"]}
+    assert normal_job_needs >= {
         "backend-build",
-        "database-migrate",
         "runtime-validate",
+        "db-schema-check",
+        # Phase 4: optional, so an app-only pipeline deploys without a migrate.
+        str({"job": "database-migrate", "optional": True}),
     }
     assert "redis-deploy" not in normal_job["needs"]
-    assert "k3s/runtime/**/*" in rules_text(normal_job)
+    # Backend deploy follows the runtime overlay and its own deploy scripts,
+    # but not unrelated runtime tooling (Phase 3 replaced k3s/runtime/**).
+    for runtime_path in ("k3s/runtime/overlays/**/*", "k3s/runtime/scripts/deploy-backend-runtime.sh", "k3s/runtime/scripts/materialize-runtime-inputs.sh"):
+        assert runtime_path in rules_text(normal_job), runtime_path
+    assert "k3s/runtime/scripts/deploy-ai-runtime.sh" not in rules_text(normal_job)
     normal_script = "\n".join(normal_job["script"])
     assert "deploy-backend-runtime.sh" in normal_script
     assert "pipefail" not in normal_script
     assert "\n[[" not in normal_script
     assert "<<<" not in normal_script
 
+    # The config-only web flow must not run test/build/deploy: every rule of
+    # these jobs is limited to Dev push (or, for tests, an MR into Dev), so a
+    # web pipeline can never match them.
     for job_name in ("backend-test", "backend-build", "backend-deploy"):
-        assert "RUNTIME_CONFIG_ONLY" in rules_text(backend[job_name])
-        assert "k3s/runtime/**/*" in rules_text(backend[job_name])
+        for runtime_path in ("k3s/runtime/overlays/**/*", "k3s/runtime/scripts/deploy-backend-runtime.sh", "k3s/runtime/scripts/materialize-runtime-inputs.sh"):
+            assert runtime_path in rules_text(backend[job_name]), (job_name, runtime_path)
+        reconcile_if = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(backend)$/'
+        for rule in backend[job_name]["rules"]:
+            if rule["if"] == reconcile_if:
+                continue  # Phase 6 OPS_TARGET=backend reconcile; the only web rule allowed
+            assert (
+                '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"]
+                or rule["if"] == '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "Dev"'
+            ), (job_name, rule)
+            assert "web" not in rule["if"], (job_name, rule)
+            assert "RUNTIME_CONFIG_ONLY" not in rule["if"], (job_name, rule)
+    assert all("merge_request_event" not in rule["if"] for rule in backend["backend-build"]["rules"])
+    assert all("merge_request_event" not in rule["if"] for rule in backend["backend-deploy"]["rules"])
 
     assert "backend-runtime-rollout" not in runtime
     assert "rollout restart" not in "\n".join(
         str(value) for value in runtime.values()
     )
-    assert "RUNTIME_CONFIG_ONLY" in rules_text(database["database-migrate"])
-    assert "k3s/runtime/**/*" in rules_text(database["database-migrate"])
+    # Phase 4: migrate follows only Flyway's own paths, never application changes.
+    for app_path in ("BE/**/*", "k3s/backend/base/**/*", "k3s/runtime/overlays/**/*", "AI/contracts/**/*"):
+        assert app_path not in rules_text(database["database-migrate"]), app_path
+        assert app_path not in rules_text(database["flyway-build"]), app_path
+    # database-verify still runs the Backend schema smoke test on BE changes.
+    assert "BE/**/*" in rules_text(database["database-verify"])
+    migrate_reconcile = '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "web" && $OPS_TARGET =~ /^(flyway)$/'
+    for rule in database["database-migrate"]["rules"]:
+        if rule["if"] == migrate_reconcile:
+            assert rule["when"] == "manual", rule  # Phase 6 reconcile: one explicit click
+            continue
+        assert '$CI_COMMIT_BRANCH == "Dev" && $CI_PIPELINE_SOURCE == "push"' in rule["if"], rule
 
     required_fragments = (
         "BACKEND_IMAGE",
@@ -184,7 +233,14 @@ def main():
     assert "--apply" in common_script[prune_index:]
     assert prune_index < common_script.index("cleanup_backend_runtime\ntrap")
 
-    runtime_script = "\n".join(str(value) for value in runtime.values())
+    # Only the Backend deploy script prunes; no runtime.yml job executes it
+    # (it may still appear as a trigger path in rules:changes).
+    runtime_script = "\n".join(
+        str(job.get(key, ""))
+        for job in runtime.values()
+        if isinstance(job, dict)
+        for key in ("script", "before_script", "after_script")
+    )
     assert "prune-runtime-generations.sh" not in runtime_script
 
     print("Backend CI deployment contract: PASS")
