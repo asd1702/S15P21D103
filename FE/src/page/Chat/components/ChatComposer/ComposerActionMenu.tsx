@@ -256,6 +256,10 @@ export default function ComposerActionMenu({
         return;
       }
 
+      // 좁은 화면에서 넓은 화면으로 바뀌면(창 크기 조절, 휴대폰 가로 회전) 위에서 넣은
+      // bottom 이 남아 CSS 의 top 과 함께 걸린다. 그러면 패널 높이가 0 으로 접혀 안 보인다.
+      panel.style.bottom = "";
+
       const height = panel.getBoundingClientRect().height;
       const below = window.innerHeight - trigger.bottom - PANEL_GAP;
       const above = trigger.top - PANEL_GAP;
