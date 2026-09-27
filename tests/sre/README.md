@@ -372,6 +372,21 @@ python3 tests/sre/scripts/run-e1-integrated.py \
 - Backend AI outbox relay는 기본 `batch-size=1`, `poll-delay=500ms`라 Backend Pod당 Kafka 유입이 약 2 jobs/s로 제한된다. concurrency를 올릴 때 `queue_wait`만 커지고 `processing`이 그대로면 병목은 worker가 아니라 outbox/Kafka 쪽이다. 반대로 `processing`이 커지면 worker(또는 LLM/MCP) 쪽이다. 두 값 모두 이벤트가 SSE로 돌아오는 경로 지연을 포함한다.
 - 이 harness는 B1 계정을 쓴다. 단계가 끝나면 생성 Chat을 soft delete하지만 중단되면 남을 수 있으므로, 이후 B1 전에 fixture를 다시 확인한다.
 
+## B2 같은 Chat 동시 요청 정합성
+
+`run-b2-same-chat.py`는 Backend Pod가 여러 개일 때 chat당 active AI job 가드(`Chat` 행 `FOR UPDATE` + active job partial unique index)가 지켜지는지 확인한다. 라운드마다 새 Chat 하나를 만들고 N개의 `POST /messages`를 barrier로 동시에 보낸다. E1과 같은 계정, auth state, SSE 설정(`.env.e1`)을 쓴다.
+
+라운드 PASS 조건은 다음과 같다. 정확히 202 1건과 `409 CHAT_AI_JOB_IN_PROGRESS` N-1건, 그 외 status 0건. `AI_JOB_COMPLETED`까지 도달. 완료 뒤 follow-up 메시지 1건이 다시 202(가드 해제). 전체 AI job 2개, 완료 이벤트 2개, USER 메시지 2개(수락된 내용만), ASSISTANT 메시지 2개.
+
+```bash
+python3 tests/sre/scripts/run-b2-same-chat.py --env-file tests/sre/env/.env.e1 \
+  --levels 2,5,10,20 --rounds 10 --run-id B2-20260927-r1
+```
+
+결과는 `tests/sre/results/<RUN_ID>/`의 `summary.json`, `rounds.csv`, `sse-events.jsonl`이다. `GUARD_VIOLATION`(202가 2건 이상이거나 job 중복)과 `MESSAGE_MISMATCH`(거절된 요청의 메시지가 저장됨)는 correctness 위반이며 `status=CORRECTNESS_FAIL`이다. `UNEXPECTED_STATUS`(5xx, timeout, 다른 4xx), `TERMINAL_MISSING`, `AI_FAILED`, `RELEASE_FAIL`은 가용성/harness 실패로 따로 센다. `burst_request_latency`는 락 대기로 409 응답이 얼마나 늦어지는지 보는 지표다.
+
+클라이언트는 요청이 어느 Backend Pod로 갔는지 알 수 없다. 여러 Pod에 분산됐는지는 실행 후 각 Backend Pod 로그의 `/api/v1/chats/<chatId>/messages` 요청 수로 확인한다.
+
 ## Production 관찰과 run 무효 조건
 
 모든 production run에서 별도 B1/DB-SWITCH identity, token TTL, fixture/account, profile, baseline 상태를 확인한다. P0에는 자동 environment snapshot이나 자동 abort가 없다. 수동 abort 기준은 실제 사용자 영향, Pod restart/OOM, 지속적인 대규모 5xx, p99 수 초 지속, 예상하지 못한 cluster 불안정이다. Capacity SLO p99 500ms 초과 하나만으로 자동 abort하지 않는다.
