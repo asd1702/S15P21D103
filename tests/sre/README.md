@@ -237,6 +237,19 @@ Writer는 Python stdlib thread pool으로 예정 송신 slot을 open-loop dispat
 
 `urllib` opener에는 retry handler가 없고 redirect도 거부한다. Retry는 하지 않는다. 각 request에 run ID, request ID, intended/actual send, completion, scheduling delay, HTTP status, latency, response Chat ID/title, Date header, error classification을 기록한다. Chat title marker는 `[SW:<compact-run-id>:<sequence>]` 형식이며, 예를 들면 `[SW:a7f3:000001]`이다. 코드가 50 code point 이내인지 검사한다. 2xx의 반환 title이 marker와 같아야 한다.
 
+### DB-SWITCH 인증 (persistent auth state)
+
+DB-SWITCH는 B1/E1과 같은 방식의 private auth state를 쓰되 파일은 따로다. 기본 경로는 `~/.local/state/saddallar-sre/dbswitch-auth.json`(디렉터리 `0700`, 파일 `0600`)이고 `--auth-state-file` 또는 `DBSWITCH_AUTH_STATE_FILE`로 바꿀 수 있다. B1의 `b1-auth.json` 경로는 거부하며 절대 읽거나 쓰지 않는다.
+
+`run`과 `snapshot`은 시작 전에 필요한 TTL을 계산한다(`run`: `WRITE_DURATION + HTTP_TIMEOUT + TOKEN_SAFETY_MARGIN`, `snapshot`: `HTTP_TIMEOUT × 3 + 60s`). 부족하면 `POST /api/v1/auth/refresh` cookie 계약으로 갱신하고, refresh 전후 JWT subject가 같은지 확인한 뒤 회전된 refresh token과 함께 state에 atomic 저장한다. writer 실행 도중에는 refresh하지 않는다. Token 값은 출력하지 않으며 콘솔에는 `DB-SWITCH auth: source=... refreshed=...`만 남는다.
+
+최초 한 번만 DB-SWITCH 전용 Google 계정으로 로그인해 access JWT와 `refreshToken` cookie 값을 `.env.dbswitch`의 `ACCESS_TOKEN`, `REFRESH_TOKEN`에 넣고 bootstrap한다(네트워크 호출 없음). 성공 뒤 두 값은 `.env.dbswitch`에서 지워도 된다. State가 이미 있으면 bootstrap은 아무것도 바꾸지 않는다. Refresh token이 만료(14일)되거나 revoke되면 다시 로그인해 state 파일을 지우고 bootstrap한다.
+
+```bash
+set -a; source tests/sre/env/.env.dbswitch; set +a
+python3 tests/sre/scripts/write-db-switchover.py bootstrap
+```
+
 ### Control run 먼저
 
 전환 전 같은 account/rate/duration/writer의 control run을 실행한다. Control reconciliation이 `CONTROL_GATE_PASS`(결과 verdict `PASS`)이어야만 switchover를 진행한다. 다음 조건이 모두 필요하다: classification이 전부 `NORMAL`, request sequence 완전성, run/profile/mode metadata 일치, writer 최대 scheduling delay 기본 1000ms 이하, readback settling check 통과. anomaly가 있으면 `CONTROL_GATE_FAIL` 또는 `INVALID`이며 원인이 결과에 남는다.
@@ -270,7 +283,7 @@ Control 결과에 `CONTROL_GATE_FAIL` 또는 `INVALID`가 있으면 planned swit
 
 ### Planned switchover run과 operator flow
 
-Switchover run에는 새 compact `RUN_ID`와 fresh DB-SWITCH token을 쓴다. Writer를 시작한 뒤 운영자는 기존 operator 경로를 사용한다. Repository에서 확인한 경로는 GitLab **Dev branch의 web pipeline**에서 `OPS_TASK=cnpg-switchover`를 지정해 pipeline을 실행하고, 생성된 manual `cnpg-switchover` job을 누르는 것이다. Job은 `k3s/database/cloudnative-pg/scripts/ops-cnpg-switchover.sh`를 실행하며 preflight, `kubectl cnpg promote`, 새 primary 확인과 기존 연속 verifier를 수행한다. 로컬 terminal에서 ops script를 직접 실행하지 않는다. 이 harness는 switchover를 실행하지 않는다.
+Switchover run에는 새 compact `RUN_ID`를 쓴다. Token은 auth state에서 자동으로 갱신된다. GitLab pipeline 생성, runner 대기, preflight 시간을 감안해 `WRITE_DURATION=8m` 정도로 잡고, writer 시작 약 60초 뒤에 전환 job을 실행한다. Writer를 시작한 뒤 운영자는 기존 operator 경로를 사용한다. Repository에서 확인한 경로는 GitLab **Dev branch의 web pipeline**에서 `OPS_TASK=cnpg-switchover`를 지정해 pipeline을 실행하고, 생성된 manual `cnpg-switchover` job을 누르는 것이다. Job은 `k3s/database/cloudnative-pg/scripts/ops-cnpg-switchover.sh`를 실행하며 preflight, `kubectl cnpg promote`, 새 primary 확인과 기존 연속 verifier를 수행한다. 로컬 terminal에서 ops script를 직접 실행하지 않는다. 이 harness는 switchover를 실행하지 않는다.
 
 기록할 timeline은 서로 다른 의미를 가진다.
 
@@ -289,6 +302,7 @@ source tests/sre/env/.env.dbswitch
 set +a
 
 export RUN_ID="b8c4"  # control ID와 다른 새 ID
+export WRITE_DURATION=8m
 RESULT_DIR="tests/sre/results/${RUN_ID}"
 if [ -e "$RESULT_DIR" ]; then
   echo "result directory already exists: $RESULT_DIR" >&2

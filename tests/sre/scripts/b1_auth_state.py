@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private persistent storage for the B1 OAuth token chain."""
+"""Private persistent storage for SRE OAuth token chains (B1 default; any state path)."""
 
 import base64
 from datetime import datetime, timezone
@@ -296,7 +296,7 @@ def persist_auth_state(access_token, refresh_token, subject, path=None, *, repla
     try:
         old_state = load_auth_state(state_path)
         if old_state is not None and old_state["subject"] != actual_subject:
-            raise AuthStateInvalidError("AUTH_STATE_INVALID: refusing to change B1 subject")
+            raise AuthStateInvalidError("AUTH_STATE_INVALID: refusing to change the stored subject")
     except AuthStateInvalidError as error:
         raise AuthStatePersistError(str(error)) from None
 
@@ -402,3 +402,37 @@ def resolve_auth_credentials(path=None, *, env_access="", env_refresh="", memory
         "auth_source": "ENV_BOOTSTRAP",
         "auth_state_updated": False,
     }
+
+
+def ensure_fresh_access_token(
+    base_url, state_path, required_seconds, *, env_access="", env_refresh="",
+    now=None, refresh_fn=None,
+):
+    """Return (access_token, auth_source, refreshed) valid for at least required_seconds.
+
+    Loads state (or bootstraps it from env tokens), refreshes through the cookie
+    contract when the TTL is short, requires the same JWT subject afterwards and
+    persists the rotated pair atomically. Never returns or logs token contents
+    anywhere else.
+    """
+    import time
+
+    refresh_fn = refresh_auth_tokens if refresh_fn is None else refresh_fn
+    current = time.time() if now is None else now
+    auth = resolve_auth_credentials(state_path, env_access=env_access, env_refresh=env_refresh)
+    _subject, expiration = decode_jwt_identity(auth["access_token"])
+    if expiration - current > required_seconds:
+        return auth["access_token"], auth["auth_source"], False
+    refresh_token = auth.get("refresh_token", "")
+    if not refresh_token:
+        raise AuthStateError("AUTH_STATE_INVALID: access token TTL is too short and no refresh token is stored")
+    try:
+        new_access, new_refresh = refresh_fn(base_url, refresh_token)
+    except AuthRefreshError as error:
+        raise AuthStateError(f"TOKEN_REFRESH_FAILED: {error}") from None
+    subject = validate_credentials(new_access, new_refresh, auth["subject"])
+    _new_subject, new_expiration = decode_jwt_identity(new_access)
+    persist_auth_state(new_access, new_refresh, subject, state_path)
+    if new_expiration - current <= required_seconds:
+        raise AuthStateError("TOKEN_TTL_INSUFFICIENT: refreshed access token still expires before the run ends")
+    return new_access, "REFRESHED_STATE", True

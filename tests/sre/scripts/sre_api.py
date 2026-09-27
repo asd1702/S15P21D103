@@ -31,10 +31,11 @@ def positive_timeout_env(name, fallback):
 
 
 class BackendApi:
-    def __init__(self, *, timeout_seconds=None, timeout_env="SRE_SEED_HTTP_TIMEOUT"):
+    def __init__(self, *, timeout_seconds=None, timeout_env="SRE_SEED_HTTP_TIMEOUT", access_token=None):
         raw_base_url = required_env("BASE_URL")
         self.base_url = validate_base_url(raw_base_url)
-        self.access_token = required_env("ACCESS_TOKEN")
+        # Callers with a persistent auth state pass the token; others read ACCESS_TOKEN.
+        self.access_token = access_token or required_env("ACCESS_TOKEN")
         if self.access_token.lower().startswith("bearer "):
             raise SreInputError("ACCESS_TOKEN must be the raw token without the Bearer prefix")
         self.expected_email = required_env("SRE_TEST_USER_EMAIL").casefold()

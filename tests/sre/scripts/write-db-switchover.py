@@ -16,15 +16,53 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from b1_auth_state import (
+    AuthStateError,
+    default_auth_state_path,
+    ensure_fresh_access_token,
+    load_auth_state,
+    normalized_auth_state_path,
+    resolve_auth_credentials,
+)
 from sre_api import ApiError, BackendApi
 from sre_safety import (
     SreInputError,
     parse_duration_seconds,
     required_env,
-    require_token_ttl,
     validate_run_id,
     validate_system_profile,
 )
+
+
+# DB-SWITCH keeps its own OAuth token chain; it must never touch the B1 state.
+DBSWITCH_STATE_RELATIVE_PATH = Path(".local/state/saddallar-sre/dbswitch-auth.json")
+
+
+def dbswitch_auth_state_path(path=None):
+    candidate = path or os.environ.get("DBSWITCH_AUTH_STATE_FILE", "").strip() or str(
+        Path.home() / DBSWITCH_STATE_RELATIVE_PATH
+    )
+    state_path = normalized_auth_state_path(candidate)
+    if state_path == normalized_auth_state_path(default_auth_state_path()):
+        raise SreInputError("Refusing to use the B1 auth state for DB-SWITCH; use dbswitch-auth.json")
+    return state_path
+
+
+def dbswitch_access_token(args, required_seconds):
+    """Fresh DB-SWITCH access token from the private state, refreshed if the TTL is short."""
+    base_url = required_env("BASE_URL")
+    try:
+        token, source, refreshed = ensure_fresh_access_token(
+            base_url,
+            dbswitch_auth_state_path(args.auth_state_file),
+            required_seconds,
+            env_access=os.environ.get("ACCESS_TOKEN", "").strip(),
+            env_refresh=os.environ.get("REFRESH_TOKEN", "").strip(),
+        )
+    except AuthStateError as error:
+        raise SreInputError(str(error)) from None
+    print(f"DB-SWITCH auth: source={source} refreshed={refreshed}")
+    return token
 
 
 CSV_FIELDS = [
@@ -285,10 +323,8 @@ def write_run(args):
     safety_margin = parse_duration_seconds(
         os.environ.get("TOKEN_SAFETY_MARGIN", "60s"), "TOKEN_SAFETY_MARGIN"
     )
-    token = required_env("ACCESS_TOKEN")
-    if token.lower().startswith("bearer "):
-        raise SreInputError("ACCESS_TOKEN must be the raw access token without the Bearer prefix")
-    require_token_ttl(token, duration + timeout_seconds, safety_margin)
+    # Refresh (if needed) before the run; the writer itself never refreshes mid-run.
+    token = dbswitch_access_token(args, duration + timeout_seconds + safety_margin)
 
     minimum_workers = minimum_in_flight(rate, timeout_seconds)
     default_workers = default_worker_count(rate, timeout_seconds)
@@ -303,7 +339,7 @@ def write_run(args):
     else:
         max_in_flight = default_workers
 
-    api = BackendApi(timeout_seconds=timeout_seconds)
+    api = BackendApi(timeout_seconds=timeout_seconds, access_token=token)
     api.verify_test_user()
     if any(chat.get("chatTitle", "").startswith("[SRE-B1-SEED]") for chat in api.list_all_chats()):
         raise SreInputError("Refusing DB-SWITCH writer: this account contains the B1 seed fixture")
@@ -353,12 +389,9 @@ def write_readback_snapshot(args):
     run_id = validate_run_id(compact=True)
     profile = validate_system_profile()
     timeout_seconds = parse_duration_seconds(required_env("HTTP_TIMEOUT"), "HTTP_TIMEOUT")
-    token = required_env("ACCESS_TOKEN")
-    if token.lower().startswith("bearer "):
-        raise SreInputError("ACCESS_TOKEN must be the raw access token without the Bearer prefix")
-    require_token_ttl(token, timeout_seconds * 3)
+    token = dbswitch_access_token(args, timeout_seconds * 3 + 60)
 
-    api = BackendApi(timeout_seconds=timeout_seconds)
+    api = BackendApi(timeout_seconds=timeout_seconds, access_token=token)
     api.verify_test_user()
     chats = api.list_all_chats()
     output = Path(args.output or f"tests/sre/results/{run_id}/readback.json")
@@ -382,17 +415,41 @@ def write_readback_snapshot(args):
     return 0
 
 
+def bootstrap_auth(args):
+    """One-time: store ACCESS_TOKEN/REFRESH_TOKEN from the environment. No network."""
+    state_path = dbswitch_auth_state_path(args.auth_state_file)
+    try:
+        if load_auth_state(state_path) is not None:
+            print("DB-SWITCH auth state is already initialized; it was left unchanged.")
+            return 0
+        access = os.environ.get("ACCESS_TOKEN", "").strip()
+        refresh = os.environ.get("REFRESH_TOKEN", "").strip()
+        if not access or not refresh:
+            raise SreInputError("ACCESS_TOKEN and REFRESH_TOKEN are required for the initial bootstrap")
+        resolve_auth_credentials(state_path, env_access=access, env_refresh=refresh)
+    except AuthStateError as error:
+        raise SreInputError(str(error)) from None
+    print(f"DB-SWITCH auth state initialized at {state_path} (0600); no credential values were printed.")
+    return 0
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    boot = commands.add_parser("bootstrap", help="store the DB-SWITCH OAuth tokens in the private auth state")
+    boot.add_argument("--auth-state-file", help="default: ~/.local/state/saddallar-sre/dbswitch-auth.json")
     run = commands.add_parser("run", help="run a continuous open-loop Chat writer")
+    run.add_argument("--auth-state-file", help="default: ~/.local/state/saddallar-sre/dbswitch-auth.json")
     run.add_argument("--mode", choices=("control", "switchover"), required=True)
     run.add_argument("--output", help="CSV output path; defaults below tests/sre/results/RUN_ID")
     snapshot = commands.add_parser("snapshot", help="save all active Chats from the authenticated API read path")
     snapshot.add_argument("--mode", choices=("control", "switchover"), required=True)
+    snapshot.add_argument("--auth-state-file", help="default: ~/.local/state/saddallar-sre/dbswitch-auth.json")
     snapshot.add_argument("--output", help="JSON output path; defaults below tests/sre/results/RUN_ID")
     args = parser.parse_args()
     try:
+        if args.command == "bootstrap":
+            return bootstrap_auth(args)
         return write_run(args) if args.command == "run" else write_readback_snapshot(args)
     except (ApiError, SreInputError, OSError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
