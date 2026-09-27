@@ -14,6 +14,7 @@ import style from "./ComposerActionMenu.module.css";
 type MenuView =
   | "menu"
   | "holdings"
+  | "compare"
   | "order"
   | "market";
 type OrderSide = "BUY" | "SELL";
@@ -82,6 +83,52 @@ const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): strin
   }
 };
 
+/**
+ * 종목 입력이 형태에 맞는지. 맞으면 null, 아니면 알려 줄 말.
+ *
+ * <p>그 종목이 정말 있는지는 AI 가 찾아봐야 안다. 여기서는 오타로 보이는 것만
+ * 거른다.</p>
+ */
+const stockInputError = (name: string): string | null => {
+  if (/^\d+$/.test(name) && !SYMBOL_PATTERN.test(name)) {
+    return "종목코드는 여섯 자리 숫자예요. 이름으로 입력해도 괜찮아요.";
+  }
+  if (!NAME_PATTERN.test(name) || name.length < 2) {
+    return "종목 이름이나 여섯 자리 종목코드를 입력해 주세요.";
+  }
+  return null;
+};
+
+/**
+ * 마지막 글자에 받침이 있는지. 뒤에 붙일 조사를 고르는 데 쓴다.
+ *
+ * <p>한글은 글자에서 바로 알 수 있고, 숫자는 읽는 소리를 따른다(0 영, 1 일, 3 삼,
+ * 6 육, 7 칠, 8 팔에 받침이 있다) — 종목코드를 그대로 넣는 경우다. 알파벳은 읽는
+ * 법이 갈려 받침이 없는 쪽으로 둔다.</p>
+ */
+const hasFinalConsonant = (word: string): boolean => {
+  const last = word.slice(-1);
+  const code = last.charCodeAt(0);
+
+  if (code >= 0xac00 && code <= 0xd7a3) {
+    return (code - 0xac00) % 28 !== 0;
+  }
+  if (/\d/.test(last)) {
+    return "013678".includes(last);
+  }
+  return false;
+};
+
+/**
+ * 두 종목을 비교해 달라는 문장을 만든다.
+ *
+ * <p>무엇이 더 나은지는 묻지 않는다. 그 판단은 자격을 갖춘 곳의 몫이고, AI
+ * 프롬프트도 권유를 막고 있다. 여기서는 나란히 놓고 보여 달라고만 한다.</p>
+ */
+const compareQuestion = (left: string, right: string): string =>
+  `${left}${hasFinalConsonant(left) ? "과" : "와"} ` +
+  `${right}${hasFinalConsonant(right) ? "을" : "를"} 비교해줘`;
+
 const joinDraft = (current: string, addition: string, maxLength?: number) => {
   const next = current.trim() === "" ? addition : `${current.trim()} ${addition}`;
   return maxLength === undefined ? next : next.slice(0, maxLength);
@@ -97,6 +144,7 @@ export default function ComposerActionMenu({
   const panelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const orderInputRef = useRef<HTMLInputElement>(null);
+  const compareInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<PanelPlacement>("below");
   const [view, setView] = useState<MenuView>("menu");
@@ -113,6 +161,8 @@ export default function ComposerActionMenu({
   const [quantity, setQuantity] = useState("1");
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [price, setPrice] = useState("");
+  const [compareLeft, setCompareLeft] = useState("");
+  const [compareRight, setCompareRight] = useState("");
   const [error, setError] = useState("");
   /** 방금 이 메뉴로 넣은 문장. 이어서 또 고르면 뒤에 붙이지 않고 이 부분만 바꾼다. */
   const lastAdditionRef = useRef("");
@@ -145,6 +195,7 @@ export default function ComposerActionMenu({
   useEffect(() => {
     if (!open) return;
     if (view === "order") orderInputRef.current?.focus();
+    if (view === "compare") compareInputRef.current?.focus();
   }, [open, view]);
 
   /*
@@ -267,13 +318,9 @@ export default function ComposerActionMenu({
       setError("주문할 종목을 입력해 주세요.");
       return;
     }
-    // 종목이 실제로 있는지는 AI 가 찾아봐야 안다. 여기서는 형태만 거른다.
-    if (/^\d+$/.test(name) && !SYMBOL_PATTERN.test(name)) {
-      setError("종목코드는 여섯 자리 숫자예요. 이름으로 입력해도 괜찮아요.");
-      return;
-    }
-    if (!NAME_PATTERN.test(name) || name.length < 2) {
-      setError("종목 이름이나 여섯 자리 종목코드를 입력해 주세요.");
+    const invalidName = stockInputError(name);
+    if (invalidName !== null) {
+      setError(invalidName);
       return;
     }
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
@@ -309,6 +356,37 @@ export default function ComposerActionMenu({
     setQuantity("1");
     setPrice("");
   };
+
+  const addCompare = () => {
+    const left = compareLeft.trim();
+    const right = compareRight.trim();
+
+    if (left === "" || right === "") {
+      setError("비교할 종목을 둘 다 입력해 주세요.");
+      return;
+    }
+
+    const invalidName = stockInputError(left) ?? stockInputError(right);
+    if (invalidName !== null) {
+      setError(invalidName);
+      return;
+    }
+    // 이름과 종목코드로 같은 종목을 적은 경우까지는 알 수 없다. 적은 그대로만 본다.
+    if (left.toLowerCase() === right.toLowerCase()) {
+      setError("서로 다른 종목을 입력해 주세요.");
+      return;
+    }
+
+    addDraft(compareQuestion(left, right));
+    setCompareLeft("");
+    setCompareRight("");
+  };
+
+  /** 지금 입력으로 만들어질 문장. 넣기 전에 무엇이 들어갈지 보여 준다. */
+  const comparePreview =
+    compareLeft.trim() !== "" && compareRight.trim() !== ""
+      ? compareQuestion(compareLeft.trim(), compareRight.trim())
+      : null;
 
   const parsedQuantity = Number(quantity);
   const parsedPrice = Number(price);
@@ -463,6 +541,18 @@ export default function ComposerActionMenu({
                   <span className={style.actionCopy}>
                     <strong>보유종목 선택</strong>
                     <small>현재 대화에서 살펴볼 종목을 골라요</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setView("compare");
+                    setError("");
+                  }}
+                >
+                  <span className={style.actionCopy}>
+                    <strong>종목 비교</strong>
+                    <small>두 종목을 나란히 놓고 물어봐요</small>
                   </span>
                 </button>
                 <button type="button" onClick={openOrderView}>
@@ -749,6 +839,70 @@ export default function ComposerActionMenu({
               {error && <p className={style.error}>{error}</p>}
               <button type="button" className={style.primaryButton} onClick={addOrder}>
                 주문 초안 추가
+              </button>
+            </div>
+          )}
+
+          {view === "compare" && (
+            <div className={style.detail}>
+              <button
+                type="button"
+                className={style.backButton}
+                aria-label="기능 목록으로 돌아가기"
+                onClick={() => {
+                  setView("menu");
+                  setError("");
+                }}
+              >
+                기능 목록
+              </button>
+              <h2>종목 비교</h2>
+              <p>두 종목을 적으면 비교 질문이 입력창에 채워져요.</p>
+
+              <div className={style.fieldRow}>
+                <label className={style.field}>
+                  <span>기준 종목</span>
+                  <input
+                    ref={compareInputRef}
+                    type="text"
+                    value={compareLeft}
+                    maxLength={30}
+                    placeholder="예: 삼성전자"
+                    onChange={(event) => {
+                      setCompareLeft(event.target.value);
+                      setError("");
+                    }}
+                    onKeyDown={(event) => handleEnter(event, addCompare)}
+                  />
+                </label>
+                <span className={style.compareJoin} aria-hidden="true">
+                  와
+                </span>
+                <label className={style.field}>
+                  <span>비교할 종목</span>
+                  <input
+                    type="text"
+                    value={compareRight}
+                    maxLength={30}
+                    placeholder="예: 삼성전기"
+                    onChange={(event) => {
+                      setCompareRight(event.target.value);
+                      setError("");
+                    }}
+                    onKeyDown={(event) => handleEnter(event, addCompare)}
+                  />
+                </label>
+              </div>
+
+              {comparePreview !== null && (
+                <p className={style.amountNote}>
+                  <small>“{comparePreview}”</small>
+                </p>
+              )}
+
+              {error && <p className={style.error}>{error}</p>}
+              <button type="button" className={style.primaryButton} onClick={addCompare}>
+                비교 질문 추가
               </button>
             </div>
           )}
