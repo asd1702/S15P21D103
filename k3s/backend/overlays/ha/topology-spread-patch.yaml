@@ -3,19 +3,8 @@ kind: Deployment
 metadata:
   name: backend
 spec:
-  # Replace one Pod at a time without a surge Pod. On 2-vCPU workers a surge
-  # Pod starting (JVM + warm-up) next to a serving Pod starved it of CPU and
-  # p99 rose to 3-8 s during rollout (B1 D3 r2); two Pods alone carried
-  # 200 RPS with no errors (B1 D1 r2).
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
   template:
     spec:
-      # Count every Backend Pod (no pod-template-hash key) so the replacement
-      # can only land on the worker its predecessor just left.
       topologySpreadConstraints:
         - maxSkew: 1
           minDomains: 3
@@ -24,3 +13,5 @@ spec:
           labelSelector:
             matchLabels:
               app: backend
+          matchLabelKeys:
+            - pod-template-hash
