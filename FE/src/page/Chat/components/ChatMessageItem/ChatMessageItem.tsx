@@ -1,10 +1,11 @@
 import { AlertCircle, Check, Clock, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import logo from "../../../../assets/logo.svg";
 import type {
   ConversationMessage,
   OrderFailure,
 } from "../../hooks/useChatMessages";
+import { useStreamedText } from "../../hooks/useStreamedText";
 import MarkdownContent from "../MarkdownContent/MarkdownContent";
 import OrderApprovalCard from "../OrderApprovalCard/OrderApprovalCard";
 import style from "./ChatMessageItem.module.css";
@@ -20,6 +21,12 @@ interface ChatMessageItemProps {
   onConfirmOrder?: (approvalId: string) => void;
   onDeclineOrder?: (approvalId: string) => void;
   onCheckOrder?: (approvalId: string) => void;
+  /** 새로 받은 답변을 스트리밍처럼 조금씩 드러낼지. 불러온 과거 답변은 false 다. */
+  isStreaming?: boolean;
+  /** 드러내기가 끝났을 때. 부모가 스트리밍 목록에서 이 메시지를 지운다. */
+  onStreamEnd?: (messageId: number) => void;
+  /** 드러내는 글이 늘어날 때마다. 부모가 스크롤을 바닥에 붙이는 데 쓴다. */
+  onStreamGrow?: () => void;
 }
 
 const COPY_RESET_MS = 1500;
@@ -101,16 +108,43 @@ export default function ChatMessageItem({
   onConfirmOrder,
   onDeclineOrder,
   onCheckOrder,
+  isStreaming = false,
+  onStreamEnd,
+  onStreamGrow,
 }: ChatMessageItemProps) {
-  if (message.role === "ASSISTANT") {
+  const isAssistant = message.role === "ASSISTANT";
+  const { messageId } = message;
+  const handleStreamEnd = useCallback(
+    () => onStreamEnd?.(messageId),
+    [messageId, onStreamEnd],
+  );
+  const { visibleText, isStreaming: isTyping } = useStreamedText(
+    message.content,
+    isAssistant && isStreaming,
+    handleStreamEnd,
+  );
+
+  useLayoutEffect(() => {
+    if (isAssistant && isStreaming) {
+      onStreamGrow?.();
+    }
+  }, [isAssistant, isStreaming, isTyping, onStreamGrow, visibleText]);
+
+  if (isAssistant) {
     return (
       <li className={style.assistant}>
         <img className={style.logo} src={logo} alt="" />
         <div className={style.assistantBody}>
-          <div className={style.assistantContent}>
-            <MarkdownContent content={message.content} />
+          <div
+            className={`${style.assistantContent} ${
+              isTyping ? style.assistantContentTyping : ""
+            }`}
+            aria-busy={isTyping}
+          >
+            <MarkdownContent content={visibleText} />
           </div>
-          {message.approval !== null &&
+          {!isTyping &&
+            message.approval !== null &&
             onConfirmOrder !== undefined &&
             onDeclineOrder !== undefined &&
             onCheckOrder !== undefined && (
@@ -125,7 +159,7 @@ export default function ChatMessageItem({
                 onCheckStatus={onCheckOrder}
               />
             )}
-          <CopyAnswerButton text={message.content} />
+          {!isTyping && <CopyAnswerButton text={message.content} />}
         </div>
       </li>
     );
