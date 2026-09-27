@@ -14,6 +14,8 @@ import Chat from "./page/Chat/Chat";
 import NotFound from "./page/NotFound/NotFound";
 import MyPage from "./page/MyPage/MyPage";
 import Orders from "./page/Orders/Orders";
+import LegalPage from "./page/Legal/LegalPage";
+import { PRIVACY, TERMS } from "./page/Legal/legalDocuments";
 
 function App() {
   useAuthStorageSync();
@@ -75,6 +77,10 @@ function App() {
           <Route path="/login" element={<Login />} />
         </Route>
         <Route path="/auth/google/callback" element={<OAuthCallback />} />
+
+        {/* 로그인 화면이 동의를 받는 문서라 로그인 없이 열려야 한다. */}
+        <Route path="/terms" element={<LegalPage legal={TERMS} />} />
+        <Route path="/privacy" element={<LegalPage legal={PRIVACY} />} />
 
         <Route element={<RequireAuth />}>
           <Route path="/mypage" element={<MyPage />} />
