@@ -438,6 +438,31 @@ python3 tests/sre/scripts/analyze-worker-failover.py \
 
 PASS 조건: DB summary의 `not_completed`, `assistant_message_violations`, `job_count_violations`가 모두 0이고 E1 결과에 `never_terminal`(유실)이 0. `re_executed`와 `multiple_completed_events`는 재전달이 실제로 일어났다는 관찰값이다. Recovery는 kill 뒤 E2E p95가 kill 전 p95의 1.5배 이내이고 처리량이 kill 전의 80% 이상인 10초 window가 3개 연속으로 이어지기 시작한 시각이다. 부하가 끝난 뒤의 drain 구간은 판정에서 제외한다.
 
+## Backend Pod 장애: 지속 HTTP 트래픽의 routing과 recovery
+
+B1 부하 중 Backend Pod를 종료해 사용자 요청이 남은 Pod로 무중단 전환되는지 본다. 판정은 오류 건수·오류 구간·p99와, EndpointSlice에서 Pod가 빠지고 다시 채워지는 시각이다. 부하는 Pod 하나가 빠져도 남은 Pod가 여유 있게 감당하는 200 RPS를 기본으로 하여 "장애 오류"와 "용량 부족"을 섞지 않는다.
+
+- `MODE=delete`: 기본 grace(30s) 삭제. Spring Boot graceful shutdown 경로
+- `MODE=force`: grace 1초. 프로세스 강제 종료에 가까운 경우
+- `MODE=rollout`: `kubectl rollout restart deploy/backend`. 실제 배포와 같은 순차 교체
+
+```bash
+# WSL: 요청 단위 raw를 남기며 부하 (delete/force 4분, rollout 6분)
+python3 tests/sre/scripts/run-b1-capacity.py --env-file tests/sre/env/.env.b1 \
+  --rate 200 --duration 4m --run-id B1-20260927-bkill-d1 --raw-output
+
+# CP: 부하 시작 약 60초 뒤
+MODE=delete bash tests/sre/scripts/kill-backend-pod.sh > d1-timeline.json
+
+# WSL: timeline JSON을 results에 저장한 뒤
+python3 tests/sre/scripts/analyze-backend-failover.py \
+  --raw tests/sre/results/B1-20260927-bkill-d1/k6-raw.jsonl \
+  --timeline-json tests/sre/results/B1-20260927-bkill-d1/timeline.json \
+  --output tests/sre/results/B1-20260927-bkill-d1/failover-analysis.json
+```
+
+`kill-backend-pod.sh`는 0.5초마다 Service EndpointSlice의 ready Pod와 Backend Pod 상태 변화를 기록하고, 교체가 끝나(ready endpoint 수 = replicas, 종료 중/미Ready Pod 없음, 대상 또는 초기 Pod가 모두 빠짐) 15초가 지나면 timeline JSON을 출력한다. 분석기는 load 요청을 완료 초 단위로 묶어 status(0 = transport, error_code 1050 = timeout)별 오류와 p99를 계산하고, 마지막 오류 이후 5초 연속 오류 0이고 p99가 max(500ms, 사전 p99 × 1.5) 이내가 되는 시각을 recovery로 본다. raw 파일은 크므로(200 RPS × 6분 ≈ 수십 MB) results 아래에만 둔다.
+
 ## Production 관찰과 run 무효 조건
 
 모든 production run에서 별도 B1/DB-SWITCH identity, token TTL, fixture/account, profile, baseline 상태를 확인한다. P0에는 자동 environment snapshot이나 자동 abort가 없다. 수동 abort 기준은 실제 사용자 영향, Pod restart/OOM, 지속적인 대규모 5xx, p99 수 초 지속, 예상하지 못한 cluster 불안정이다. Capacity SLO p99 500ms 초과 하나만으로 자동 abort하지 않는다.

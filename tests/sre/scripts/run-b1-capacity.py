@@ -396,8 +396,13 @@ def write_json_artifact(path, payload, access_token):
     path.chmod(0o600)
 
 
-def build_k6_command(k6_binary, summary_path):
-    return [k6_binary, "run", "--summary-export", str(summary_path), str(K6_SCRIPT)]
+def build_k6_command(k6_binary, summary_path, raw_path=None):
+    command = [k6_binary, "run", "--summary-export", str(summary_path)]
+    if raw_path is not None:
+        # Per-request samples (status, timings, error_code) for second-level
+        # failure timelines. Tokens are never tagged, so the file holds no secret.
+        command += ["--out", f"json={raw_path}"]
+    return command + [str(K6_SCRIPT)]
 
 
 def build_k6_environment(config, parent_env=None):
@@ -947,7 +952,8 @@ def execute_run(args, *, process_env=None, route_detector=None, fetch_json=None,
 
     parent_for_k6 = os.environ if process_env is None else process_env
     child_env = build_k6_environment(config, parent_for_k6)
-    command = build_k6_command(k6_binary, summary_path)
+    raw_path = result_dir / "k6-raw.jsonl" if getattr(args, "raw_output", False) else None
+    command = build_k6_command(k6_binary, summary_path, raw_path)
     mpstat_file = mpstat_path.open("x", encoding="utf-8")
     mpstat_process = None
     started = None
@@ -1101,6 +1107,10 @@ def parse_args(argv=None):
         "--prometheus-after-padding-seconds", type=float,
         default=DEFAULT_PROMETHEUS_AFTER_PADDING_SECONDS,
         help="query_range padding after the workload window",
+    )
+    parser.add_argument(
+        "--raw-output", action="store_true",
+        help="also write per-request k6 samples to <result_dir>/k6-raw.jsonl (large file)",
     )
     parser.add_argument(
         "--allow-without-prometheus", action="store_true",
