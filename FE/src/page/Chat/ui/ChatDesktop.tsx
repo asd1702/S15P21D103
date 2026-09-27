@@ -133,6 +133,8 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     checkOrderStatus,
     checkingApprovalIds,
     orderErrors,
+    streamingMessageIds,
+    finishStreaming,
   } = useChatMessages(activeChatId);
   const { logout, isLoggingOut } = useLogout();
   const {
@@ -144,7 +146,7 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
     MAX_WIDTH,
   } = useSidebarWidth();
 
-  const messagesRef = useConversationScroll(
+  const { containerRef: messagesRef, followBottom } = useConversationScroll(
     activeChatId,
     messages,
     isAwaitingReply,
@@ -504,6 +506,9 @@ export default function ChatDesktop({ initialDraft = "" }: ChatDesktopProps) {
                             checkingApprovalIds.has(message.approval.approvalId)
                           }
                           onCheckOrder={checkOrderStatus}
+                          isStreaming={streamingMessageIds.has(message.messageId)}
+                          onStreamEnd={finishStreaming}
+                          onStreamGrow={followBottom}
                         />
                       </Fragment>
                     ))}

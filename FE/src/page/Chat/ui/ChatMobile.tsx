@@ -84,9 +84,14 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
     hasOlder, isLoadingOlder, olderError, loadOlder,
     isSending, send, resend, isAwaitingReply, aiProgress, replyError, canRetryReply, retryReply,
     submitOrder, submittingApprovalIds, rejectOrder, decliningApprovalIds, checkOrderStatus, checkingApprovalIds, orderErrors,
+    streamingMessageIds, finishStreaming,
   } = useChatMessages(activeChatId);
 
-  const messagesRef = useConversationScroll(activeChatId, messages, isAwaitingReply);
+  const { containerRef: messagesRef, followBottom } = useConversationScroll(
+    activeChatId,
+    messages,
+    isAwaitingReply,
+  );
   const olderSentinelRef = useInfiniteScroll({
     hasNext: hasOlder,
     isLoading: isLoadingOlder,
@@ -319,6 +324,9 @@ export default function ChatMobile({ initialDraft = "" }: ChatMobileProps) {
                         checkingApprovalIds.has(message.approval.approvalId)
                       }
                       onCheckOrder={checkOrderStatus}
+                      isStreaming={streamingMessageIds.has(message.messageId)}
+                      onStreamEnd={finishStreaming}
+                      onStreamGrow={followBottom}
                     />
                   </Fragment>
                 ))}

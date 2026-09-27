@@ -93,6 +93,34 @@
   padding-top: 2px;
 }
 
+/* 드러내는 중인 답변 끝에 깜박이는 커서를 붙인다. */
+.assistantContentTyping > * > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background-color: currentColor;
+  animation: typingCursor 0.9s steps(2, jump-none) infinite;
+}
+
+@keyframes typingCursor {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistantContentTyping > * > :last-child::after {
+    animation: none;
+  }
+}
+
 .actions {
   display: flex;
   margin-top: var(--space-2);

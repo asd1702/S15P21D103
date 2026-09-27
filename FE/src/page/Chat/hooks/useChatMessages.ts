@@ -165,7 +165,14 @@ export const useChatMessages = (activeChatId: number | null) => {
   const [aiProgressByChat, setAiProgressByChat] = useState<
     Record<number, AiExecutionProgress>
   >({});
+  /** 스트리밍처럼 드러내는 중인 답변. 새로 받은 답변만 들어가고, 불러온 과거 답변은 들어가지 않는다. */
+  const [streamingMessageIds, setStreamingMessageIds] = useState<
+    ReadonlySet<number>
+  >(() => new Set());
   const sendingRef = useRef(new Set<number>());
+  const conversationsRef = useRef(conversations);
+  /** chatId → 답변을 기다리는 사용자 메시지 id. 이 뒤에 오는 첫 답변을 스트리밍처럼 보여 준다. */
+  const awaitingRepliesRef = useRef(new Map<number, number>());
   const isLoadingOlderRef = useRef(false);
   const aiProgressRef = useRef<Record<number, AiExecutionProgress>>({});
   const pendingCompletedJobsRef = useRef(new Map<number, PendingCompletedJob>());
@@ -173,12 +180,82 @@ export const useChatMessages = (activeChatId: number | null) => {
   const latestOrderVersionsRef = useRef(new Map<number, number>());
   const authoritativeOrderVersionsRef = useRef(new Map<string, number>());
 
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
   const updateConversation = useCallback(
     (chatId: number, update: (conversation: Conversation) => Conversation) => {
       setConversations((prev) => ({
         ...prev,
         [chatId]: update(prev[chatId] ?? EMPTY_CONVERSATION),
       }));
+    },
+    [],
+  );
+
+  const markStreaming = useCallback((messageIds: number[]) => {
+    if (messageIds.length === 0) {
+      return;
+    }
+    setStreamingMessageIds((prev) => {
+      const next = new Set(prev);
+      messageIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }, []);
+
+  const finishStreaming = useCallback((messageId: number) => {
+    setStreamingMessageIds((prev) => {
+      if (!prev.has(messageId)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(messageId);
+      return next;
+    });
+  }, []);
+
+  /** 이 대화방에서 드러내는 중인 답변을 전부 끝낸다. 새 질문을 보낼 때 쓴다. */
+  const finishStreamingInChat = useCallback((chatId: number) => {
+    const messages = conversationsRef.current[chatId]?.messages ?? [];
+    const ids = messages.map((message) => message.messageId);
+    setStreamingMessageIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.delete(id));
+      return next.size === prev.size ? prev : next;
+    });
+  }, []);
+
+  /**
+   * 새로 도착한 답변 중 스트리밍처럼 보여 줄 것을 고른다.
+   *
+   * <p>기다리던 사용자 메시지보다 뒤에 온 ASSISTANT 메시지만 해당한다. 한 번 고르면
+   * 기다림을 지워서, 이후 재조회로 같은 답변이 다시 와도 또 드러내지 않는다.</p>
+   */
+  const pickReplies = useCallback(
+    (chatId: number, incoming: ChatMessage[], existing: ConversationMessage[]) => {
+      const awaitedId = awaitingRepliesRef.current.get(chatId);
+
+      if (awaitedId === undefined) {
+        return [];
+      }
+
+      const existingIds = new Set(existing.map((message) => message.messageId));
+      const replies = incoming
+        .filter(
+          (message) =>
+            message.role === "ASSISTANT" &&
+            message.messageId > awaitedId &&
+            !existingIds.has(message.messageId),
+        )
+        .map((message) => message.messageId);
+
+      if (replies.length > 0) {
+        awaitingRepliesRef.current.delete(chatId);
+      }
+
+      return replies;
     },
     [],
   );
@@ -384,6 +461,13 @@ export const useChatMessages = (activeChatId: number | null) => {
         pendingCompletedJobsRef.current.delete(message.chatId);
         clearAiProgress(message.chatId, progress.aiJobId);
       }
+      markStreaming(
+        pickReplies(
+          message.chatId,
+          [message],
+          conversationsRef.current[message.chatId]?.messages ?? [],
+        ),
+      );
       setConversations((prev) => {
         const conversation = prev[message.chatId];
 
@@ -405,7 +489,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         };
       });
     },
-    [clearAiProgress, clearReplyState],
+    [clearAiProgress, clearReplyState, markStreaming, pickReplies],
   );
 
   useServerEvent(SERVER_EVENT.MESSAGE, receiveMessage);
@@ -732,6 +816,13 @@ export const useChatMessages = (activeChatId: number | null) => {
         if (isStale) {
           return;
         }
+        markStreaming(
+          pickReplies(
+            chatId,
+            page.messages,
+            conversationsRef.current[chatId]?.messages ?? [],
+          ),
+        );
         updateConversation(chatId, (conversation) => ({
           messages: mergeFirstPage(conversation.messages, page.messages),
           nextCursor: page.nextCursor,
@@ -753,6 +844,8 @@ export const useChatMessages = (activeChatId: number | null) => {
   }, [
     activeChatId,
     clearCompletedProgressAfterLoad,
+    markStreaming,
+    pickReplies,
     reloadKey,
     updateConversation,
   ]);
@@ -809,6 +902,7 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       clearReplyState(event.chatId);
       pendingCompletedJobsRef.current.delete(event.chatId);
+      awaitingRepliesRef.current.delete(event.chatId);
       setFailedReplies((prev) => ({
         ...prev,
         [event.chatId]: message,
@@ -889,6 +983,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           ),
         }));
         setSentMessageIds((prev) => new Set(prev).add(saved.messageId));
+        awaitingRepliesRef.current.set(chatId, saved.messageId);
       } catch (caught) {
         console.error(caught);
         updateConversation(chatId, (previous) => ({
@@ -925,6 +1020,8 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       clearReplyState(chatId);
       pendingCompletedJobsRef.current.delete(chatId);
+      awaitingRepliesRef.current.delete(chatId);
+      finishStreamingInChat(chatId);
       clearAiProgress(chatId);
       setSending(chatId, true);
       updateConversation(chatId, (previous) => ({
@@ -939,6 +1036,7 @@ export const useChatMessages = (activeChatId: number | null) => {
       clearAiProgress,
       clearReplyState,
       deliver,
+      finishStreamingInChat,
       setSending,
       updateConversation,
     ],
@@ -954,6 +1052,8 @@ export const useChatMessages = (activeChatId: number | null) => {
 
       setSending(chatId, true);
       pendingCompletedJobsRef.current.delete(chatId);
+      awaitingRepliesRef.current.delete(chatId);
+      finishStreamingInChat(chatId);
       clearAiProgress(chatId);
       updateConversation(chatId, (previous) => ({
         ...previous,
@@ -963,7 +1063,13 @@ export const useChatMessages = (activeChatId: number | null) => {
       }));
       void deliver(chatId, key, content);
     },
-    [clearAiProgress, deliver, setSending, updateConversation],
+    [
+      clearAiProgress,
+      deliver,
+      finishStreamingInChat,
+      setSending,
+      updateConversation,
+    ],
   );
 
   const lastMessage = conversation.messages[conversation.messages.length - 1];
@@ -1040,5 +1146,7 @@ export const useChatMessages = (activeChatId: number | null) => {
     canRetryReply: isReplyTimedOut && !isReplyFailed,
     retryReply,
     aiProgress,
+    streamingMessageIds,
+    finishStreaming,
   };
 };
