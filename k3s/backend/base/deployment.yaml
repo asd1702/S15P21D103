@@ -48,6 +48,16 @@ spec:
                 name: saddallar-backend-secret
 
           env:
+            # Deploy-time dependency checks (verify-app-rollout.sh):
+            # /actuator/health/deploydb and /actuator/health/deployredis report
+            # UP/DOWN without exposing components or details. Deliberately not
+            # part of the readiness group: a DB outage must not take every
+            # Backend Pod out of the Service.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_DEPLOYDB_INCLUDE
+              value: db
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_DEPLOYREDIS_INCLUDE
+              value: redis
+
             - name: OUTBOX_RELAY_INSTANCE_ID
               valueFrom:
                 fieldRef:

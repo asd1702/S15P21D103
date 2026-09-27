@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from aiokafka import TopicPartition
+from aiokafka.errors import CommitFailedError, IllegalStateError, KafkaError
 
 from app.config import Settings
 from app.worker import consumer as consumer_module
@@ -23,11 +24,21 @@ from tests.unit.worker.conftest import FakeSink
 class FakeConsumer:
     commits: list[dict[TopicPartition, int]] = field(default_factory=list)
     seeks: list[tuple[TopicPartition, int]] = field(default_factory=list)
+    assigned: set[TopicPartition] | None = None  # None = 모든 파티션 소유
+    commit_error: Exception | None = None
+    seek_error: Exception | None = None
+
+    def assignment(self) -> set[TopicPartition]:
+        return {TP} if self.assigned is None else self.assigned
 
     async def commit(self, offsets: dict[TopicPartition, int]) -> None:
+        if self.commit_error is not None:
+            raise self.commit_error
         self.commits.append(offsets)
 
     def seek(self, tp: TopicPartition, offset: int) -> None:
+        if self.seek_error is not None:
+            raise self.seek_error
         self.seeks.append((tp, offset))
 
 
@@ -260,3 +271,80 @@ def test_토픽_그룹_기본값은_Java_상수와_같다() -> None:
     assert s.kafka_request_topic == "ai.chat.request"
     assert s.kafka_events_topic == "ai.chat.events"
     assert s.kafka_consumer_group == "ai-chat-workers"
+
+
+# --- rebalance 로 파티션을 잃은 경우 ------------------------------------------
+# 실측(E1 graceful 종료 실험): 처리 중 rebalance 후 commit 이 IllegalStateError 로
+# 프로세스를 끝냈고, 재시작이 다시 rebalance 를 불러 worker 3개가 연쇄 재시작했다.
+
+
+@pytest.mark.parametrize(
+    "error",
+    [IllegalStateError("Partition is not assigned"), CommitFailedError("rebalanced")],
+)
+async def test_처리_후_파티션을_잃어_커밋이_실패해도_워커는_죽지_않는다(
+    worker: tuple[Worker, FakeConsumer],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    publisher: AiEventPublisher,
+) -> None:
+    w, fake = worker
+    fake.commit_error = error
+    stub_handle(monkeypatch, HandleResult(Outcome.COMPLETED))
+
+    await w._process(TP, Record(b"{}", 41), publisher)
+
+    assert w.processed == 1
+    assert fake.commits == []
+
+
+async def test_재전송_후_커밋이_실패해도_pending_은_정리된다(
+    worker: tuple[Worker, FakeConsumer], publisher: AiEventPublisher
+) -> None:
+    w, fake = worker
+    key = (TP.topic, TP.partition, 41)
+    w._pending[key] = terminal_event()
+    fake.commit_error = IllegalStateError("Partition is not assigned")
+
+    await w._process(TP, Record(b"{}", 41), publisher)
+
+    assert key not in w._pending
+
+
+async def test_파티션을_잃어_되감기가_실패하면_pending_을_버리고_기다리지_않는다(
+    worker: tuple[Worker, FakeConsumer],
+    monkeypatch: pytest.MonkeyPatch,
+    sleeps: list[float],
+    publisher: AiEventPublisher,
+) -> None:
+    w, fake = worker
+    fake.seek_error = IllegalStateError("No current assignment for partition")
+    stub_handle(monkeypatch, HandleResult(Outcome.PUBLISH_FAILED, terminal_event=terminal_event()))
+
+    await w._process(TP, Record(b"{}", 41), publisher)
+
+    assert w._pending == {} and w._retries == {}
+    assert sleeps == []
+
+
+async def test_소유하지_않는_파티션의_레코드는_실행하지_않는다(
+    worker: tuple[Worker, FakeConsumer], monkeypatch: pytest.MonkeyPatch, publisher: AiEventPublisher
+) -> None:
+    w, fake = worker
+    fake.assigned = set()
+    stub = stub_handle(monkeypatch, HandleResult(Outcome.COMPLETED))
+
+    await w._process(TP, Record(b"{}", 41), publisher)
+
+    assert stub.calls == 0 and fake.commits == [] and w.processed == 0
+
+
+async def test_파티션_상실이_아닌_Kafka_오류는_여전히_드러낸다(
+    worker: tuple[Worker, FakeConsumer], monkeypatch: pytest.MonkeyPatch, publisher: AiEventPublisher
+) -> None:
+    w, fake = worker
+    fake.commit_error = KafkaError("broker unavailable")
+    stub_handle(monkeypatch, HandleResult(Outcome.COMPLETED))
+
+    with pytest.raises(KafkaError):
+        await w._process(TP, Record(b"{}", 41), publisher)

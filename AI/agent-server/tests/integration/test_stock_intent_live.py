@@ -58,3 +58,44 @@ async def test_stock_intent_matches_requested_response_depth(
     assert intent is not None
     print(f"\n[종목 Intent] {utterance!r} → {intent.model_dump()}")
     assert set(intent.aspects) == expected_aspects
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    ["삼성전자랑 SK하이닉스 비교해줘", "카카오랑 비슷한 종목 알려줘"],
+)
+async def test_comparison_requests_route_to_stock_analysis(utterance: str) -> None:
+    decision = await route_node({"messages": [HumanMessage(content=utterance)]})
+
+    print(f"\n[라우터] {utterance!r} → {decision['route']}")
+    assert decision["route"] == "stock_analysis"
+
+
+@pytest.mark.parametrize(
+    ("utterance", "expected"),
+    [
+        (
+            "삼성전자랑 SK하이닉스 비교해줘",
+            {"mode": "COMPARE", "stock": "삼성전자", "compare_stock": "SK하이닉스"},
+        ),
+        (
+            "삼성전자, SK하이닉스, LG전자 세 종목 비교해줘",
+            {"mode": "COMPARE", "too_many_targets": True},
+        ),
+        ("삼성전자랑 비슷한 종목 알려줘", {"mode": "SIMILAR", "stock": "삼성전자"}),
+        ("카카오 경쟁사 어디야?", {"mode": "SIMILAR", "stock": "카카오"}),
+    ],
+)
+async def test_stock_intent_detects_comparison_mode(
+    utterance: str,
+    expected: dict[str, object],
+) -> None:
+    update = await stock_analysis_intent_node(
+        {"messages": [HumanMessage(content=utterance)]}
+    )
+
+    intent = update["stock_analysis_intent"]
+    assert intent is not None
+    print(f"\n[종목 Intent] {utterance!r} → {intent.model_dump()}")
+    for field, value in expected.items():
+        assert getattr(intent, field) == value

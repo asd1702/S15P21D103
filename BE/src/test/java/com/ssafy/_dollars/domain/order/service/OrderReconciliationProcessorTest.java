@@ -5,6 +5,7 @@ import com.ssafy._dollars.domain.order.entity.OrderSide;
 import com.ssafy._dollars.domain.order.entity.OrderStatus;
 import com.ssafy._dollars.domain.order.entity.OrderType;
 import com.ssafy._dollars.domain.order.reconciliation.OrderReconciliationApplyResult;
+import com.ssafy._dollars.domain.order.reconciliation.BrokerOrderSnapshot;
 import com.ssafy._dollars.domain.order.reconciliation.ReconciliationContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.stream.Stream;

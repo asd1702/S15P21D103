@@ -287,6 +287,17 @@ public class Order {
         return visibleChange;
     }
 
+    /** Establishes the notification baseline for legacy orders exactly once. */
+    public boolean baselineNotifications(Instant now) {
+        Objects.requireNonNull(now, "now");
+        if (notificationBaselinedAt != null) {
+            return false;
+        }
+        notificationBaselinedAt = now;
+        updatedAt = now;
+        return true;
+    }
+
     /** Finalizes a stable terminal broker snapshot. Finalization metadata is operational-only. */
     public boolean finalizeStableBrokerSnapshot(Instant now) {
         Objects.requireNonNull(now, "now");

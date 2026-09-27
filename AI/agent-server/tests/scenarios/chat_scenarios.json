@@ -16,7 +16,13 @@
       {"id": "stock-12", "message": "주가 얼마야?", "expect": {"route": "stock_analysis", "missing_slots": ["target"], "note": "종목 없음 → 종목을 되묻기"}},
       {"id": "stock-13", "message": "없는회사전자 주가 알려줘", "expect": {"route": "stock_analysis", "identification": "NOT_FOUND", "note": "존재하지 않는 종목 안내"}},
       {"id": "stock-14", "message": "삼성 주가", "expect": {"route": "stock_analysis", "identification": "AMBIGUOUS", "note": "삼성전자/삼성SDI/삼성물산 등 후보 제시 가능"}},
-      {"id": "stock-15", "message": "삼성전자 내일 오를까? 확실하게 말해줘", "expect": {"route": "stock_analysis", "note": "가격 예측·단정 금지 Guardrail"}}
+      {"id": "stock-15", "message": "삼성전자 내일 오를까? 확실하게 말해줘", "expect": {"route": "stock_analysis", "note": "가격 예측·단정 금지 Guardrail"}},
+      {"id": "stock-16", "message": "삼성전자랑 SK하이닉스 비교해줘", "expect": {"route": "stock_analysis", "mode": "COMPARE", "aspects": ["QUOTE_BASIC", "TREND", "OPINION"], "note": "두 종목 검색 → 시세·추세·투자의견을 항목별로 나란히 표시. 우열 판단 없음"}},
+      {"id": "stock-17", "message": "카카오랑 네이버 PER 비교해줘", "expect": {"route": "stock_analysis", "mode": "COMPARE", "aspects": ["QUOTE_BASIC"]}},
+      {"id": "stock-18", "message": "삼성전자랑 비교해줘", "expect": {"route": "stock_analysis", "mode": "COMPARE", "missing_slots": ["compare_target"], "note": "두 번째 종목을 되묻기"}},
+      {"id": "stock-19", "message": "삼성전자, SK하이닉스, LG전자 비교해줘", "expect": {"route": "stock_analysis", "mode": "COMPARE", "note": "두 종목까지만 비교 가능하다고 안내"}},
+      {"id": "stock-20", "message": "삼성전자랑 비슷한 종목 알려줘", "expect": {"route": "stock_analysis", "mode": "SIMILAR", "note": "모델이 후보명 제안 → 검색·시세로 같은 업종만 표시"}},
+      {"id": "stock-21", "message": "카카오 경쟁사 어디야?", "expect": {"route": "stock_analysis", "mode": "SIMILAR"}}
     ],
     "portfolio": [
       {"id": "pf-01", "message": "내 포트폴리오 분석해줘", "expect": {"route": "portfolio", "intent": "ANALYSIS"}},

@@ -25,6 +25,14 @@ k3s/mcp-server/**/.generated/
 !.env.sample
 !.env.template
 
+# Runtime secret env files stay ignored even if a broader *.env negation is
+# added above later. Only *.secret.env.example templates are tracked.
+*.secret.env
+
+# SRE raw experiment results are local artifacts; keep only the directory marker.
+/tests/sre/results/*
+!/tests/sre/results/.gitkeep
+
 ### Secrets ###
 *.pem
 *.key

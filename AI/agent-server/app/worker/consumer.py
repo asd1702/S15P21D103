@@ -30,6 +30,7 @@ import asyncio
 import logging
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
+from aiokafka.errors import CommitFailedError, IllegalStateError, RebalanceInProgressError
 
 from app.config import Settings, get_settings
 from app.worker import handler
@@ -45,6 +46,11 @@ REPROCESS_BACKOFF_MAX_SECONDS = 20.0
 PENDING_LIMIT = 256
 
 RecordKey = tuple[str, int, int]  # (topic, partition, offset)
+
+# rebalance 로 파티션을 잃었을 때 commit/seek 이 던지는 예외. 새 소유자가 같은 레코드를
+# 다시 처리하므로(at-least-once, 결과 중복은 Java terminal guard 가 막는다) 여기서 죽지 않고
+# 그 레코드만 포기한다. 그 밖의 KafkaError 는 지금처럼 프로세스를 끝내 드러낸다.
+PARTITION_LOST_ERRORS = (IllegalStateError, CommitFailedError, RebalanceInProgressError)
 
 
 class KafkaSink:
@@ -132,6 +138,14 @@ class Worker:
         assert self._consumer is not None
         key: RecordKey = (tp.topic, tp.partition, record.offset)
 
+        if tp not in self._consumer.assignment():
+            # rebalance 전에 받아 둔 레코드다. 새 소유자가 처리하므로 실행하지 않는다.
+            self._forget(key)
+            logger.warning("record skipped; partition no longer assigned",
+                           extra={"event": "worker_record_skipped_partition_revoked",
+                                  "partition": tp.partition, "offset": record.offset})
+            return
+
         pending = self._pending.get(key)
         if pending is not None:
             # 되감긴 레코드. 실행은 이미 끝났고 전송만 남았다.
@@ -141,14 +155,14 @@ class Worker:
                 await self._defer(tp, record.offset, key)
                 return
             self._forget(key)
-            await self._consumer.commit({tp: record.offset + 1})
+            await self._commit(tp, record.offset)
             return
 
         result = await handler.handle(record.value, publisher)
         self.processed += 1
 
         if result.commit:
-            await self._consumer.commit({tp: record.offset + 1})
+            await self._commit(tp, record.offset)
             return
 
         assert result.terminal_event is not None
@@ -178,8 +192,27 @@ class Worker:
                 "waitSeconds": wait,
             },
         )
-        self._consumer.seek(tp, offset)
+        try:
+            self._consumer.seek(tp, offset)
+        except PARTITION_LOST_ERRORS:
+            # 파티션을 잃어 되감을 수 없다. 새 소유자가 handler 부터 다시 탄다 (§27 허용).
+            self._forget(key)
+            logger.warning("reprocess skipped; partition no longer assigned",
+                           extra={"event": "worker_defer_skipped_partition_revoked",
+                                  "partition": tp.partition, "offset": offset})
+            return
         await _wait(wait)
+
+    async def _commit(self, tp: TopicPartition, offset: int) -> None:
+        """처리 끝난 레코드를 커밋한다. 그 사이 rebalance 로 파티션을 잃었으면 포기한다."""
+        assert self._consumer is not None
+        try:
+            await self._consumer.commit({tp: offset + 1})
+        except PARTITION_LOST_ERRORS as error:
+            logger.warning("commit skipped; partition no longer assigned",
+                           extra={"event": "worker_commit_skipped_partition_revoked",
+                                  "partition": tp.partition, "offset": offset,
+                                  "error": type(error).__name__})
 
     def _forget(self, key: RecordKey) -> None:
         self._pending.pop(key, None)
