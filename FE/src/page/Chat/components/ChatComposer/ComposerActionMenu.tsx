@@ -65,12 +65,12 @@ const HOLDING_INTENTS: { value: HoldingIntent; label: string }[] = [
  * <p>확인할 수 있는 사실만 묻는다. 사고팔지를 묻는 문장은 두지 않는다 —
  * 투자 판단을 권하는 일은 자격을 갖춘 곳의 몫이고, AI 프롬프트도 이를 막고 있다.</p>
  *
- * <p>수량·평균단가를 함께 넣어 AI 가 계좌를 다시 조회하지 않아도 되게 한다.
- * 다만 지금 가치는 넣지 않는다 — 문장을 만든 시점과 답변 시점의 값이 달라진다.</p>
+ * <p>현황은 계좌에서 답하도록 "내 보유종목"·"평가금액과 손익"이라고 묻는다. "현재가"를
+ * 넣으면 AI 가 종목 시세 조회로 보내는데, 그쪽은 숫자를 새로 계산하지 않아 손익이
+ * 빠진다. 계좌 조회는 수량·평균단가·현재가·평가손익을 증권사 값 그대로 보여 준다.
+ * 같은 이유로 수량·평균단가도 문장에 넣지 않는다 — 계좌 값과 어긋날 수 있다.</p>
  */
 const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): string => {
-  const quantity = `${holding.qty.toLocaleString("ko-KR")}주`;
-  const average = `평균 ${holding.avgPrice.toLocaleString("ko-KR")}원`;
   const stock = `${holding.name}(${holding.symbol})`;
 
   switch (intent) {
@@ -79,9 +79,17 @@ const holdingQuestion = (holding: BalancePosition, intent: HoldingIntent): strin
     case "NEWS":
       return `${stock} 관련 최근 뉴스를 정리해줘`;
     case "STATUS":
-      return `${stock} ${quantity}(${average}) 보유 중이야. 현재가와 지금까지의 손익을 알려줘`;
+      return `내 보유종목 중 ${stock}의 평가금액과 손익을 알려줘`;
   }
 };
+
+/**
+ * 종목명을 견줄 때 쓰는 형태. 띄어쓰기와 대소문자를 없앤다.
+ *
+ * <p>"sk 하이닉스"와 "SK하이닉스"는 같은 종목이지만, AI 쪽 종목 검색은 글자가 똑같아야
+ * 확정한다. 보유 목록과 견줄 때만 쓰고, 문장에는 계좌에 적힌 이름을 그대로 넣는다.</p>
+ */
+const compactStockName = (value: string) => value.replace(/\s+/g, "").toLowerCase();
 
 /**
  * 종목 입력이 형태에 맞는지. 맞으면 null, 아니면 알려 줄 말.
@@ -348,9 +356,13 @@ export default function ComposerActionMenu({
       orderType === "MARKET"
         ? "시장가로"
         : `${parsedPrice.toLocaleString("ko-KR")}원 지정가로`;
+    // 보유 종목과 이름이 맞으면 계좌에 적힌 이름을 쓴다. AI 는 종목명이 글자까지 같아야
+    // 확정하므로 "sk 하이닉스"로 보내면 되묻고 끝난다. 종목코드는 그대로 둬도 확정된다.
+    const stock =
+      matchedHolding !== null && !SYMBOL_PATTERN.test(name) ? matchedHolding.name : name;
 
     addDraft(
-      `${name} ${parsedQuantity.toLocaleString("ko-KR")}주를 ${condition} ${sideLabel}할 주문 승인안을 만들어줘`,
+      `${stock} ${parsedQuantity.toLocaleString("ko-KR")}주를 ${condition} ${sideLabel}할 주문 승인안을 만들어줘`,
     );
     setOrderStock("");
     setQuantity("1");
@@ -391,17 +403,20 @@ export default function ComposerActionMenu({
   const parsedQuantity = Number(quantity);
   const parsedPrice = Number(price);
 
-  /** 입력한 종목이 보유 목록에 있는지. 이름이나 종목코드가 정확히 같아야 찾는다. */
+  /**
+   * 입력한 종목이 보유 목록에 있는지.
+   *
+   * <p>띄어쓰기와 대소문자만 무시한다. 줄임말까지 맞춰 주면 다른 보유 종목을 고를 수
+   * 있어, 그 밖에는 이름이나 종목코드가 같아야 찾는다.</p>
+   */
   const matchedHolding = (() => {
-    const name = orderStock.trim().toLowerCase();
+    const name = compactStockName(orderStock);
     if (name === "") {
       return null;
     }
     return (
       holdings.find(
-        (holding) =>
-          holding.symbol.toLowerCase() === name ||
-          holding.name.trim().toLowerCase() === name,
+        (holding) => holding.symbol === name || compactStockName(holding.name) === name,
       ) ?? null
     );
   })();
@@ -789,8 +804,10 @@ export default function ComposerActionMenu({
 
               {matchedHolding !== null && (
                 <p className={style.amountNote}>
+                  {/* 입력과 표기가 달라도 이 이름으로 문장이 만들어진다. 무엇으로 바뀌는지 보여 준다. */}
                   <small>
-                    현재가 {matchedHolding.currentPrice.toLocaleString("ko-KR")}원
+                    {matchedHolding.name} · 현재가{" "}
+                    {matchedHolding.currentPrice.toLocaleString("ko-KR")}원
                     {side === "SELL" &&
                       ` · 보유 ${matchedHolding.qty.toLocaleString("ko-KR")}주 · 평균 ${matchedHolding.avgPrice.toLocaleString("ko-KR")}원`}
                   </small>
