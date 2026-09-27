@@ -28,9 +28,11 @@ CONFIG_KEYS = {
 # Allowed but not required: tuning knobs whose absence means the application default.
 OPTIONAL_CONFIG_KEYS = {
     "AI_OUTBOX_RELAY_BATCH_SIZE",
+    "AI_OUTBOX_RELAY_POLL_DELAY_MS",
 }
 POSITIVE_INT_CONFIG_KEYS = {
     "AI_OUTBOX_RELAY_BATCH_SIZE",
+    "AI_OUTBOX_RELAY_POLL_DELAY_MS",
 }
 SECRET_KEYS = {
     "JWT_SECRET",
