@@ -205,7 +205,6 @@ class MockRequestHandler(BaseHTTPRequestHandler):
 
     def _not_found(self) -> None:
         started_at = time.perf_counter()
-        self._delay()
         self._send_json(
             404,
             self._error("llm-mock: unsupported request"),
@@ -214,8 +213,9 @@ class MockRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        # /health and /metrics are never delayed: probes have a 2 s timeout and a
+        # delayed health check would keep a rolled-out Pod from ever becoming Ready.
         started_at = time.perf_counter()
-        self._delay()
         if self.path == HEALTH_PATH:
             self._send_json(
                 200, {"status": "ok"}, endpoint=HEALTH_PATH,

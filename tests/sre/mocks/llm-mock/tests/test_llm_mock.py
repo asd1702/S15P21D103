@@ -162,19 +162,32 @@ class MockServerTests(unittest.TestCase):
         self.assertEqual(200, health_status)
         self.assertEqual({"status": "ok"}, json.loads(health_body))
 
-    def test_delay_is_applied_and_metrics_are_text(self):
+    def test_delay_applies_only_to_chat_completions(self):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
-        self.server = create_server(delay_ms=45, request_observer=self.requests.append)
+        self.server = create_server(delay_ms=300, request_observer=self.requests.append)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.host, self.port = self.server.server_address
+
         started = time.perf_counter()
         status, _content_type, _body = self.request("GET", "/health")
-        elapsed_ms = (time.perf_counter() - started) * 1000
         self.assertEqual(200, status)
-        self.assertGreaterEqual(elapsed_ms, 45)
+        self.assertLess((time.perf_counter() - started) * 1000, 150)
+
+        started = time.perf_counter()
+        status, _content_type, _body = self.request("GET", "/nope")
+        self.assertEqual(404, status)
+        self.assertLess((time.perf_counter() - started) * 1000, 150)
+
+        started = time.perf_counter()
+        status, _content_type, _body = self.request("POST", CHAT_COMPLETIONS_PATH, {
+            "model": "m", "messages": [{"role": "user", "content": "hi"}],
+        })
+        self.assertEqual(200, status)
+        self.assertGreaterEqual((time.perf_counter() - started) * 1000, 300)
+
         metrics_status, content_type, metrics = self.request("GET", "/metrics")
         self.assertEqual(200, metrics_status)
         self.assertIn("text/plain", content_type)

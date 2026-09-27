@@ -237,6 +237,19 @@ Writer는 Python stdlib thread pool으로 예정 송신 slot을 open-loop dispat
 
 `urllib` opener에는 retry handler가 없고 redirect도 거부한다. Retry는 하지 않는다. 각 request에 run ID, request ID, intended/actual send, completion, scheduling delay, HTTP status, latency, response Chat ID/title, Date header, error classification을 기록한다. Chat title marker는 `[SW:<compact-run-id>:<sequence>]` 형식이며, 예를 들면 `[SW:a7f3:000001]`이다. 코드가 50 code point 이내인지 검사한다. 2xx의 반환 title이 marker와 같아야 한다.
 
+### DB-SWITCH 인증 (persistent auth state)
+
+DB-SWITCH는 B1/E1과 같은 방식의 private auth state를 쓰되 파일은 따로다. 기본 경로는 `~/.local/state/saddallar-sre/dbswitch-auth.json`(디렉터리 `0700`, 파일 `0600`)이고 `--auth-state-file` 또는 `DBSWITCH_AUTH_STATE_FILE`로 바꿀 수 있다. B1의 `b1-auth.json` 경로는 거부하며 절대 읽거나 쓰지 않는다.
+
+`run`과 `snapshot`은 시작 전에 필요한 TTL을 계산한다(`run`: `WRITE_DURATION + HTTP_TIMEOUT + TOKEN_SAFETY_MARGIN`, `snapshot`: `HTTP_TIMEOUT × 3 + 60s`). 부족하면 `POST /api/v1/auth/refresh` cookie 계약으로 갱신하고, refresh 전후 JWT subject가 같은지 확인한 뒤 회전된 refresh token과 함께 state에 atomic 저장한다. writer 실행 도중에는 refresh하지 않는다. Token 값은 출력하지 않으며 콘솔에는 `DB-SWITCH auth: source=... refreshed=...`만 남는다.
+
+최초 한 번만 DB-SWITCH 전용 Google 계정으로 로그인해 access JWT와 `refreshToken` cookie 값을 `.env.dbswitch`의 `ACCESS_TOKEN`, `REFRESH_TOKEN`에 넣고 bootstrap한다(네트워크 호출 없음). 성공 뒤 두 값은 `.env.dbswitch`에서 지워도 된다. State가 이미 있으면 bootstrap은 아무것도 바꾸지 않는다. Refresh token이 만료(14일)되거나 revoke되면 다시 로그인해 state 파일을 지우고 bootstrap한다.
+
+```bash
+set -a; source tests/sre/env/.env.dbswitch; set +a
+python3 tests/sre/scripts/write-db-switchover.py bootstrap
+```
+
 ### Control run 먼저
 
 전환 전 같은 account/rate/duration/writer의 control run을 실행한다. Control reconciliation이 `CONTROL_GATE_PASS`(결과 verdict `PASS`)이어야만 switchover를 진행한다. 다음 조건이 모두 필요하다: classification이 전부 `NORMAL`, request sequence 완전성, run/profile/mode metadata 일치, writer 최대 scheduling delay 기본 1000ms 이하, readback settling check 통과. anomaly가 있으면 `CONTROL_GATE_FAIL` 또는 `INVALID`이며 원인이 결과에 남는다.
@@ -270,7 +283,7 @@ Control 결과에 `CONTROL_GATE_FAIL` 또는 `INVALID`가 있으면 planned swit
 
 ### Planned switchover run과 operator flow
 
-Switchover run에는 새 compact `RUN_ID`와 fresh DB-SWITCH token을 쓴다. Writer를 시작한 뒤 운영자는 기존 operator 경로를 사용한다. Repository에서 확인한 경로는 GitLab **Dev branch의 web pipeline**에서 `OPS_TASK=cnpg-switchover`를 지정해 pipeline을 실행하고, 생성된 manual `cnpg-switchover` job을 누르는 것이다. Job은 `k3s/database/cloudnative-pg/scripts/ops-cnpg-switchover.sh`를 실행하며 preflight, `kubectl cnpg promote`, 새 primary 확인과 기존 연속 verifier를 수행한다. 로컬 terminal에서 ops script를 직접 실행하지 않는다. 이 harness는 switchover를 실행하지 않는다.
+Switchover run에는 새 compact `RUN_ID`를 쓴다. Token은 auth state에서 자동으로 갱신된다. GitLab pipeline 생성, runner 대기, preflight 시간을 감안해 `WRITE_DURATION=8m` 정도로 잡고, writer 시작 약 60초 뒤에 전환 job을 실행한다. Writer를 시작한 뒤 운영자는 기존 operator 경로를 사용한다. Repository에서 확인한 경로는 GitLab **Dev branch의 web pipeline**에서 `OPS_TASK=cnpg-switchover`를 지정해 pipeline을 실행하고, 생성된 manual `cnpg-switchover` job을 누르는 것이다. Job은 `k3s/database/cloudnative-pg/scripts/ops-cnpg-switchover.sh`를 실행하며 preflight, `kubectl cnpg promote`, 새 primary 확인과 기존 연속 verifier를 수행한다. 로컬 terminal에서 ops script를 직접 실행하지 않는다. 이 harness는 switchover를 실행하지 않는다.
 
 기록할 timeline은 서로 다른 의미를 가진다.
 
@@ -289,6 +302,7 @@ source tests/sre/env/.env.dbswitch
 set +a
 
 export RUN_ID="b8c4"  # control ID와 다른 새 ID
+export WRITE_DURATION=8m
 RESULT_DIR="tests/sre/results/${RUN_ID}"
 if [ -e "$RESULT_DIR" ]; then
   echo "result directory already exists: $RESULT_DIR" >&2
@@ -371,6 +385,58 @@ python3 tests/sre/scripts/run-e1-integrated.py \
 해석 주의:
 - Backend AI outbox relay는 기본 `batch-size=1`, `poll-delay=500ms`라 Backend Pod당 Kafka 유입이 약 2 jobs/s로 제한된다. concurrency를 올릴 때 `queue_wait`만 커지고 `processing`이 그대로면 병목은 worker가 아니라 outbox/Kafka 쪽이다. 반대로 `processing`이 커지면 worker(또는 LLM/MCP) 쪽이다. 두 값 모두 이벤트가 SSE로 돌아오는 경로 지연을 포함한다.
 - 이 harness는 B1 계정을 쓴다. 단계가 끝나면 생성 Chat을 soft delete하지만 중단되면 남을 수 있으므로, 이후 B1 전에 fixture를 다시 확인한다.
+
+## B2 같은 Chat 동시 요청 정합성
+
+`run-b2-same-chat.py`는 Backend Pod가 여러 개일 때 chat당 active AI job 가드(`Chat` 행 `FOR UPDATE` + active job partial unique index)가 지켜지는지 확인한다. 라운드마다 새 Chat 하나를 만들고 N개의 `POST /messages`를 barrier로 동시에 보낸다. E1과 같은 계정, auth state, SSE 설정(`.env.e1`)을 쓴다.
+
+라운드 PASS 조건은 다음과 같다. 정확히 202 1건과 `409 CHAT_AI_JOB_IN_PROGRESS` N-1건, 그 외 status 0건. `AI_JOB_COMPLETED`까지 도달. 완료 뒤 follow-up 메시지 1건이 다시 202(가드 해제). 전체 AI job 2개, 완료 이벤트 2개, USER 메시지 2개(수락된 내용만), ASSISTANT 메시지 2개.
+
+```bash
+python3 tests/sre/scripts/run-b2-same-chat.py --env-file tests/sre/env/.env.e1 \
+  --levels 2,5,10,20 --rounds 10 --run-id B2-20260927-r1
+```
+
+결과는 `tests/sre/results/<RUN_ID>/`의 `summary.json`, `rounds.csv`, `sse-events.jsonl`이다. `GUARD_VIOLATION`(202가 2건 이상이거나 job 중복)과 `MESSAGE_MISMATCH`(거절된 요청의 메시지가 저장됨)는 correctness 위반이며 `status=CORRECTNESS_FAIL`이다. `UNEXPECTED_STATUS`(5xx, timeout, 다른 4xx), `TERMINAL_MISSING`, `AI_FAILED`, `RELEASE_FAIL`은 가용성/harness 실패로 따로 센다. `burst_request_latency`는 락 대기로 409 응답이 얼마나 늦어지는지 보는 지표다.
+
+동시 요청이 도착하는 시간 퍼짐(`burst_spread_ms`, 네트워크 꼬리로 최대 약 1.1초)보다 첫 job이 먼저 끝나면, 늦게 온 요청은 가드가 풀린 뒤 정상 수락된다. harness는 두 번째 202를 첫 job의 terminal event 관측 뒤에 받았으면 `SEQUENTIAL_REACCEPT`로 분류하고 correctness 위반으로 세지 않는다(SSE 전달 지연만큼은 보수적으로 위반 쪽으로 판정). 첫 job이 burst보다 오래 살아야 라운드가 실제로 동시성을 검증하므로(`condition_met`), 그렇지 않은 라운드가 있거나 `SEQUENTIAL_REACCEPT`가 있으면 전체 status는 `PASS`가 아니라 `INCONCLUSIVE`다. 이때는 LLM mock에 `LLM_MOCK_DELAY_MS=1500` 정도를 주고 다시 실행한다. 같은 chat은 같은 partition/worker로 가므로 SSE 순서만으로는 실제 이중 active job을 판별할 수 없다. 최종 판정이 필요하면 `ai_jobs`의 `created_at`/`finished_at` 구간 겹침을 DB에서 확인한다.
+
+클라이언트는 요청이 어느 Backend Pod로 갔는지 알 수 없다. 여러 Pod에 분산됐는지는 실행 후 각 Backend Pod 로그의 `/api/v1/chats/<chatId>/messages` 요청 수로 확인한다.
+
+## Agent Worker 장애: consumer rebalance와 무손실 복구
+
+E1 지속 부하 중 `ai.chat.request` partition 하나를 소유한 agent-worker Pod를 죽이고, rebalance, lag 증가와 해소, E2E 영향, job 유실/중복을 측정한다. 핵심 invariant는 "수락된 AI job은 worker 장애에도 최종적으로 정확히 한 번의 정상 completion으로 수렴한다"이다. Kafka는 at-least-once라 재전달·재실행(`executions > 1`)은 허용하고 보고만 하며, 사용자 결과(assistant 메시지 1개, job 1개, COMPLETED)가 한 번인지로 판정한다.
+
+- 장애 방식: `kill-agent-worker.sh`가 해당 partition 소유 Pod를 `--grace-period=1`로 삭제한다(SIGTERM 후 1초 뒤 SIGKILL). worker는 PID 1이라 컨테이너 안 `kill -9 1`은 무시된다. `GRACE=30`은 rollout 같은 정상 종료 비교용이다.
+- 처리 중 job이 있어야 재전달 경로를 검증하므로 LLM mock에 `LLM_MOCK_DELAY_MS=1500`을 준다(job 약 3초, 3 worker 처리량 약 0.9 jobs/s). 부하는 포화가 아닌 c3 정도로 둔다.
+- SSE에는 terminal guard에 걸린 중복 completion 알림이 나가지 않으므로 중복/유실 판정은 DB(`query-worker-failover-db.sh`)로 한다.
+
+```bash
+# CP: mock delay
+kubectl -n saddallar set env deploy/llm-mock LLM_MOCK_DELAY_MS=1500
+
+# Kafka 클러스터 host: lag 기록 (끝나면 Ctrl-C → 요약 출력)
+bash tests/sre/scripts/poll-kafka-lag.sh lag-wkill-r1.csv
+
+# WSL: E1 지속 부하 (약 5분)
+python3 tests/sre/scripts/run-e1-integrated.py --env-file tests/sre/env/.env.e1 \
+  --levels 3 --jobs-per-level 240 --jobs-factor 0 --job-timeout 90 --drain-timeout 120 \
+  --run-id E1-20260927-wkill-r1
+
+# CP: 부하 시작 약 2분 뒤 P0 소유 worker kill → timeline JSON
+PARTITION=0 GRACE=1 bash tests/sre/scripts/kill-agent-worker.sh > wkill-r1-timeline.json
+
+# CP: E1 종료 후 DB invariant 확인
+bash tests/sre/scripts/query-worker-failover-db.sh E1-20260927-wkill-r1
+
+# WSL: timeline JSON을 results에 옮긴 뒤 전/중/후와 recovery 계산
+python3 tests/sre/scripts/analyze-worker-failover.py \
+  --jobs-csv tests/sre/results/E1-20260927-wkill-r1/c3/jobs.csv \
+  --timeline-json tests/sre/results/E1-20260927-wkill-r1/timeline.json \
+  --output tests/sre/results/E1-20260927-wkill-r1/failover-analysis.json
+```
+
+PASS 조건: DB summary의 `not_completed`, `assistant_message_violations`, `job_count_violations`가 모두 0이고 E1 결과에 `never_terminal`(유실)이 0. `re_executed`와 `multiple_completed_events`는 재전달이 실제로 일어났다는 관찰값이다. Recovery는 kill 뒤 E2E p95가 kill 전 p95의 1.5배 이내이고 처리량이 kill 전의 80% 이상인 10초 window가 3개 연속으로 이어지기 시작한 시각이다. 부하가 끝난 뒤의 drain 구간은 판정에서 제외한다.
 
 ## Production 관찰과 run 무효 조건
 
