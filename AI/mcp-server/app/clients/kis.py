@@ -26,11 +26,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# KIS `ORD_DVSN` 주문구분. 매수가능조회도 주문과 같은 값을 받는다.
+#
+# 💰 **주문 유형에 맞는 값을 넘겨야 KIS 가 맞는 답을 준다.** 시장가인데 `"00"`
+# 으로 물으면 "그 단가의 지정가로 몇 주"라는 다른 질문의 답이 온다. 2026-09-23
+# 까지 `"00"` 고정이었고, 그래서 시장가 매수가능수량을 우리가 직접 나눗셈으로
+# 추정하고 있었다. KIS 가 어느 단가로 계산했는지는 응답 `psbl_qty_calc_unpr` 에 온다.
+ORD_DVSN_LIMIT = "00"
+ORD_DVSN_MARKET = "01"
+
 
 class KisClient(Protocol):
     async def inquire_price(self, symbol: str) -> dict[str, Any]: ...
     async def inquire_balance(self) -> dict[str, Any]: ...
-    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]: ...
+    async def inquire_psbl_order(
+        self, symbol: str, price: int, ord_dvsn: str = ORD_DVSN_LIMIT
+    ) -> dict[str, Any]: ...
     async def inquire_daily_ccld(
         self, start: str, end: str, ccld_dvsn: str = "00"
     ) -> dict[str, Any]: ...
@@ -63,17 +74,27 @@ class MockKisClient:
     async def inquire_balance(self) -> dict[str, Any]:
         return load("inquire_balance")
 
-    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
+    async def inquire_psbl_order(
+        self, symbol: str, price: int, ord_dvsn: str = ORD_DVSN_LIMIT
+    ) -> dict[str, Any]:
         if symbol not in _master():
             raise ToolError(ErrorCode.INVALID_SYMBOL)
+        market = ord_dvsn == ORD_DVSN_MARKET
         res = load("inquire_psbl_order_005930")
         out = res["output"]
         # 요청 단가를 반영해 수량을 다시 계산한다. 그래야 price 파라미터가
         # 실제로 동작하는지 LangGraph가 확인할 수 있다.
+        #
+        # 💰 **시장가는 넘긴 단가를 무시하고 상한가로 계산한다.** 체결가를 모르니
+        # 증거금을 최대로 잡는 것이다. 실계좌 실측(2026-09-23) — 현재가 285,000
+        # 종목에 ORD_UNPR=285000 을 넣어도 `01` 이면 psbl_qty_calc_unpr 이
+        # 상한가 359,000 으로 돌아왔다. Mock 이 현재가로 계산하면 실연동보다
+        # 관대해져서, Mock 에서 통과한 주문이 실연동에서 거절된다.
         cash = int(out["ord_psbl_cash"])
-        out["psbl_qty_calc_unpr"] = str(price)
-        out["nrcvb_buy_qty"] = str(cash // price if price > 0 else 0)
-        out["nrcvb_buy_amt"] = str((cash // price) * price if price > 0 else 0)
+        unpr = int(load("inquire_price_005930")["output"]["stck_mxpr"]) if market else price
+        out["psbl_qty_calc_unpr"] = str(unpr)
+        out["nrcvb_buy_qty"] = str(cash // unpr if unpr > 0 else 0)
+        out["nrcvb_buy_amt"] = str((cash // unpr) * unpr if unpr > 0 else 0)
         return res
 
     async def inquire_daily_ccld(
@@ -359,14 +380,16 @@ class LiveKisClient:
             TR_BALANCE,
         )
 
-    async def inquire_psbl_order(self, symbol: str, price: int) -> dict[str, Any]:
+    async def inquire_psbl_order(
+        self, symbol: str, price: int, ord_dvsn: str = ORD_DVSN_LIMIT
+    ) -> dict[str, Any]:
         return await self._get(
             f"{TRADING}/inquire-psbl-order",
             {
                 **self._account(),
                 "PDNO": symbol,
                 "ORD_UNPR": str(price),
-                "ORD_DVSN": "00",  # 지정가
+                "ORD_DVSN": ord_dvsn,
                 "CMA_EVLU_AMT_ICLD_YN": "N",
                 "OVRS_ICLD_YN": "N",
             },

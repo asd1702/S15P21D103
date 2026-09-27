@@ -5,7 +5,12 @@
 
 import pytest
 
-from app.calculators.pricing import fallback_tick_size, is_valid_tick, round_to_tick
+from app.calculators.pricing import (
+    fallback_tick_size,
+    is_valid_tick,
+    round_to_tick,
+    worst_fill_price,
+)
 from app.config import settings
 from app.envelope import RETRYABLE, ErrorCode, ToolError, err, ok
 from app.guards.trading import check_killswitch, check_limits, check_whitelist
@@ -132,6 +137,19 @@ def test_시장가는_상한가_기준으로_상한을_넘는다(monkeypatch: py
     check_limits(1, 253_500)  # 현재가 기준이라면 통과
     with pytest.raises(ToolError):
         check_limits(1, 325_500)  # 상한가 기준이면 막힌다 — 이게 맞는 동작
+
+
+def test_최악의_체결가는_매수와_매도가_반대다() -> None:
+    """💰 매도에 상한가를 쓰면 받을 금액을 실제보다 크게 알려 준다.
+
+    상한가는 매도자에게 **최선**이다. 양쪽에 상한가를 쓰면 승인안의
+    worstCaseAmount("최소 이만큼 받는다") 자리에 최대치가 들어간다.
+    """
+    q = to_quote(load("inquire_price_005930")["output"], "005930")
+    assert q["lowerLimit"] < q["upperLimit"], "픽스처가 둘을 같게 만들면 이 불변조건을 못 지킨다"
+
+    assert worst_fill_price("BUY", q["upperLimit"], q["lowerLimit"]) == q["upperLimit"]
+    assert worst_fill_price("SELL", q["upperLimit"], q["lowerLimit"]) == q["lowerLimit"]
 
 
 # --- KIS 응답 매핑 ------------------------------------------------------

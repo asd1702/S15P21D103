@@ -6,6 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 from app.graph.nodes.stock_analysis_prompt import StockAnalysisPromptError
+from app.graph.nodes.stock_comparison import (
+    StockPeerCandidatesError,
+    cleared_comparison_state,
+)
 from app.graph.nodes.stock_identification import StockAnalysisIntentError
 from app.graph.state import GraphState, StockAnalysisErrorCode
 
@@ -19,6 +23,7 @@ STOCK_ANALYSIS_ERROR_REPLIES: dict[StockAnalysisErrorCode, str] = {
     "INVALID_IDENTITY": "확인되지 않은 종목코드가 감지되어 조회 결과를 표시하지 않았습니다.",
     "INVALID_TOOL_PLAN": "요청과 다른 종목 조회가 감지되어 결과를 표시하지 않았습니다.",
     "PROMPT_FAILED": "정성 분석 설명을 만들지 못했습니다. 검증된 조회 결과만 보여드립니다.",
+    "PEER_FAILED": "비슷한 종목 후보를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.",
 }
 
 StockNode = Callable[..., Any]
@@ -60,6 +65,23 @@ def guard_stock_intent(node: StockNode) -> StockNode:
                 "stock_investment_opinion_result": None,
                 "stock_tool_errors": (),
                 "stock_analysis_narrative": None,
+                **cleared_comparison_state(),
+            }
+
+    return guarded
+
+
+def guard_stock_peers(node: StockNode) -> StockNode:
+    """후보 생성 실패 시 기준 종목 식별 결과는 두고 안내 응답으로 보낸다."""
+
+    async def guarded(state: GraphState) -> dict[str, Any]:
+        try:
+            return await _call(node, state)
+        except StockPeerCandidatesError:
+            _log_failure(node, "PEER_FAILED")
+            return {
+                "stock_analysis_error": "PEER_FAILED",
+                "stock_peer_candidate_names": (),
             }
 
     return guarded

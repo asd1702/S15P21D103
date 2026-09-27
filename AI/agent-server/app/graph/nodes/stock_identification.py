@@ -8,6 +8,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.clients.llm import get_llm
 from app.config import get_settings
+from app.graph.nodes.stock_comparison import (
+    COMPARE_DEFAULT_ASPECTS,
+    cleared_comparison_state,
+    comparison_targets,
+)
 from app.graph.nodes.stock_search import (
     build_search_stock_call,
     resolve_search_candidates,
@@ -17,11 +22,24 @@ from app.graph.state import (
     ResolvedStock,
     StockAnalysisIntent,
     StockAnalysisSlot,
+    StockComparisonTarget,
     StockIdentificationStatus,
     StockSearchCandidate,
 )
 
 STOCK_ANALYSIS_INTENT_PROMPT = """사용자의 최신 종목 분석 요청을 구조화하세요.
+mode는 요청 형태입니다.
+- SINGLE: 한 종목의 시세·기본정보·추세·투자의견 조회
+- COMPARE: 두 종목을 비교해 달라는 요청. 첫 번째 종목은 stock·symbol에, 두 번째 종목은
+  compare_stock·compare_symbol에 넣으세요. 예: "삼성전자랑 SK하이닉스 비교해줘"
+- SIMILAR: 한 종목과 비슷한 종목, 같은 업종 종목, 경쟁사를 알려 달라는 요청. 기준 종목을
+  stock·symbol에 넣으세요. 예: "삼성전자랑 비슷한 종목 알려줘", "카카오 경쟁사 어디야?"
+세 종목 이상을 한 번에 비교해 달라고 하면 mode는 COMPARE, too_many_targets는 true입니다.
+COMPARE가 아니면 compare_stock·compare_symbol은 null, too_many_targets는 false로 두세요.
+COMPARE에서 비교할 항목을 특정하지 않았다면 aspects에 QUOTE_BASIC, TREND, OPINION을 넣으세요.
+SIMILAR에서는 aspects를 비워 두세요.
+
+aspects는 확인할 분석 항목입니다.
 - QUOTE_PRICE: 현재가, 주가, 가격과 전일 대비만 간단히 조회
 - QUOTE_BASIC: 시가·고가·저가, 거래량, PER, PBR, 52주 최고·최저, 시가총액 등 상세 조회
 - TREND: 1주·1개월·3개월·1년 가격 추세와 변동성 조회
@@ -33,8 +51,9 @@ QUOTE_PRICE만 포함하세요. 매수를 고민한다는 표현이 함께 있�
 상세 기본정보를 요청하면 QUOTE_BASIC만 포함하고 QUOTE_PRICE를 중복으로 넣지 마세요.
 "종목을 분석해줘"처럼 전반적인 분석을 요청하면 QUOTE_BASIC, TREND, OPINION을 포함하세요.
 이전 대화가 있어야 이해되는 후속 발화는 대화 맥락을 반영하세요.
-사용자가 직접 말한 종목명만 stock에, 직접 말한 6자리 종목코드만 symbol에 넣으세요.
-종목명만 말했다면 symbol은 null로 두고 종목코드를 추측하지 마세요.
+사용자가 직접 말한 종목명만 stock·compare_stock에, 직접 말한 6자리 종목코드만
+symbol·compare_symbol에 넣으세요.
+종목명만 말했다면 코드 자리는 null로 두고 종목코드를 추측하지 마세요.
 조회 기간을 명시하지 않았다면 period는 null로 두세요.
 요청에서 확인할 수 없는 값은 추측하지 말고 비워 두세요."""
 
@@ -55,9 +74,33 @@ def missing_stock_analysis_slots(
     missing: list[StockAnalysisSlot] = []
     if intent.stock is None and intent.symbol is None:
         missing.append("target")
-    if not intent.aspects:
+    if (
+        intent.mode == "COMPARE"
+        and not intent.too_many_targets
+        and intent.compare_stock is None
+        and intent.compare_symbol is None
+    ):
+        missing.append("compare_target")
+    # 비교는 항목이 없으면 기본 항목으로 채우고, 비슷한 종목은 항목과 무관하게 조회한다.
+    if intent.mode == "SINGLE" and not intent.aspects:
         missing.append("aspects")
     return tuple(missing)
+
+
+def normalized_stock_analysis_intent(intent: StockAnalysisIntent) -> StockAnalysisIntent:
+    """모드와 맞지 않는 값을 지워 후속 노드가 모드별 필드만 보게 한다."""
+    if intent.mode != "COMPARE":
+        return intent.model_copy(
+            update={
+                "compare_stock": None,
+                "compare_symbol": None,
+                "too_many_targets": False,
+                "aspects": () if intent.mode == "SIMILAR" else intent.aspects,
+            }
+        )
+    if not intent.aspects:
+        return intent.model_copy(update={"aspects": COMPARE_DEFAULT_ASPECTS})
+    return intent
 
 
 def _conversation_messages(state: GraphState) -> list[HumanMessage | AIMessage]:
@@ -118,13 +161,22 @@ async def stock_analysis_intent_node(
     except Exception as exc:
         raise StockAnalysisIntentError("종목 분석 Intent 추출에 실패했습니다.") from exc
     # 출처 필드는 모델이 요약하거나 바꾸지 못하도록 최신 사용자 원문으로 고정한다.
-    intent = intent.model_copy(update={"origin_utterance": latest_user})
-    status, resolved_stock = _initial_identification(intent)
+    intent = normalized_stock_analysis_intent(
+        intent.model_copy(update={"origin_utterance": latest_user})
+    )
+    missing = missing_stock_analysis_slots(intent)
+    if intent.mode == "SINGLE":
+        status, resolved_stock = _initial_identification(intent)
+        targets: tuple[StockComparisonTarget, ...] = ()
+    else:
+        # 여러 종목은 종목마다 식별 상태를 따로 두므로 한 종목용 식별 키는 쓰지 않는다.
+        status, resolved_stock = "UNRESOLVED", None
+        targets = () if missing or intent.too_many_targets else comparison_targets(intent)
 
     # 체크포인터에 남은 이전 종목 후보와 오류가 새 요청에 섞이지 않게 초기화한다.
     return {
         "stock_analysis_intent": intent,
-        "stock_analysis_missing_slots": missing_stock_analysis_slots(intent),
+        "stock_analysis_missing_slots": missing,
         "stock_identification_status": status,
         "stock_search_candidates": (),
         "resolved_stock": resolved_stock,
@@ -135,6 +187,7 @@ async def stock_analysis_intent_node(
         "stock_investment_opinion_result": None,
         "stock_tool_errors": (),
         "stock_analysis_narrative": None,
+        **cleared_comparison_state(targets),
     }
 
 
