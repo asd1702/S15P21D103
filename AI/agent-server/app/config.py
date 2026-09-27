@@ -33,13 +33,15 @@ class Settings(BaseSettings):
 
     # 루프 폭주로 크레딧이 소진되는 것을 막는 상한.
     max_iterations: int = 5
-    # router + (agent -> tool -> 선택적 후처리) 반복 + 최종 응답을 수용한다.
+    # router + (agent -> tool -> 선택적 후처리) 반복 + 최종 응답 + 최종 가드레일을 수용한다.
     recursion_limit: int = 18
 
     # 타임아웃 예산: Java 20s > agent 15s > MCP 8s > KIS 2.5s
     # (AI_MCP_Tool명세_v1.0 §8 미결 3 - 09-03 확정)
     agent_timeout_seconds: float = 15.0
     mcp_timeout_seconds: float = 8.0
+    # 최종 가드레일 판정은 agent 예산 안에서 돈다. 넘기면 판정 없이 답변을 내보낸다.
+    final_guardrail_timeout_seconds: float = 4.0
 
     # --- Kafka 워커 (python_ai_worker_spec_v0.1) ---
     # Java 가 ai.chat.request 에 요청을 넣고, 우리는 ai.chat.events 로 진행·결과를 보낸다.

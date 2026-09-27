@@ -4,6 +4,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.clients.llm import get_llm
 from app.config import get_settings
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import GraphState, OrderIntent, OrderSlot
 
 ORDER_INTENT_PROMPT = """사용자의 최신 주문 관련 요청을 구조화하세요.
@@ -151,4 +152,4 @@ async def order_guardrail_node(state: GraphState) -> dict:
 
 async def order_guardrail_reply_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """차단된 주문 요청에 Tool을 호출하지 않고 안내한다."""
-    return {"messages": [AIMessage(content=render_order_guardrail_reply(state))]}
+    return {"messages": [fixed_reply(render_order_guardrail_reply(state))]}

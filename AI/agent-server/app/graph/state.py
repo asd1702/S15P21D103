@@ -184,7 +184,12 @@ class NewsState(TypedDict, total=False):
 
 StockAnalysisAspect = Literal["QUOTE_PRICE", "QUOTE_BASIC", "TREND", "OPINION"]
 StockAnalysisPeriod = Literal["1W", "1M", "3M", "1Y"]
-StockAnalysisSlot = Literal["target", "aspects"]
+StockAnalysisSlot = Literal["target", "aspects", "compare_target"]
+# SINGLE은 한 종목 분석, COMPARE는 두 종목 비교, SIMILAR는 기준 종목과 같은 업종 종목 조회다.
+StockAnalysisMode = Literal["SINGLE", "COMPARE", "SIMILAR"]
+# USER는 사용자가 말한 종목, PEER는 모델이 제안한 비슷한 종목 후보다. PEER는 검색·업종
+# 확인을 통과한 것만 보여주고, 식별에 실패해도 사용자에게 되묻지 않고 버린다.
+StockTargetOrigin = Literal["USER", "PEER"]
 StockIdentificationStatus = Literal[
     "UNRESOLVED",
     "SEARCH_REQUIRED",
@@ -212,6 +217,7 @@ StockAnalysisErrorCode = Literal[
     "INVALID_IDENTITY",
     "INVALID_TOOL_PLAN",
     "PROMPT_FAILED",
+    "PEER_FAILED",
 ]
 NonNegativeStrictInt = Annotated[StrictInt, Field(ge=0)]
 StockAnalysisCaveat = Annotated[str, Field(min_length=1, max_length=400)]
@@ -227,13 +233,21 @@ class StockAnalysisIntent(BaseModel):
     stock과 symbol은 사용자가 직접 밝힌 값만 기록한다. 종목명만 주어진
     요청에서 symbol을 추측하지 않으며, 실제 종목 식별은 후속 Guardrail이
     담당한다. period도 사용자가 명시한 경우에만 기록한다.
+
+    mode가 COMPARE면 stock·symbol이 첫 번째 종목, compare_stock·compare_symbol이
+    두 번째 종목이다. SIMILAR면 stock·symbol이 비슷한 종목을 찾을 기준 종목이다.
+    한 번에 두 종목까지만 비교하므로 세 종목 이상이면 too_many_targets로 표시한다.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     origin_utterance: str = Field(min_length=1)
+    mode: StockAnalysisMode = "SINGLE"
     stock: str | None = Field(default=None, min_length=1)
     symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
+    compare_stock: str | None = Field(default=None, min_length=1)
+    compare_symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
+    too_many_targets: bool = False
     aspects: tuple[StockAnalysisAspect, ...] = ()
     period: StockAnalysisPeriod | None = None
 
@@ -430,8 +444,51 @@ class StockAnalysisNarrative(BaseModel):
     caveats: tuple[StockAnalysisCaveat, ...] = Field(min_length=1, max_length=5)
 
 
+class StockComparisonTarget(BaseModel):
+    """비교·비슷한 종목 조회에서 식별하는 종목 하나.
+
+    한 종목 분석은 식별 값을 State 키에 나눠 두지만, 여기서는 종목이 여럿이라 종목마다
+    검색 요청(search_call_id)과 검색 후보, 확정 결과를 한곳에 묶는다. 종목명만 있든
+    코드만 있든 항상 search_stock으로 확인해 종목명과 시장까지 채운다.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    origin: StockTargetOrigin
+    stock: str | None = Field(default=None, min_length=1)
+    symbol: str | None = Field(default=None, pattern=SYMBOL_PATTERN)
+    status: StockIdentificationStatus = "SEARCH_REQUIRED"
+    search_call_id: str | None = Field(default=None, min_length=1)
+    candidates: tuple[StockSearchCandidate, ...] = ()
+    resolved: ResolvedStock | None = None
+    error: str | None = None
+
+    @model_validator(mode="after")
+    def require_identifier(self) -> StockComparisonTarget:
+        if self.stock is None and self.symbol is None:
+            raise ValueError("비교 대상에는 종목명이나 종목코드가 필요합니다.")
+        return self
+
+
+class StockComparisonEntry(BaseModel):
+    """확정된 종목 하나의 검증된 조회 결과와 조회 실패 내역."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    origin: StockTargetOrigin
+    stock: ResolvedStock
+    quote: StockQuoteResult | None = None
+    history: StockPriceHistoryResult | None = None
+    opinion: StockInvestmentOpinionResult | None = None
+    errors: tuple[StockToolError, ...] = ()
+
+
 class StockAnalysisState(TypedDict, total=False):
-    """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값."""
+    """종목 분석 하위 그래프가 GraphState에 추가로 기록하는 값.
+
+    stock_comparison_*와 stock_peer_candidate_names는 COMPARE·SIMILAR 모드에서만 쓴다.
+    stock_peer_candidate_names가 None이면 아직 비슷한 종목 후보를 만들지 않은 상태다.
+    """
 
     stock_analysis_intent: StockAnalysisIntent | None
     stock_analysis_missing_slots: tuple[StockAnalysisSlot, ...]
@@ -445,6 +502,9 @@ class StockAnalysisState(TypedDict, total=False):
     stock_investment_opinion_result: StockInvestmentOpinionResult | None
     stock_tool_errors: tuple[StockToolError, ...]
     stock_analysis_narrative: StockAnalysisNarrative | None
+    stock_comparison_targets: tuple[StockComparisonTarget, ...]
+    stock_comparison_entries: tuple[StockComparisonEntry, ...]
+    stock_peer_candidate_names: tuple[str, ...] | None
 
 
 PortfolioIntentKind = Literal["BALANCE", "HOLDINGS", "ANALYSIS", "UNKNOWN"]

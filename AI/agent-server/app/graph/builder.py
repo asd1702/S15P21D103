@@ -23,6 +23,7 @@ from app.graph.nodes.agent import (
     finance_education_agent_node,
     iteration_limit_node,
 )
+from app.graph.nodes.final_guardrail import final_guardrail_node
 from app.graph.nodes.news_error import guard_news_entry, guard_news_node
 from app.graph.nodes.news_filter import news_filter_node
 from app.graph.nodes.news_guardrail import (
@@ -66,7 +67,21 @@ from app.graph.nodes.router import route_node
 from app.graph.nodes.scope import general_reply_node, unsupported_reply_node
 from app.graph.nodes.stock_analysis_prompt import stock_analysis_prompt_node
 from app.graph.nodes.stock_analysis_tools import stock_analysis_tool_call_node
-from app.graph.nodes.stock_error import guard_stock_intent, guard_stock_prompt
+from app.graph.nodes.stock_comparison import (
+    duplicate_user_target,
+    is_comparison_mode,
+    needs_comparison_search,
+    needs_peer_candidates,
+    peer_targets,
+    pending_data_targets,
+    stock_comparison_result_guardrail_node,
+    stock_comparison_search_result_node,
+    stock_comparison_search_tool_call_node,
+    stock_comparison_tool_call_node,
+    stock_peer_candidates_node,
+    unresolved_user_targets,
+)
+from app.graph.nodes.stock_error import guard_stock_intent, guard_stock_peers, guard_stock_prompt
 from app.graph.nodes.stock_guardrail import (
     has_validated_stock_identity,
     stock_result_guardrail_node,
@@ -82,6 +97,8 @@ from app.graph.state import Feature, GraphState, RequestContext
 
 # 포트폴리오·뉴스·종목 분석은 정해진 노드 순서로 처리하므로 ReAct 루프에서 제외한다.
 _REACT_FEATURES: tuple[Feature, ...] = ("order", "insight")
+# 모든 응답 경로는 END 직전에 이 노드를 거친다. 새 종료 경로도 END 대신 여기로 잇는다.
+FINAL_GUARDRAIL = "final_guardrail"
 
 
 def _route_to_agent(state: GraphState) -> str:
@@ -122,6 +139,45 @@ def _after_stock_identification(state: GraphState) -> str:
         return "stock_search_tool_call"
     if has_validated_stock_identity(state):
         return "stock_analysis_tool_call"
+    return "stock_analysis_render"
+
+
+def _after_stock_intent(state: GraphState) -> str:
+    """한 종목 분석은 기존 식별 흐름으로, 비교·비슷한 종목은 여러 종목 흐름으로 보낸다."""
+    if state.get("stock_analysis_error") is not None:
+        return "stock_analysis_render"
+    if state.get("stock_analysis_missing_slots"):
+        return "stock_analysis_render"
+    if is_comparison_mode(state):
+        return (
+            "stock_comparison_search_tool_call"
+            if needs_comparison_search(state)
+            else "stock_analysis_render"
+        )
+    return _after_stock_identification(state)
+
+
+def _after_comparison_search(state: GraphState) -> str:
+    """사용자가 말한 종목이 모두 확정됐을 때만 후보 제안이나 조회로 넘어간다."""
+    if state.get("stock_analysis_error") is not None:
+        return "stock_analysis_render"
+    if unresolved_user_targets(state) or duplicate_user_target(state) is not None:
+        return "stock_analysis_render"
+    if needs_peer_candidates(state):
+        return "stock_peer_candidates"
+    intent = state.get("stock_analysis_intent")
+    if intent is not None and intent.mode == "SIMILAR" and not peer_targets(state):
+        # 확정된 후보가 없으면 기준 종목만 조회할 이유가 없다.
+        return "stock_analysis_render"
+    if pending_data_targets(state):
+        return "stock_comparison_tool_call"
+    return "stock_analysis_render"
+
+
+def _after_peer_candidates(state: GraphState) -> str:
+    """후보가 있으면 검색하고, 없거나 실패했으면 안내로 끝낸다."""
+    if state.get("stock_analysis_error") is None and needs_comparison_search(state):
+        return "stock_comparison_search_tool_call"
     return "stock_analysis_render"
 
 
@@ -198,6 +254,7 @@ def build_graph(
     news_guardrail: Callable = news_guardrail_node,
     stock_intent: Callable = stock_analysis_intent_node,
     stock_prompt: Callable = stock_analysis_prompt_node,
+    stock_peers: Callable = stock_peer_candidates_node,
     max_iterations: int | None = None,
 ) -> CompiledStateGraph[GraphState, RequestContext, GraphState, GraphState]:
     """MCP Tool을 기능별로 제한하고 그래프를 컴파일한다."""
@@ -206,6 +263,7 @@ def build_graph(
     graph = StateGraph(GraphState, context_schema=RequestContext)
 
     graph.add_node("router", router)
+    graph.add_node(FINAL_GUARDRAIL, final_guardrail_node)
     graph.add_node("general_reply", general_reply_node)
     graph.add_node("finance_education_agent", finance_education_agent_node)
     graph.add_node("unsupported_reply", unsupported_reply_node)
@@ -255,6 +313,24 @@ def build_graph(
     graph.add_node("stock_analysis_prompt", guard_stock_prompt(stock_prompt))
     graph.add_node("stock_analysis_render", stock_analysis_render_node)
 
+    # 두 종목 비교·비슷한 종목. 비슷한 종목은 검색과 조회 노드를 두 번씩 지난다.
+    graph.add_node("stock_comparison_search_tool_call", stock_comparison_search_tool_call_node)
+    graph.add_node(
+        "stock_comparison_search_tools",
+        ToolNode(tools_for_stock_identification(tools)),
+    )
+    graph.add_node("stock_comparison_search_result", stock_comparison_search_result_node)
+    graph.add_node("stock_peer_candidates", guard_stock_peers(stock_peers))
+    graph.add_node("stock_comparison_tool_call", stock_comparison_tool_call_node)
+    graph.add_node(
+        "stock_comparison_data_tools",
+        ToolNode(tools_for_stock_analysis_data(tools)),
+    )
+    graph.add_node(
+        "stock_comparison_result_guardrail",
+        stock_comparison_result_guardrail_node,
+    )
+
     graph.add_node("news_guardrail", guard_news_entry(news_guardrail))
     graph.add_node("news_guardrail_reply", news_guardrail_reply_node)
     graph.add_node("news_search", guard_news_node(news_search_node))
@@ -281,9 +357,9 @@ def build_graph(
             "news_guardrail": "news_guardrail",
         },
     )
-    graph.add_edge("general_reply", END)
-    graph.add_edge("finance_education_agent", END)
-    graph.add_edge("unsupported_reply", END)
+    graph.add_edge("general_reply", FINAL_GUARDRAIL)
+    graph.add_edge("finance_education_agent", FINAL_GUARDRAIL)
+    graph.add_edge("unsupported_reply", FINAL_GUARDRAIL)
     graph.add_conditional_edges(
         "order_guardrail",
         lambda state: (
@@ -298,7 +374,7 @@ def build_graph(
             "order_agent": "order_agent",
         },
     )
-    graph.add_edge("order_guardrail_reply", END)
+    graph.add_edge("order_guardrail_reply", FINAL_GUARDRAIL)
 
     graph.add_edge("order_search_tool_call", "order_identification_tools")
     graph.add_edge("order_identification_tools", "order_search_result")
@@ -311,7 +387,7 @@ def build_graph(
                 "order_identification_reply": "order_identification_reply",
             },
         )
-    graph.add_edge("order_identification_reply", END)
+    graph.add_edge("order_identification_reply", FINAL_GUARDRAIL)
     graph.add_edge("order_draft_tool_call", "order_draft_tools")
     graph.add_edge("order_draft_tools", "capture_order_draft")
     graph.add_conditional_edges(
@@ -322,7 +398,7 @@ def build_graph(
             "order_draft_error": "order_draft_error",
         },
     )
-    graph.add_edge("order_draft_error", END)
+    graph.add_edge("order_draft_error", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "portfolio_guardrail",
@@ -332,7 +408,7 @@ def build_graph(
             False: "portfolio_tool_call",
         },
     )
-    graph.add_edge("portfolio_guardrail_reply", END)
+    graph.add_edge("portfolio_guardrail_reply", FINAL_GUARDRAIL)
     graph.add_edge("portfolio_tool_call", "portfolio_tools")
     graph.add_edge("portfolio_tools", "portfolio_result_guardrail")
     graph.add_conditional_edges(
@@ -344,7 +420,7 @@ def build_graph(
         },
     )
     graph.add_edge("portfolio_narrative", "portfolio_render")
-    graph.add_edge("portfolio_render", END)
+    graph.add_edge("portfolio_render", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "news_guardrail",
@@ -354,7 +430,7 @@ def build_graph(
             False: "news_search",
         },
     )
-    graph.add_edge("news_guardrail_reply", END)
+    graph.add_edge("news_guardrail_reply", FINAL_GUARDRAIL)
     graph.add_edge("news_search", "news_filter")
     graph.add_edge("news_filter", "news_summary")
     graph.add_conditional_edges(
@@ -366,14 +442,15 @@ def build_graph(
         },
     )
     graph.add_edge("news_impact", "news_render")
-    graph.add_edge("news_render", END)
+    graph.add_edge("news_render", FINAL_GUARDRAIL)
 
     graph.add_conditional_edges(
         "stock_analysis_intent",
-        _after_stock_identification,
+        _after_stock_intent,
         {
             "stock_search_tool_call": "stock_search_tool_call",
             "stock_analysis_tool_call": "stock_analysis_tool_call",
+            "stock_comparison_search_tool_call": "stock_comparison_search_tool_call",
             "stock_analysis_render": "stock_analysis_render",
         },
     )
@@ -398,7 +475,30 @@ def build_graph(
         },
     )
     graph.add_edge("stock_analysis_prompt", "stock_analysis_render")
-    graph.add_edge("stock_analysis_render", END)
+    graph.add_edge("stock_analysis_render", FINAL_GUARDRAIL)
+
+    graph.add_edge("stock_comparison_search_tool_call", "stock_comparison_search_tools")
+    graph.add_edge("stock_comparison_search_tools", "stock_comparison_search_result")
+    graph.add_conditional_edges(
+        "stock_comparison_search_result",
+        _after_comparison_search,
+        {
+            "stock_peer_candidates": "stock_peer_candidates",
+            "stock_comparison_tool_call": "stock_comparison_tool_call",
+            "stock_analysis_render": "stock_analysis_render",
+        },
+    )
+    graph.add_conditional_edges(
+        "stock_peer_candidates",
+        _after_peer_candidates,
+        {
+            "stock_comparison_search_tool_call": "stock_comparison_search_tool_call",
+            "stock_analysis_render": "stock_analysis_render",
+        },
+    )
+    graph.add_edge("stock_comparison_tool_call", "stock_comparison_data_tools")
+    graph.add_edge("stock_comparison_data_tools", "stock_comparison_result_guardrail")
+    graph.add_edge("stock_comparison_result_guardrail", "stock_analysis_render")
 
     for feature in _REACT_FEATURES:
         agent_name = f"{feature}_agent"
@@ -409,7 +509,7 @@ def build_graph(
             {
                 tool_name: tool_name,
                 "iteration_limit": "iteration_limit",
-                END: END,
+                END: FINAL_GUARDRAIL,
             },
         )
 
@@ -422,8 +522,9 @@ def build_graph(
             "order_agent": "order_agent",
         },
     )
-    graph.add_edge("order_confirmation", END)
+    graph.add_edge("order_confirmation", FINAL_GUARDRAIL)
     graph.add_edge("insight_tools", "insight_agent")
 
-    graph.add_edge("iteration_limit", END)
+    graph.add_edge("iteration_limit", FINAL_GUARDRAIL)
+    graph.add_edge(FINAL_GUARDRAIL, END)
     return graph.compile(checkpointer=checkpointer)

@@ -16,6 +16,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.nodes.stock_search import tool_payload
 from app.graph.state import GraphState
 
@@ -97,4 +98,4 @@ async def order_draft_error_node(state: GraphState) -> dict[str, list[AIMessage]
     """승인안 생성 실패를 LLM 재호출 없이 사용자에게 전달한다."""
     reply = render_order_draft_error(state)
     logger.warning("order draft rejected (reply=%s)", reply)
-    return {"messages": [AIMessage(content=reply)]}
+    return {"messages": [fixed_reply(reply)]}

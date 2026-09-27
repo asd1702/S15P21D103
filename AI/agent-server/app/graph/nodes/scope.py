@@ -1,7 +1,8 @@
 """LLM 호출 없이 처리하는 일반 안내와 서비스 범위 밖 응답."""
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import GraphState
 
 GENERAL_REPLY = (
@@ -35,9 +36,9 @@ async def general_reply_node(state: GraphState) -> dict:
         if any(keyword in latest_user_text for keyword in ("고마워", "감사", "thank"))
         else GENERAL_REPLY
     )
-    return {"messages": [AIMessage(content=reply)], "route": "general"}
+    return {"messages": [fixed_reply(reply)], "route": "general"}
 
 
 async def unsupported_reply_node(state: GraphState) -> dict:
     """서비스 범위 밖 요청을 생성 모델과 Tool 호출 없이 종료한다."""
-    return {"messages": [AIMessage(content=UNSUPPORTED_REPLY)], "route": "unsupported"}
+    return {"messages": [fixed_reply(UNSUPPORTED_REPLY)], "route": "unsupported"}

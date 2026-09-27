@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessage
 
 from app.graph.nodes.news_error import NEWS_ERROR_REPLIES
 from app.graph.nodes.news_search import KOREA_TIMEZONE
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import (
     GraphState,
     NewsArticleSummary,
@@ -125,9 +126,8 @@ def news_render_node(state: GraphState) -> dict[str, list[AIMessage]]:
                 f"{NEWS_ERROR_REPLIES[error]} 검색된 기사만 보여드립니다."
                 f"\n\n{render_news_summary(summary)}"
             )
-        else:
-            reply = NEWS_ERROR_REPLIES[error]
-        return {"messages": [AIMessage(content=reply)]}
+            return {"messages": [AIMessage(content=reply)]}
+        return {"messages": [fixed_reply(NEWS_ERROR_REPLIES[error])]}
 
     if summary is None:
         raise NewsRenderError("뉴스 응답 렌더링에는 구조화된 뉴스 요약이 필요합니다.")

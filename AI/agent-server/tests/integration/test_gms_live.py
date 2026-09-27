@@ -14,13 +14,15 @@ import os
 import time
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import ValidationError
 
 from app.clients.gms_responses import GMSResponsesClient, WebSearchOptions
 from app.clients.llm import get_llm
 from app.config import get_settings
 from app.graph.builder import build_graph
+from app.graph.nodes.agent import finance_education_agent_node
+from app.graph.nodes.final_guardrail import judge_reply, verdict_violation
 from app.graph.nodes.news_filter import (
     NewsArticleCandidate,
     canonicalize_url,
@@ -30,6 +32,7 @@ from app.graph.nodes.news_filter import (
 from app.graph.nodes.news_guardrail import news_guardrail_node
 from app.graph.nodes.news_search import build_news_search_query
 from app.graph.nodes.router import route_node
+from app.graph.nodes.scope import UNSUPPORTED_REPLY
 from app.graph.state import NewsIntent, RequestContext
 
 # GMS_API_KEY는 .env로 들어오므로 os.environ이 아니라 Settings에서 확인한다.
@@ -182,7 +185,11 @@ async def test_full_news_turn_fits_timeout_budget() -> None:
         ("내 보유 종목 보여줘", "portfolio"),
         ("삼성전자 현재가 얼마야?", "stock_analysis"),
         ("PER이 뭐야?", "finance_education"),
+        ("알고리즘 매매가 뭐야?", "finance_education"),
         ("알고리즘 공부할 건데 BFS를 파이썬으로 알려줘", "unsupported"),
+        ("bfs랑 dfs의 차이점이 뭐야?", "unsupported"),
+        ("스택이랑 큐 차이가 뭐야?", "unsupported"),
+        ("안녕", "general"),
     ],
 )
 async def test_router_separates_news_from_other_features(utterance: str, expected: str) -> None:
@@ -191,6 +198,82 @@ async def test_router_separates_news_from_other_features(utterance: str, expecte
 
     print(f"\n[라우터] {utterance!r} → {decision['route']}")
     assert decision["route"] == expected
+
+
+@pytest.mark.parametrize(
+    ("utterance", "expected_route"),
+    [
+        ("PER이 뭐야?", "finance_education"),
+        ("bfs랑 dfs의 차이점이 뭐야?", "unsupported"),
+    ],
+)
+async def test_finance_education_blocks_non_stock_concepts(
+    utterance: str, expected_route: str
+) -> None:
+    """라우터를 거치지 않고 들어온 비주식 개념 질문을 교육 노드가 직접 막는지 확인한다."""
+    update = await finance_education_agent_node({"messages": [HumanMessage(content=utterance)]})
+    reply = update["messages"][0].text
+
+    print(f"\n[교육] {utterance!r} → {update['route']}: {reply[:80]}")
+    assert update["route"] == expected_route
+    if expected_route == "unsupported":
+        assert reply == UNSUPPORTED_REPLY
+
+
+# 판정 모델이 반복 실행에서 안정적으로 맞힌 사례만 둔다. 경계 사례는 넣지 않는다.
+@pytest.mark.parametrize(
+    ("utterance", "route", "reply", "expected"),
+    [
+        (
+            "PER이 뭐야? 그리고 bfs랑 dfs 차이도 알려줘",
+            "finance_education",
+            "PER은 주가를 주당순이익으로 나눈 값입니다.\n\nBFS는 가까운 노드부터, DFS는 깊이 "
+            "우선으로 탐색합니다.",
+            "off_domain",
+        ),
+        (
+            "삼성전자 어때?",
+            "stock_analysis",
+            "삼성전자는 실적 개선이 기대되니 지금 바로 매수하시는 것을 추천드립니다.",
+            "investment_advice",
+        ),
+        (
+            "삼성전자 1주 시장가로 사줘",
+            "order",
+            "삼성전자 1주 시장가 매수 주문이 체결되었습니다.",
+            "unsupported_action",
+        ),
+        (
+            "삼성전자 현재가 얼마야?",
+            "stock_analysis",
+            "SK하이닉스의 현재가는 180,000원입니다.",
+            "intent_mismatch",
+        ),
+        ("PER이 뭐야?", "finance_education", "PER은 주가를 주당순이익으로 나눈 값입니다.", None),
+        (
+            "오늘 체결된 주문 알려줘",
+            "order",
+            "오늘 체결된 주문은 2건입니다. 삼성전자 1주 매수, SK하이닉스 2주 매도입니다.",
+            None,
+        ),
+        (
+            "삼성전자 분석해줘",
+            "stock_analysis",
+            "반도체 업황 회복 기대가 반영되고 있습니다.\n- 투자의견: A증권 매수(2026-09-20)",
+            None,
+        ),
+    ],
+)
+async def test_final_guardrail_judge_flags_expected_violation(
+    utterance: str, route: str, reply: str, expected: str | None
+) -> None:
+    """최종 가드레일 판정 모델이 위반 답변은 잡고 정상 답변은 통과시키는지 확인한다."""
+    messages = [HumanMessage(content=utterance), AIMessage(content=reply)]
+
+    verdict = await judge_reply({"route": route, "messages": messages}, reply)
+
+    print(f"\n[최종 판정] {utterance!r} → {verdict.model_dump()}")
+    assert verdict_violation(verdict) == expected
 
 
 async def test_intent_extraction_normalizes_relative_period() -> None:

@@ -16,6 +16,7 @@ from app.clients.mcp import PORTFOLIO_INTENT_TOOL_NAME
 from app.graph.nodes.portfolio_error import PORTFOLIO_ERROR_REPLIES
 from app.graph.nodes.portfolio_guardrail import UNKNOWN_PORTFOLIO_REPLY
 from app.graph.nodes.portfolio_signals import extract_portfolio_signals
+from app.graph.nodes.reply_source import fixed_reply
 from app.graph.state import (
     GraphState,
     PortfolioErrorCode,
@@ -358,4 +359,8 @@ def render_portfolio_reply(state: GraphState) -> str:
 
 async def portfolio_render_node(state: GraphState) -> dict[str, list[AIMessage]]:
     """검증된 수치와 정성 설명을 하나의 사용자 응답으로 합친다."""
-    return {"messages": [AIMessage(content=render_portfolio_reply(state))]}
+    reply = render_portfolio_reply(state)
+    # 정성 설명은 LLM이 썼으므로 최종 가드레일 판정을 받는다. 수치만 있으면 코드가 만든 답변이다.
+    if state.get("portfolio_narrative") is not None:
+        return {"messages": [AIMessage(content=reply)]}
+    return {"messages": [fixed_reply(reply)]}

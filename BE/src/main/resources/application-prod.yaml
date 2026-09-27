@@ -40,6 +40,8 @@ ib:
 app:
   cors:
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS}
+  warmup:
+    enabled: ${APP_WARMUP_ENABLED:true}
 
 cookie:
   secure: ${SECURE:true}

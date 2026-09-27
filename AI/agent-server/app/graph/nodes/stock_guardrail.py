@@ -125,7 +125,8 @@ def _tool_payload(message: ToolMessage) -> dict[str, Any] | None:
     return None
 
 
-def _latest_tool_plan(state: GraphState) -> tuple[int, AIMessage] | None:
+def latest_tool_plan(state: GraphState) -> tuple[int, AIMessage] | None:
+    """가장 최근 Tool 호출 메시지와 그 위치. 결과 메시지는 이 위치 뒤에서만 찾는다."""
     messages = state.get("messages", [])
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
@@ -134,12 +135,13 @@ def _latest_tool_plan(state: GraphState) -> tuple[int, AIMessage] | None:
     return None
 
 
-def _expected_args(
+def expected_tool_args(
     tool: StockAnalysisToolName,
     *,
     symbol: str,
     intent: StockAnalysisIntent,
 ) -> dict[str, Any]:
+    """Tool 호출 생성과 결과 검증이 같은 기본값을 쓰도록 인자를 한곳에서 정한다."""
     if tool == "get_stock_quote":
         return {"symbol": symbol}
     if tool == "get_price_history":
@@ -174,7 +176,7 @@ def _plan_matches_contract(
         name = call.get("name")
         if name not in expected_tools:
             return False
-        if call.get("args") != _expected_args(name, symbol=symbol, intent=intent):
+        if call.get("args") != expected_tool_args(name, symbol=symbol, intent=intent):
             return False
     return True
 
@@ -220,15 +222,50 @@ def _mcp_error(tool: StockAnalysisToolName, payload: Mapping[str, Any]) -> Stock
     )
 
 
-def _validated_result(
-    tool: StockAnalysisToolName,
-    data: Any,
-) -> StockQuoteResult | StockPriceHistoryResult | StockInvestmentOpinionResult:
+StockToolResult = StockQuoteResult | StockPriceHistoryResult | StockInvestmentOpinionResult
+
+
+def _validated_result(tool: StockAnalysisToolName, data: Any) -> StockToolResult:
     if tool == "get_stock_quote":
         return StockQuoteResult.model_validate(data)
     if tool == "get_price_history":
         return StockPriceHistoryResult.model_validate(data)
     return StockInvestmentOpinionResult.model_validate(data)
+
+
+def parse_stock_tool_message(
+    tool: StockAnalysisToolName,
+    message: ToolMessage,
+    *,
+    symbol: str,
+    args: Mapping[str, Any],
+) -> StockToolResult | StockToolError:
+    """Tool 응답 한 건을 계약대로 검증해 결과나 사용자에게 보여줄 오류로 바꾼다.
+
+    요청한 종목코드와 기간이 응답과 다르면 형식이 맞아도 결과로 쓰지 않는다.
+    """
+    payload = _tool_payload(message)
+    if payload is None:
+        return _error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE)
+    if payload.get("ok") is False:
+        return _mcp_error(tool, payload)
+    if payload.get("ok") is not True or not isinstance(payload.get("data"), Mapping):
+        return _error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE)
+
+    try:
+        result = _validated_result(tool, payload["data"])
+    except ValidationError:
+        return _error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE)
+    if result.symbol != symbol:
+        return _error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE)
+    if isinstance(result, StockPriceHistoryResult) and result.period != args.get("period"):
+        return _error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE)
+    return result
+
+
+def missing_tool_result_error(tool: StockAnalysisToolName) -> StockToolError:
+    """호출한 Tool의 응답이 없거나 둘 이상일 때의 오류."""
+    return _error(tool, "MISSING_RESULT", MISSING_TOOL_RESULT_MESSAGE)
 
 
 def _cleared_result_state() -> GraphState:
@@ -259,7 +296,7 @@ def validate_stock_tool_results(state: GraphState) -> GraphState:
         update["stock_analysis_error"] = "INVALID_IDENTITY"
         return update
     expected_tools = expected_stock_analysis_tools(intent)
-    latest_plan = _latest_tool_plan(state)
+    latest_plan = latest_tool_plan(state)
     if not expected_tools or latest_plan is None:
         update["stock_analysis_error"] = "INVALID_TOOL_PLAN"
         update["stock_tool_errors"] = (
@@ -303,35 +340,18 @@ def validate_stock_tool_results(state: GraphState) -> GraphState:
             if message.tool_call_id == call["id"] and message.name == tool
         ]
         if len(matching_messages) != 1:
-            errors.append(_error(tool, "MISSING_RESULT", MISSING_TOOL_RESULT_MESSAGE))
+            errors.append(missing_tool_result_error(tool))
             continue
 
-        payload = _tool_payload(matching_messages[0])
-        if payload is None:
-            errors.append(_error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE))
-            continue
-        if payload.get("ok") is False:
-            errors.append(_mcp_error(tool, payload))
-            continue
-        if payload.get("ok") is not True or not isinstance(payload.get("data"), Mapping):
-            errors.append(_error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE))
-            continue
-
-        try:
-            result = _validated_result(tool, payload["data"])
-        except ValidationError:
-            errors.append(_error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE))
-            continue
-        if result.symbol != symbol:
-            errors.append(_error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE))
-            continue
-        if isinstance(result, StockPriceHistoryResult):
-            expected_period = call["args"]["period"]
-            if result.period != expected_period:
-                errors.append(_error(tool, "INVALID_RESULT", INVALID_TOOL_RESULT_MESSAGE))
-                continue
-
-        if isinstance(result, StockQuoteResult):
+        result = parse_stock_tool_message(
+            tool,
+            matching_messages[0],
+            symbol=symbol,
+            args=call["args"],
+        )
+        if isinstance(result, StockToolError):
+            errors.append(result)
+        elif isinstance(result, StockQuoteResult):
             update["stock_quote_result"] = result
         elif isinstance(result, StockPriceHistoryResult):
             update["stock_price_history_result"] = result
