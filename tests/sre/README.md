@@ -334,6 +334,40 @@ Switchover verdict는 `PASS`(모든 expected request가 NORMAL, anomaly 0), `DEG
 
 `T_recover`는 `--promote-utc`부터 계산한다. Promote 전에 보낸 요청은 promote 뒤 완료되어도 recovery evidence에서 제외한다. 현재 `WRITE_RATE`에서 `K=ceil(WRITE_RATE × 10)`개의 연속 post-promote 요청을 사용한다. 모든 요청이 NORMAL이고 client error가 없어야 하며 latency가 `max(1000ms, control p99 × 2)` 이하여야 한다. 이 control-relative threshold는 write path recovery용 실험 기준이며 제품 SLO가 아니다. 조건을 만족하는 첫 안정 구간의 첫 `actual_send_ts`가 `T_recover`다. 그 뒤 anomaly가 발생하면 recovery state를 `RELAPSE`로 따로 표시한다. 결과는 write availability/error interval과 persistence reconciliation count를 분리한다. 이를 RTO 보장으로 표현하지 않는다.
 
+## E1 통합 AI 파이프라인 (closed-loop concurrency)
+
+`run-e1-integrated.py`는 `Backend → Outbox/Kafka → agent-worker → LLM mock → MCP mock → ai.chat.events → Backend → Redis/SSE` 전체 경로를 동시 진행 AI Job 수(concurrency) 기준으로 측정한다. RPS가 아니라 concurrency 단계(`3,6,12,24,48`)를 올린다. Backend는 chat당 active AI job을 하나만 허용하므로, job마다 새 Chat을 만들어 `CHAT_AI_JOB_IN_PROGRESS` 거절이 섞이지 않게 한다.
+
+전제: `k3s/test-support/llm-mock`이 떠 있고 Agent `GMS_BASE_URL`이 mock을 가리키며 MCP는 `MCP_MODE=mock`이다. 기본 workload는 현재 LLM mock 계약(`RouteDecision` + `StockAnalysisIntent`)에 맞춘 `삼성전자 현재가 알려줘` 하나다. Order/Portfolio E2E 결과로 해석하지 않는다.
+
+인증은 B1 runner와 같은 private auth state(`~/.local/state/saddallar-sre/b1-auth.json`)를 재사용하므로 `.env.e1`에 token을 다시 넣지 않는다. 실행 중 같은 계정으로 프론트 SSE를 열어 두지 않는다.
+
+```bash
+cp tests/sre/env/.env.e1.example tests/sre/env/.env.e1   # BASE_URL, SRE_ALLOW_PROD, EXPECTED_HOST, SRE_TEST_USER_EMAIL
+
+# smoke
+python3 tests/sre/scripts/run-e1-integrated.py \
+  --env-file tests/sre/env/.env.e1 --levels 3 --jobs-per-level 6 \
+  --job-timeout 30 --run-id E1-20260927-smoke
+
+# campaign (첫 FAIL 단계에서 멈춤; 더 보려면 --continue-on-fail)
+python3 tests/sre/scripts/run-e1-integrated.py \
+  --env-file tests/sre/env/.env.e1 --levels 3,6,12,24,48 --jobs-per-level 60 \
+  --job-timeout 30 --cooldown 5 --run-id E1-20260927-stock-mock-r1
+```
+
+결과는 `tests/sre/results/<RUN_ID>/`의 `campaign-summary.json`, `sse-events.jsonl`, 단계별 `c<N>/jobs.csv`, `metrics-summary.json`, `metadata.json`이다.
+
+- `acceptance_latency`: message POST → Backend 202
+- `e2e_latency`: POST 시작 → `AI_JOB_COMPLETED` SSE 수신
+- `observed_completion_throughput_jobs_per_s`: 성공 job / (첫 POST → 마지막 terminal)
+- `post_accept_drain_ms`: 마지막 202 → 마지막 terminal event. Kafka consumer lag 회복 시간이 아니다. lag는 `ai-chat-workers` group을 broker tooling으로 따로 수집한다.
+
+해석 주의:
+- Backend AI outbox relay는 기본 `batch-size=1`, `poll-delay=500ms`라 Backend Pod당 Kafka 유입이 약 2 jobs/s로 제한된다. throughput이 Backend 수 × 약 2 jobs/s 근처에서 평평해지면 worker가 아니라 outbox relay가 병목일 수 있다.
+- `--jobs-per-level`이 concurrency에 비해 작으면(예: c48에 60 jobs) steady state 없이 burst와 drain만 측정한다.
+- 이 harness는 B1 계정을 쓴다. 단계가 끝나면 생성 Chat을 soft delete하지만 중단되면 남을 수 있으므로, 이후 B1 전에 fixture를 다시 확인한다.
+
 ## Production 관찰과 run 무효 조건
 
 모든 production run에서 별도 B1/DB-SWITCH identity, token TTL, fixture/account, profile, baseline 상태를 확인한다. P0에는 자동 environment snapshot이나 자동 abort가 없다. 수동 abort 기준은 실제 사용자 영향, Pod restart/OOM, 지속적인 대규모 5xx, p99 수 초 지속, 예상하지 못한 cluster 불안정이다. Capacity SLO p99 500ms 초과 하나만으로 자동 abort하지 않는다.
@@ -346,4 +380,4 @@ B1 capacity에서 local generator 포화/swap/회선 이상은 run 무효 사유
 - P2: environment snapshot 자동화, observability PromQL catalog, automated abort guard, low-cost/HA 비교 문서 polish
 - AI Worker capacity는 조건부 후속 범위
 
-실험 ID 예시: `B1-20260926-r1`, `B1-RECOVERY-20260926-r1`, `DB-SWITCH-20260927-r1`.
+실험 ID 예시: `B1-20260926-r1`, `B1-RECOVERY-20260926-r1`, `DB-SWITCH-20260927-r1`, `E1-20260927-stock-mock-r1`.
