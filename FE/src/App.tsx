@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router-dom";
 import Layout from "./layout/Layout";
 import MobileShell from "./mobile/MobileShell";
 import NotificationCenter from "./components/Notifications/NotificationCenter";
+import OfflineBanner from "./components/OfflineBanner/OfflineBanner";
 import RedirectIfAuthenticated from "./components/RedirectIfAuthenticated/RedirectIfAuthenticated";
 import RequireAuth from "./components/RequireAuth/RequireAuth";
 import { useAuthStorageSync } from "./hooks/useAuthStorageSync";
@@ -14,6 +15,8 @@ import Chat from "./page/Chat/Chat";
 import NotFound from "./page/NotFound/NotFound";
 import MyPage from "./page/MyPage/MyPage";
 import Orders from "./page/Orders/Orders";
+import LegalPage from "./page/Legal/LegalPage";
+import { PRIVACY, TERMS } from "./page/Legal/legalDocuments";
 
 function App() {
   useAuthStorageSync();
@@ -65,6 +68,7 @@ function App() {
     <MobileShell>
       {/* 어느 화면에서나 같은 자리에 있어야 해서 라우트 밖에 둔다. */}
       <NotificationCenter />
+      <OfflineBanner />
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Main />} />
@@ -75,6 +79,10 @@ function App() {
           <Route path="/login" element={<Login />} />
         </Route>
         <Route path="/auth/google/callback" element={<OAuthCallback />} />
+
+        {/* 로그인 화면이 동의를 받는 문서라 로그인 없이 열려야 한다. */}
+        <Route path="/terms" element={<LegalPage legal={TERMS} />} />
+        <Route path="/privacy" element={<LegalPage legal={PRIVACY} />} />
 
         <Route element={<RequireAuth />}>
           <Route path="/mypage" element={<MyPage />} />
