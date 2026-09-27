@@ -442,7 +442,7 @@ PASS 조건: DB summary의 `not_completed`, `assistant_message_violations`, `job
 
 B1 부하 중 Backend Pod를 종료해 사용자 요청이 남은 Pod로 무중단 전환되는지 본다. 판정은 오류 건수·오류 구간·p99와, EndpointSlice에서 Pod가 빠지고 다시 채워지는 시각이다. 부하는 Pod 하나가 빠져도 남은 Pod가 여유 있게 감당하는 200 RPS를 기본으로 하여 "장애 오류"와 "용량 부족"을 섞지 않는다.
 
-- `MODE=delete`: 기본 grace(30s) 삭제. Spring Boot graceful shutdown 경로
+- `MODE=delete`: 일반 삭제(grace 45s = preStop 5s + Spring Boot graceful shutdown)
 - `MODE=force`: grace 1초. 프로세스 강제 종료에 가까운 경우
 - `MODE=rollout`: `kubectl rollout restart deploy/backend`. 실제 배포와 같은 순차 교체
 
