@@ -1,9 +1,12 @@
 import { authorizedRequest } from "../../../api/apiClient";
+import { retryTransient } from "../../../api/retryTransient";
 
 export interface ChatRoom {
   chatId: number;
   chatTitle: string;
   createdAt: string;
+  /** 이 방을 만든 요청의 식별자. 새로 만든 응답에만 들어 있다. */
+  clientRequestId?: string | null;
 }
 
 export interface ChatRoomPage {
@@ -14,6 +17,8 @@ export interface ChatRoomPage {
 
 export interface CreateChatRoomRequest {
   message: string;
+  /** 사용자가 방 만들기를 한 번 할 때마다 하나. 재시도에서는 같은 값을 보낸다. */
+  clientRequestId: string;
 }
 
 export type CreateChatRoomResponse = ChatRoom;
@@ -82,6 +87,8 @@ export interface ChatMessage {
   content: string;
   createdAt: string;
   approval: OrderApproval | null;
+  /** 사용자 메시지를 보낼 때 붙인 식별자. 화면의 "전송 중" 메시지와 짝짓는 데 쓴다. */
+  clientMessageId?: string | null;
 }
 
 /**
@@ -115,6 +122,8 @@ export interface ChatMessagePage {
 
 export interface SendChatMessageRequest {
   content: string;
+  /** 사용자가 전송을 한 번 할 때마다 하나. 재시도·다시 보내기에서는 같은 값을 보낸다. */
+  clientMessageId: string;
 }
 
 export const MESSAGE_MAX_LENGTH = 4000;
@@ -137,15 +146,22 @@ export const getChatRooms = (cursor?: number | null): Promise<ChatRoomPage> => {
   return authorizedRequest<ChatRoomPage>(`/v1/chats?${params}`);
 };
 
+/**
+ * 방을 만든다. 같은 clientRequestId 로 다시 보내면 서버가 처음 만든 방을 돌려주므로,
+ * 일시적 실패(502/503/504, 연결 끊김)는 같은 식별자로 자동 재시도한다.
+ */
 export const createChatRoom = (
   message: string,
+  clientRequestId: string,
 ): Promise<CreateChatRoomResponse> => {
-  const payload: CreateChatRoomRequest = { message };
+  const payload: CreateChatRoomRequest = { message, clientRequestId };
 
-  return authorizedRequest<CreateChatRoomResponse>("/v1/chats", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return retryTransient(() =>
+    authorizedRequest<CreateChatRoomResponse>("/v1/chats", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  );
 };
 
 export const deleteChatRoom = (chatId: number): Promise<void> =>
@@ -235,14 +251,21 @@ export const getOrderStatus = (
     `/v1/orders/${encodeURIComponent(approvalId)}/status`,
   );
 
+/**
+ * 메시지를 보낸다. 같은 clientMessageId 로 다시 보내면 서버가 처음 저장한 메시지를
+ * 돌려주고 AI 답변도 새로 만들지 않으므로, 일시적 실패는 같은 식별자로 자동 재시도한다.
+ */
 export const sendChatMessage = (
   chatId: number,
   content: string,
+  clientMessageId: string,
 ): Promise<ChatMessage> => {
-  const payload: SendChatMessageRequest = { content };
+  const payload: SendChatMessageRequest = { content, clientMessageId };
 
-  return authorizedRequest<ChatMessage>(`/v1/chats/${chatId}/messages`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return retryTransient(() =>
+    authorizedRequest<ChatMessage>(`/v1/chats/${chatId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  );
 };
