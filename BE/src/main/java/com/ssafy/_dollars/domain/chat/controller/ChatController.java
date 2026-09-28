@@ -39,7 +39,7 @@ public class ChatController {
             Authentication authentication
     ) {
         Long userId = Long.parseLong(authentication.getName());
-        ChatResponse response = chatService.create(userId, request.message());
+        ChatResponse response = chatService.create(userId, request.message(), request.clientRequestId());
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(response));

@@ -13,6 +13,8 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Entity
 @Table(name = "chats")
 @Getter
@@ -36,10 +38,15 @@ public class Chat extends BaseTimeEntity {
     @Column(name = "is_deleted", nullable = false)
     private boolean deleted;
 
+    /** Client-generated id of the create request; retries with it return this chat. */
+    @Column(name = "client_request_id")
+    private UUID clientRequestId;
+
     @Builder
-    private Chat(Long userId, String title) {
+    private Chat(Long userId, String title, UUID clientRequestId) {
         this.userId = userId;
         this.title = title;
+        this.clientRequestId = clientRequestId;
         this.deleted = false;
     }
 

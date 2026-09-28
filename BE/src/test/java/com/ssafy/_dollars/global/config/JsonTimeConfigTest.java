@@ -40,6 +40,7 @@ class JsonTimeConfigTest {
                 MessageRole.ASSISTANT,
                 "안녕하세요",
                 LocalDateTime.of(2026, 9, 21, 1, 13, 34),
+                null,
                 null
         );
 

@@ -21,7 +21,9 @@ import com.ssafy._dollars.global.response.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
@@ -37,6 +39,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -58,7 +61,28 @@ public class MessageService {
 
     @Transactional
     public MessageResponse send(Long userId, Long chatId, String content) {
+        return send(userId, chatId, content, null);
+    }
+
+    /**
+     * Sends a user message and requests an AI reply. With a client message id the call is
+     * idempotent: a retry that arrives after the first attempt committed returns that
+     * message and creates no second message or AI job.
+     */
+    @Transactional
+    public MessageResponse send(Long userId, Long chatId, String content, UUID clientMessageId) {
+        // The chat row lock also serializes concurrent retries of the same message.
         Chat chat = findOwnedChatForUpdate(userId, chatId);
+
+        // Before the in-progress check: a retry finds the AI job its first attempt created
+        // and must get that message back, not CHAT_AI_JOB_IN_PROGRESS.
+        String businessKey = clientMessageId == null ? null : UserMessageKeys.of(userId, clientMessageId);
+        if (businessKey != null) {
+            Optional<MessageResponse> replay = replaySentMessage(chatId, content, businessKey);
+            if (replay.isPresent()) {
+                return replay.get();
+            }
+        }
 
         if (hasActiveAiJob(chat.getId())) {
             throw new BusinessException(ErrorCode.CHAT_AI_JOB_IN_PROGRESS);
@@ -70,6 +94,7 @@ public class MessageService {
                 .chatId(chatId)
                 .role(MessageRole.USER)
                 .content(content)
+                .businessKey(businessKey)
                 .build());
 
         AiContextSnapshot context = aiContextSnapshotFactory.create(chatId, message);
@@ -205,9 +230,53 @@ public class MessageService {
         }
     }
 
+    private Optional<MessageResponse> replaySentMessage(Long chatId, String content, String businessKey) {
+        Optional<Message> stored;
+        try {
+            stored = messageRepository.findByBusinessKey(businessKey);
+        } catch (TransientDataAccessException
+                 | DataAccessResourceFailureException
+                 | CannotCreateTransactionException exception) {
+            throw failure(SEND_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException exception) {
+            throw failure(SEND_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
+        }
+        if (stored.isEmpty()) {
+            return Optional.empty();
+        }
+
+        Message message = stored.get();
+        if (!message.getChatId().equals(chatId) || !message.getContent().equals(content)) {
+            log.atWarn()
+                    .addKeyValue("event", SEND_FAILED_EVENT)
+                    .addKeyValue("reason", "CLIENT_MESSAGE_ID_REUSED")
+                    .addKeyValue("chatId", chatId)
+                    .addKeyValue("messageId", message.getId())
+                    .log("Message rejected because the client message id was used for another message");
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        }
+        if (message.isDeleted()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        log.atInfo()
+                .addKeyValue("event", "message_send_replayed")
+                .addKeyValue("chatId", chatId)
+                .addKeyValue("messageId", message.getId())
+                .log("Message send retry returned the existing message");
+        return Optional.of(MessageResponse.from(message));
+    }
+
     private Message saveMessage(Message message) {
         try {
             return messageRepository.save(message);
+        } catch (DataIntegrityViolationException exception) {
+            // Same client message id sent to two different chats at once; each call held
+            // only its own chat lock, so the unique index is what stops the second one.
+            if (String.valueOf(NestedExceptionUtils.getMostSpecificCause(exception).getMessage())
+                    .contains("uk_messages_business_key")) {
+                throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+            }
+            throw failure(SEND_FAILED_EVENT, "DATA_INTEGRITY_VIOLATION", exception, ErrorCode.INTERNAL_ERROR);
         } catch (TransientDataAccessException
                  | DataAccessResourceFailureException
                  | CannotCreateTransactionException exception) {
