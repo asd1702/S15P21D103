@@ -22,6 +22,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -41,11 +42,18 @@ public class ChatService {
     private final Clock clock;
 
     public ChatResponse create(Long userId, String message) {
+        return create(userId, message, null);
+    }
+
+    /**
+     * Creates a chat. With a client request id the call is idempotent: a retry that
+     * arrives after the first attempt committed returns that chat instead of a new one.
+     */
+    public ChatResponse create(Long userId, String message, UUID clientRequestId) {
         String title = createTitle(message);
-        Chat chat = saveChat(Chat.builder()
-                .userId(userId)
-                .title(title)
-                .build());
+        Chat chat = clientRequestId == null
+                ? saveChat(Chat.builder().userId(userId).title(title).build())
+                : createIdempotently(userId, title, clientRequestId);
 
         log.atInfo()
                 .addKeyValue("event", "chat_create_completed")
@@ -119,6 +127,55 @@ public class ChatService {
 
         int end = stripped.offsetByCodePoints(0, TITLE_MAX_LENGTH - 1);
         return stripped.substring(0, end) + ELLIPSIS;
+    }
+
+    private Chat createIdempotently(Long userId, String title, UUID clientRequestId) {
+        int inserted;
+        Optional<Chat> stored;
+        try {
+            inserted = chatRepository.insertIfAbsent(userId, title, LocalDateTime.now(clock), clientRequestId);
+            stored = chatRepository.findByUserIdAndClientRequestId(userId, clientRequestId);
+        } catch (DataIntegrityViolationException exception) {
+            if (hasConstraint(exception, CHAT_USER_FOREIGN_KEY)) {
+                log.atWarn()
+                        .addKeyValue("event", CREATE_FAILED_EVENT)
+                        .addKeyValue("reason", "USER_NOT_FOUND")
+                        .addKeyValue("exception_type", exception.getClass().getSimpleName())
+                        .log("Chat creation rejected because the user does not exist");
+                throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            }
+            throw failure(CREATE_FAILED_EVENT, "DATA_INTEGRITY_VIOLATION", exception, ErrorCode.INTERNAL_ERROR);
+        } catch (TransientDataAccessException
+                 | DataAccessResourceFailureException
+                 | CannotCreateTransactionException exception) {
+            throw failure(CREATE_FAILED_EVENT, "DATABASE_UNAVAILABLE", exception, ErrorCode.SERVICE_UNAVAILABLE);
+        } catch (DataAccessException exception) {
+            throw failure(CREATE_FAILED_EVENT, "DATABASE_ERROR", exception, ErrorCode.INTERNAL_ERROR);
+        }
+
+        Chat chat = stored.orElseThrow(() -> failure(
+                CREATE_FAILED_EVENT,
+                "IDEMPOTENT_ROW_MISSING",
+                new IllegalStateException("chat with the client request id is missing after insert"),
+                ErrorCode.INTERNAL_ERROR));
+        if (inserted == 0) {
+            if (chat.isDeleted()) {
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+            }
+            if (!chat.getTitle().equals(title)) {
+                log.atWarn()
+                        .addKeyValue("event", CREATE_FAILED_EVENT)
+                        .addKeyValue("reason", "CLIENT_REQUEST_ID_REUSED")
+                        .addKeyValue("chatId", chat.getId())
+                        .log("Chat creation rejected because the client request id was used for another chat");
+                throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+            }
+            log.atInfo()
+                    .addKeyValue("event", "chat_create_replayed")
+                    .addKeyValue("chatId", chat.getId())
+                    .log("Chat create retry returned the existing chat");
+        }
+        return chat;
     }
 
     private Chat saveChat(Chat chat) {

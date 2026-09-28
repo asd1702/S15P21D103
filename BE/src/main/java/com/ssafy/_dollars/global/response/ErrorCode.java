@@ -20,6 +20,7 @@ public enum ErrorCode {
     ACCOUNT_CONNECTION_IN_PROGRESS(HttpStatus.CONFLICT, "계좌 연동이 진행 중입니다."),
     ACCOUNT_OPERATION_IN_PROGRESS(HttpStatus.CONFLICT, "계좌 관련 작업이 진행 중입니다."),
     CHAT_AI_JOB_IN_PROGRESS(HttpStatus.CONFLICT, "현재 대화에서 AI 응답 작업이 진행 중입니다."),
+    IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "요청 식별자가 이미 다른 내용으로 사용되었습니다."),
     ORDER_APPROVAL_CONFLICT(HttpStatus.CONFLICT, "주문 승인안 식별자가 이미 다른 내용으로 사용되었습니다."),
     ORDER_APPROVAL_EXPIRED(HttpStatus.CONFLICT, "주문 승인안의 유효 시간이 만료되었습니다."),
     ORDER_APPROVAL_NOT_APPROVABLE(HttpStatus.CONFLICT, "현재 상태에서는 주문 승인안을 승인할 수 없습니다."),

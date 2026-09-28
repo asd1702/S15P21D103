@@ -1,5 +1,8 @@
 package com.ssafy._dollars.domain.chat.service;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import java.sql.SQLException;
+import java.util.UUID;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -281,6 +284,108 @@ class MessageServiceTest {
         assertThat(keyValues(singleEvent()))
                 .containsEntry("event", "message_list_failed")
                 .containsEntry("reason", "DATABASE_UNAVAILABLE");
+    }
+
+    private static final UUID CLIENT_MESSAGE_ID = UUID.fromString("7f1c2a1e-5b6d-4c3e-9f10-1a2b3c4d5e6f");
+    private static final String USER_KEY = "USER:1:" + CLIENT_MESSAGE_ID;
+
+    @Test
+    @DisplayName("클라이언트 메시지 ID를 business_key 로 저장하고 응답에 돌려준다")
+    void storesClientMessageIdAsBusinessKey() {
+        givenChatOwned(true);
+        givenSavedWithId(100L);
+        given(messageRepository.findByBusinessKey(USER_KEY)).willReturn(Optional.empty());
+
+        MessageResponse response = messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID);
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(messageRepository).save(captor.capture());
+        assertThat(captor.getValue().getBusinessKey()).isEqualTo(USER_KEY);
+        assertThat(response.clientMessageId()).isEqualTo(CLIENT_MESSAGE_ID);
+        verify(aiJobRepository).save(any(AiJob.class));
+    }
+
+    @Test
+    @DisplayName("같은 ID로 재시도하면 AI 작업이 진행 중이어도 기존 메시지를 돌려주고 메시지·AI 작업을 새로 만들지 않는다")
+    void replaysRetryWithoutNewMessageOrAiJob() {
+        givenChatOwned(true);
+        given(messageRepository.findByBusinessKey(USER_KEY))
+                .willReturn(Optional.of(storedUserMessage(100L, CHAT_ID, CONTENT, false)));
+
+        MessageResponse response = messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID);
+
+        assertThat(response.messageId()).isEqualTo(100L);
+        assertThat(response.clientMessageId()).isEqualTo(CLIENT_MESSAGE_ID);
+        verify(aiJobRepository, never()).findActiveByChatIdForUpdate(anyLong());
+        verify(messageRepository, never()).save(any(Message.class));
+        verify(aiJobRepository, never()).save(any(AiJob.class));
+        verify(outboxEventRepository, never()).save(any(OutboxEvent.class));
+        assertThat(keyValues(singleEvent())).containsEntry("event", "message_send_replayed");
+    }
+
+    @Test
+    @DisplayName("같은 ID를 다른 내용으로 보내면 IDEMPOTENCY_KEY_REUSED 로 거절한다")
+    void rejectsReusedIdWithDifferentContent() {
+        givenChatOwned(true);
+        given(messageRepository.findByBusinessKey(USER_KEY))
+                .willReturn(Optional.of(storedUserMessage(100L, CHAT_ID, "다른 질문", false)));
+
+        assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+        verify(messageRepository, never()).save(any(Message.class));
+    }
+
+    @Test
+    @DisplayName("같은 ID를 다른 채팅에 보내면 IDEMPOTENCY_KEY_REUSED 로 거절한다")
+    void rejectsReusedIdInAnotherChat() {
+        givenChatOwned(true);
+        given(messageRepository.findByBusinessKey(USER_KEY))
+                .willReturn(Optional.of(storedUserMessage(100L, 99L, CONTENT, false)));
+
+        assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    @Test
+    @DisplayName("재시도 대상 메시지가 삭제됐으면 RESOURCE_NOT_FOUND")
+    void rejectsRetryOfDeletedMessage() {
+        givenChatOwned(true);
+        given(messageRepository.findByBusinessKey(USER_KEY))
+                .willReturn(Optional.of(storedUserMessage(100L, CHAT_ID, CONTENT, true)));
+
+        assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("다른 채팅에서 같은 ID가 동시에 저장돼 고유 인덱스에 걸리면 IDEMPOTENCY_KEY_REUSED")
+    void mapsBusinessKeyViolationToReused() {
+        givenChatOwned(true);
+        given(messageRepository.findByBusinessKey(USER_KEY)).willReturn(Optional.empty());
+        given(aiJobRepository.findActiveByChatIdForUpdate(CHAT_ID)).willReturn(Optional.empty());
+        given(messageRepository.save(any(Message.class))).willThrow(new DataIntegrityViolationException(
+                "could not execute statement",
+                new SQLException("duplicate key value violates unique constraint \"uk_messages_business_key\"")));
+
+        assertThatThrownBy(() -> messageService.send(USER_ID, CHAT_ID, CONTENT, CLIENT_MESSAGE_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    private static Message storedUserMessage(Long messageId, Long chatId, String content, boolean deleted) {
+        Message message = Message.builder()
+                .chatId(chatId)
+                .role(MessageRole.USER)
+                .content(content)
+                .businessKey(USER_KEY)
+                .build();
+        ReflectionTestUtils.setField(message, "id", messageId);
+        ReflectionTestUtils.setField(message, "createdAt", LocalDateTime.of(2026, 9, 18, 4, 29));
+        ReflectionTestUtils.setField(message, "deleted", deleted);
+        return message;
     }
 
     private void givenChatOwned(boolean owned) {

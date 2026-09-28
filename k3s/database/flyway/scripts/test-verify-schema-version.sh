@@ -85,9 +85,19 @@ expect "collector Job is deleted" 'grep -q "delete job flyway-schema-77" "${LAST
 expect "never mutates" '! grep -Eq " (apply|patch|exec|edit|annotate|label|scale|rollout) " "${LAST}/calls.log"'
 expect "writes a JSON report" '[[ -s "${LAST}/cnpg-verify-report/test-schema-report.json" ]]'
 
+# The "missing" history drops the newest repository migration, whichever it is.
+LATEST_MIGRATION="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${SCRIPT_DIR}" python3 - "${REPO_ROOT}/database/migrations" <<'PY'
+import sys
+from flyway_schema_check import display, repo_migrations
+repo = repo_migrations(sys.argv[1])
+latest = max(repo)
+print(f"{display(latest)} ({repo[latest]})")
+PY
+)"
+
 run_case missing missing
 expect "missing migration fails" '[[ ${rc} -ne 0 ]] && grep -q "^SUMMARY: FAIL(missing)" "${LAST}/out.log"'
-expect "missing lists the version and the retry instruction" 'grep -q "202609251200 (V202609251200__grant_monitor_read_flyway_history.sql)" "${LAST}/out.log" && grep -q "Run database-migrate in the pipeline that contains these migrations first, then retry this job." "${LAST}/out.log"'
+expect "missing lists the version and the retry instruction" 'grep -qF "${LATEST_MIGRATION}" "${LAST}/out.log" && grep -q "Run database-migrate in the pipeline that contains these migrations first, then retry this job." "${LAST}/out.log"'
 
 run_case ahead ahead
 expect "database ahead fails with its own message" '[[ ${rc} -ne 0 ]] && grep -q "^SUMMARY: FAIL(ahead)" "${LAST}/out.log" && grep -q "AHEAD of the repository" "${LAST}/out.log"'

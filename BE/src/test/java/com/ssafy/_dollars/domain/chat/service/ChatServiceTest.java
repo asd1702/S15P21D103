@@ -1,5 +1,6 @@
 package com.ssafy._dollars.domain.chat.service;
 
+import java.util.UUID;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -547,6 +548,88 @@ class ChatServiceTest {
         assertThat(keyValues(singleEvent()))
                 .containsEntry("event", "chat_title_update_failed")
                 .containsEntry("reason", "DATABASE_ERROR");
+    }
+
+    private static final UUID CLIENT_REQUEST_ID = UUID.fromString("a2b9c3d4-1e2f-4a5b-8c6d-7e8f9a0b1c2d");
+
+    @Test
+    @DisplayName("클라이언트 요청 ID가 있으면 중복 없이 삽입하고 그 채팅을 돌려준다")
+    void createsChatWithClientRequestId() {
+        given(chatRepository.insertIfAbsent(eq(USER_ID), eq(MESSAGE), any(LocalDateTime.class), eq(CLIENT_REQUEST_ID)))
+                .willReturn(1);
+        given(chatRepository.findByUserIdAndClientRequestId(USER_ID, CLIENT_REQUEST_ID))
+                .willReturn(Optional.of(chatWithRequestId(7L, MESSAGE, false)));
+
+        ChatResponse response = chatService.create(USER_ID, MESSAGE, CLIENT_REQUEST_ID);
+
+        assertThat(response.chatId()).isEqualTo(7L);
+        assertThat(response.clientRequestId()).isEqualTo(CLIENT_REQUEST_ID);
+        verify(chatRepository, never()).saveAndFlush(any(Chat.class));
+        assertThat(keyValues(singleEvent())).containsEntry("event", "chat_create_completed");
+    }
+
+    @Test
+    @DisplayName("같은 ID로 재시도하면 새로 만들지 않고 기존 채팅을 돌려준다")
+    void replaysRetryWithExistingChat() {
+        given(chatRepository.insertIfAbsent(eq(USER_ID), eq(MESSAGE), any(LocalDateTime.class), eq(CLIENT_REQUEST_ID)))
+                .willReturn(0);
+        given(chatRepository.findByUserIdAndClientRequestId(USER_ID, CLIENT_REQUEST_ID))
+                .willReturn(Optional.of(chatWithRequestId(7L, MESSAGE, false)));
+
+        ChatResponse response = chatService.create(USER_ID, MESSAGE, CLIENT_REQUEST_ID);
+
+        assertThat(response.chatId()).isEqualTo(7L);
+        assertThat(appender.list).extracting(event -> keyValues(event).get("event"))
+                .containsExactly("chat_create_replayed", "chat_create_completed");
+    }
+
+    @Test
+    @DisplayName("같은 ID를 다른 첫 메시지로 보내면 IDEMPOTENCY_KEY_REUSED")
+    void rejectsReusedIdWithDifferentMessage() {
+        given(chatRepository.insertIfAbsent(eq(USER_ID), eq(MESSAGE), any(LocalDateTime.class), eq(CLIENT_REQUEST_ID)))
+                .willReturn(0);
+        given(chatRepository.findByUserIdAndClientRequestId(USER_ID, CLIENT_REQUEST_ID))
+                .willReturn(Optional.of(chatWithRequestId(7L, "다른 질문", false)));
+
+        assertThatThrownBy(() -> chatService.create(USER_ID, MESSAGE, CLIENT_REQUEST_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    }
+
+    @Test
+    @DisplayName("재시도 대상 채팅이 삭제됐으면 RESOURCE_NOT_FOUND")
+    void rejectsRetryOfDeletedChat() {
+        given(chatRepository.insertIfAbsent(eq(USER_ID), eq(MESSAGE), any(LocalDateTime.class), eq(CLIENT_REQUEST_ID)))
+                .willReturn(0);
+        given(chatRepository.findByUserIdAndClientRequestId(USER_ID, CLIENT_REQUEST_ID))
+                .willReturn(Optional.of(chatWithRequestId(7L, MESSAGE, true)));
+
+        assertThatThrownBy(() -> chatService.create(USER_ID, MESSAGE, CLIENT_REQUEST_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("DB에 연결할 수 없으면 SERVICE_UNAVAILABLE")
+    void mapsIdempotentInsertFailureToServiceUnavailable() {
+        given(chatRepository.insertIfAbsent(eq(USER_ID), eq(MESSAGE), any(LocalDateTime.class), eq(CLIENT_REQUEST_ID)))
+                .willThrow(new CannotCreateTransactionException("database unavailable"));
+
+        assertThatThrownBy(() -> chatService.create(USER_ID, MESSAGE, CLIENT_REQUEST_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+    }
+
+    private static Chat chatWithRequestId(Long chatId, String title, boolean deleted) {
+        Chat chat = Chat.builder()
+                .userId(USER_ID)
+                .title(title)
+                .clientRequestId(CLIENT_REQUEST_ID)
+                .build();
+        ReflectionTestUtils.setField(chat, "id", chatId);
+        ReflectionTestUtils.setField(chat, "createdAt", LocalDateTime.of(2026, 9, 18, 4, 30));
+        ReflectionTestUtils.setField(chat, "deleted", deleted);
+        return chat;
     }
 
     private void givenSavedWithId(Long chatId) {

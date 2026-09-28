@@ -15,6 +15,7 @@ import org.springframework.data.jpa.repository.Lock;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface ChatRepository extends JpaRepository<Chat, Long> {
@@ -26,6 +27,27 @@ public interface ChatRepository extends JpaRepository<Chat, Long> {
     );
 
     boolean existsByIdAndUserIdAndDeletedFalse(Long id, Long userId);
+
+    Optional<Chat> findByUserIdAndClientRequestId(Long userId, UUID clientRequestId);
+
+    /**
+     * Inserts a chat unless this user already created one with the same client request id.
+     * ON CONFLICT keeps a concurrent duplicate from aborting the transaction the way a
+     * caught unique-violation would in PostgreSQL. Returns the number of rows inserted.
+     */
+    @Transactional
+    @Modifying
+    @Query(nativeQuery = true, value = """
+            INSERT INTO chats (user_id, chat_title, created_at, updated_at, is_deleted, client_request_id)
+            VALUES (:userId, :title, :now, :now, false, :clientRequestId)
+            ON CONFLICT (user_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING
+            """)
+    int insertIfAbsent(
+            @Param("userId") Long userId,
+            @Param("title") String title,
+            @Param("now") LocalDateTime now,
+            @Param("clientRequestId") UUID clientRequestId
+    );
 
     Optional<Chat> findByIdAndUserIdAndDeletedFalse(Long id, Long userId);
 

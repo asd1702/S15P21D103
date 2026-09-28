@@ -114,6 +114,62 @@ class MessageIntegrationTest {
     }
 
     @Test
+    @DisplayName("같은 clientMessageId로 두 번 보내면 둘 다 202 이고 같은 메시지를 돌려주며 메시지·AI 작업은 하나다")
+    void retriesWithSameClientMessageIdStoreOnce() throws Exception {
+        Chat chat = saveChat(ME, false);
+        String clientMessageId = UUID.randomUUID().toString();
+        String body = "{\"content\":\"삼성전자 분석해줘\",\"clientMessageId\":\"" + clientMessageId + "\"}";
+
+        String first = mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.clientMessageId").value(clientMessageId))
+                .andReturn().getResponse().getContentAsString();
+
+        String retry = mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.clientMessageId").value(clientMessageId))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(com.jayway.jsonpath.JsonPath.<Integer>read(retry, "$.data.messageId"))
+                .isEqualTo(com.jayway.jsonpath.JsonPath.<Integer>read(first, "$.data.messageId"));
+        assertThat(messageRepository.findAll()).hasSize(1);
+        assertThat(aiJobRepository.findAll()).hasSize(1);
+        assertThat(outboxEventRepository.findAll()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("clientMessageId가 UUID 형식이 아니면 400 이고 저장하지 않는다")
+    void rejectsMalformedClientMessageId() throws Exception {
+        Chat chat = saveChat(ME, false);
+
+        mockMvc.perform(post("/api/v1/chats/" + chat.getId() + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"안녕\",\"clientMessageId\":\"not-a-uuid\"}"))
+                .andExpect(status().isBadRequest());
+
+        assertThat(messageRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("채팅 생성의 clientRequestId가 UUID 형식이 아니면 400 이고 저장하지 않는다")
+    void rejectsMalformedClientRequestId() throws Exception {
+        mockMvc.perform(post("/api/v1/chats")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ME))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"안녕\",\"clientRequestId\":\"not-a-uuid\"}"))
+                .andExpect(status().isBadRequest());
+
+        assertThat(chatRepository.findAll()).isEmpty();
+    }
+
+    @Test
     @DisplayName("남의 방에는 메시지를 보낼 수 없고 404 를 주며 저장되지 않는다")
     void cannotSendToOtherUsersChat() throws Exception {
         Chat others = saveChat(OTHER, false);

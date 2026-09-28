@@ -122,7 +122,7 @@ def validate_artifacts(writer_rows, readback_artifact, run_id, settling_seconds)
     mode = _metadata_value(writer_rows, "mode", "WRITER_MODE", invalid_reasons)
     if run_value is not None and run_value != run_id:
         invalid_reasons.append("WRITER_RUN_ID_MISMATCH")
-    if mode is not None and mode not in {"control", "switchover"}:
+    if mode is not None and mode not in {"control", "switchover", "failover"}:
         invalid_reasons.append("WRITER_MODE_INVALID")
     if profile is not None and profile not in {"low-cost", "ha"}:
         invalid_reasons.append("WRITER_PROFILE_INVALID")
@@ -439,9 +439,10 @@ def reconcile(
     classifications.extend(orphans)
 
     invalid_reasons.extend(key for key in INVALID_RESULTS if counts[key] > 0)
-    if mode == "switchover":
+    if mode in {"switchover", "failover"}:
         if not promote_utc or control_p99_ms is None:
             invalid_reasons.append("SWITCHOVER_RECOVERY_INPUTS_MISSING")
+            recovery = {"state": "NOT_COMPUTED", "reason": "event time or control p99 missing"}
         elif parsed["write_rate"] is not None:
             try:
                 recovery = recovery_observation(
@@ -562,7 +563,7 @@ def cli():
     parser.add_argument("--readback-json", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--settling-seconds", type=float, default=60.0)
-    parser.add_argument("--promote-utc", help="required for switchover recovery calculation")
+    parser.add_argument("--promote-utc", help="disruption event time: CI promote for switchover, primary kill for failover")
     parser.add_argument("--control-p99-ms", type=float, help="p99 from a passing control reconciliation")
     parser.add_argument("--control-max-scheduling-delay-ms", type=float, default=1000.0)
     args = parser.parse_args()

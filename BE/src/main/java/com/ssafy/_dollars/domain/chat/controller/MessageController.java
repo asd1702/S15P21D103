@@ -37,7 +37,7 @@ public class MessageController {
             Authentication authentication
     ) {
         Long userId = AuthenticatedUser.id(authentication);
-        MessageResponse response = messageService.send(userId, chatId, request.content());
+        MessageResponse response = messageService.send(userId, chatId, request.content(), request.clientMessageId());
 
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.ok(response));
