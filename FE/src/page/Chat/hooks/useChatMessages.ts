@@ -111,8 +111,18 @@ const mergeFirstPage = (
   page: ChatMessage[],
 ): ConversationMessage[] => {
   const serverIds = new Set(page.map((message) => message.messageId));
+  // "실패"로 표시됐지만 서버에는 저장된 메시지는 messageId 가 없으므로 clientMessageId 로
+  // 짝지어 걸러야 같은 메시지가 두 번 보이지 않는다.
+  const serverClientIds = new Set(
+    page.flatMap((message) =>
+      message.clientMessageId ? [message.clientMessageId] : [],
+    ),
+  );
   const localOnly = current.filter(
-    (message) => message.isLocal && !serverIds.has(message.messageId),
+    (message) =>
+      message.isLocal &&
+      !serverIds.has(message.messageId) &&
+      !(message.clientMessageId && serverClientIds.has(message.clientMessageId)),
   );
 
   return [...page.map(fromServer), ...localOnly];
@@ -966,9 +976,14 @@ export const useChatMessages = (activeChatId: number | null) => {
   }, [activeChatId, conversations, updateConversation]);
 
   const deliver = useCallback(
-    async (chatId: number, key: string, content: string) => {
+    async (
+      chatId: number,
+      key: string,
+      content: string,
+      clientMessageId: string,
+    ) => {
       try {
-        const saved = await sendChatMessage(chatId, content);
+        const saved = await sendChatMessage(chatId, content, clientMessageId);
         updateConversation(chatId, (previous) => ({
           ...previous,
           messages: previous.messages.map((message) =>
@@ -1005,7 +1020,9 @@ export const useChatMessages = (activeChatId: number | null) => {
         return false;
       }
 
-      const key = `pending-${crypto.randomUUID()}`;
+      // 전송 한 번에 식별자 하나. 자동 재시도와 "다시 보내기"도 이 값을 그대로 쓴다.
+      const clientMessageId = crypto.randomUUID();
+      const key = `pending-${clientMessageId}`;
       const pending: ConversationMessage = {
         messageId: 0,
         chatId,
@@ -1013,6 +1030,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         content,
         createdAt: new Date().toISOString(),
         approval: null,
+        clientMessageId,
         key,
         status: "sending",
         isLocal: true,
@@ -1028,7 +1046,7 @@ export const useChatMessages = (activeChatId: number | null) => {
         ...previous,
         messages: [...previous.messages, pending],
       }));
-      void deliver(chatId, key, content);
+      void deliver(chatId, key, content, clientMessageId);
 
       return true;
     },
@@ -1045,6 +1063,8 @@ export const useChatMessages = (activeChatId: number | null) => {
   const resend = useCallback(
     (message: ConversationMessage) => {
       const { chatId, key, content } = message;
+      // 실패로 보였어도 첫 전송이 저장됐을 수 있으니 반드시 같은 식별자로 다시 보낸다.
+      const clientMessageId = message.clientMessageId ?? crypto.randomUUID();
 
       if (sendingRef.current.has(chatId)) {
         return;
@@ -1061,7 +1081,7 @@ export const useChatMessages = (activeChatId: number | null) => {
           item.key === key ? { ...item, status: "sending" } : item,
         ),
       }));
-      void deliver(chatId, key, content);
+      void deliver(chatId, key, content, clientMessageId);
     },
     [
       clearAiProgress,
