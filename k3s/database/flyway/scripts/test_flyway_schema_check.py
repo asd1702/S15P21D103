@@ -53,7 +53,8 @@ class VersionTest(unittest.TestCase):
     def test_real_repository_parses_and_contains_the_grant_migration(self):
         versions = repo_migrations(REPO_MIGRATIONS)
         self.assertIn(normalize("202609251200"), versions)
-        self.assertEqual(normalize("202609251200"), max(versions))
+        # Later migrations are expected; only the grant migration must be present.
+        self.assertLessEqual(normalize("202609251200"), max(versions))
 
 
 class VerdictTest(unittest.TestCase):
