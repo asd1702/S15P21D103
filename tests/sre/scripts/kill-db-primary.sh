@@ -44,10 +44,10 @@ pod_states() {
     2>/dev/null | awk -F: '{r=tolower($3); if (r=="") r="false"; s=$1":"$2":"r; if ($4!="") s=s":terminating"; print s}' | sort | paste -sd, -
 }
 
-initial_cluster="$(cluster_state)"
+initial_cluster="$(cluster_state || true)"
 IFS='|' read -r old_primary old_target old_ready old_phase <<<"$initial_cluster"
-initial_rw="$(rw_endpoint)"
-initial_pods="$(pod_states)"
+initial_rw="$(rw_endpoint || true)"
+initial_pods="$(pod_states || true)"
 old_node="$(kubectl -n "$NS" get pod "$old_primary" -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)"
 log "cluster=${CLUSTER} primary=${old_primary} node=${old_node} ready=${old_ready} phase=${old_phase} rw=${initial_rw}"
 
@@ -63,7 +63,7 @@ if [[ "${CONFIRM:-}" != "yes" ]]; then
 fi
 
 action_utc="$(utc)"
-kubectl -n "$NS" delete pod "$old_primary" --grace-period=0 --force --wait=false >/dev/null 2>&1
+kubectl -n "$NS" delete pod "$old_primary" --grace-period=0 --force --wait=false >/dev/null 2>&1 || true
 log "${action_utc} force-deleted ${old_primary}"
 
 events=()
@@ -74,9 +74,10 @@ done_since=""
 deadline=$((SECONDS + TIMEOUT))
 while (( SECONDS < deadline )); do
   now="$(utc)"
-  cl="$(cluster_state)"
-  rw="$(rw_endpoint)"
-  pods="$(pod_states)"
+  # A failed kubectl read during the failover must not end the timeline (set -e).
+  cl="$(cluster_state || true)"
+  rw="$(rw_endpoint || true)"
+  pods="$(pod_states || true)"
   if [[ "$cl" != "$last_cluster" ]]; then
     events+=("{\"utc\":\"$now\",\"type\":\"cluster\",\"state\":\"$cl\"}")
     log "$now cluster: $cl"
