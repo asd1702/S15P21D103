@@ -1686,6 +1686,17 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual("DEGRADED", result["verdict"])
         self.assertEqual(1, result["counts"]["FAILED"])
 
+    def test_failover_mode_uses_event_time_and_detects_loss(self):
+        failed = self.request(1, 0, error="TIMEOUT", mode="failover")
+        result = self.reconcile([failed], [], mode="failover", promote=BASE.isoformat())
+        self.assertEqual("DEGRADED", result["verdict"])
+        self.assertIsNotNone(result["recovery"])
+        lost = self.request(1, 201, mode="failover")
+        result = self.reconcile([lost], [], mode="failover", promote=BASE.isoformat())
+        self.assertEqual("CORRECTNESS_FAIL", result["verdict"])
+        missing = self.reconcile([failed], [], mode="failover")
+        self.assertEqual("INVALID", missing["verdict"])
+
     def test_control_anomaly_is_a_control_gate_failure(self):
         row = self.request(1, 0, error="TIMEOUT")
         result = self.reconcile([row], [self.chat(1)])

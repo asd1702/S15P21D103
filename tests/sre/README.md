@@ -476,3 +476,27 @@ B1 capacity에서 local generator 포화/swap/회선 이상은 run 무효 사유
 - AI Worker capacity는 조건부 후속 범위
 
 실험 ID 예시: `B1-20260926-r1`, `B1-RECOVERY-20260926-r1`, `DB-SWITCH-20260927-r1`, `E1-20260927-stock-mock-r1`.
+
+## CNPG primary crash failover under continuous writes
+
+Planned switchover와 같은 writer/reconciler를 `--mode failover`로 쓰고, 방아쇠만 CI의 `promote` 대신 primary Pod 강제 삭제(`--grace-period=0 --force`)로 바꾼다. PostgreSQL이 정상 종료하지 못하므로 CNPG가 스스로 장애를 감지해 동기 복제본을 승격해야 한다. Control run(`CONTROL_GATE_PASS`)은 switchover와 같은 절차로 먼저 통과시킨다.
+
+```bash
+# WSL: writer (control 통과 후, 새 RUN_ID)
+set -a; source tests/sre/env/.env.dbswitch; set +a
+export RUN_ID="f1a2" WRITE_DURATION=6m
+RESULT_DIR="tests/sre/results/${RUN_ID}"; mkdir -p "$RESULT_DIR"
+python3 tests/sre/scripts/write-db-switchover.py run --mode failover --output "$RESULT_DIR/writer-failover.csv"
+
+# CP: writer 시작 약 90초 뒤 (CONFIRM 없이 실행하면 사전 점검만 하는 dry run)
+CONFIRM=yes bash tests/sre/scripts/kill-db-primary.sh > dbfail-timeline.json
+
+# WSL: writer 종료 60초 뒤 readback과 대조. --promote-utc에는 timeline의 action_utc를 넣는다.
+python3 tests/sre/scripts/write-db-switchover.py snapshot --mode failover --output "$RESULT_DIR/readback-failover.json"
+python3 tests/sre/scripts/reconcile-db-switchover.py --run-id "$RUN_ID" \
+  --writer-csv "$RESULT_DIR/writer-failover.csv" --readback-json "$RESULT_DIR/readback-failover.json" \
+  --promote-utc "<action_utc>" --control-p99-ms "<control p99>" \
+  --output "$RESULT_DIR/failover-reconciliation.json"
+```
+
+`kill-db-primary.sh`는 Cluster가 안정 상태(primary = target, 모든 instance ready, rw Service가 primary를 가리킴)가 아니면 아무것도 죽이지 않는다. 0.5초마다 `currentPrimary/targetPrimary/readyInstances/phase`, rw Service 뒤의 Pod, instance Pod 상태 변화를 기록하고, 새 primary로 rw가 옮겨지고 모든 instance가 ready인 상태가 `SETTLE_SECONDS` 유지되면 종료한다. 판정 기준은 switchover와 같다: 성공 응답(2xx)을 받은 쓰기의 유실·중복이 0이면 RPO 0, reconciler의 `observed_recovery_seconds`가 쓰기 경로 기준 RTO다.
