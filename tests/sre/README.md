@@ -500,3 +500,12 @@ python3 tests/sre/scripts/reconcile-db-switchover.py --run-id "$RUN_ID" \
 ```
 
 `kill-db-primary.sh`는 Cluster가 안정 상태(primary = target, 모든 instance ready, rw Service가 primary를 가리킴)가 아니면 아무것도 죽이지 않는다. 0.5초마다 `currentPrimary/targetPrimary/readyInstances/phase`, rw Service 뒤의 Pod, instance Pod 상태 변화를 기록하고, 새 primary로 rw가 옮겨지고 모든 instance가 ready인 상태가 `SETTLE_SECONDS` 유지되면 종료한다. 판정 기준은 switchover와 같다: 성공 응답(2xx)을 받은 쓰기의 유실·중복이 0이면 RPO 0, reconciler의 `observed_recovery_seconds`가 쓰기 경로 기준 RTO다.
+
+### 같은 요청 ID로 재시도 (멱등성 검증)
+
+`RETRY_BUDGET`(예: `60s`)을 주면 writer는 요청마다 `clientRequestId`(UUID)를 붙이고, timeout·연결 오류·5xx가 나면 **같은 ID로** 1s, 2s, 4s, 8s 간격(이후 8s)으로 예산이 다할 때까지 다시 보낸다. 백엔드는 같은 ID의 채팅을 한 번만 저장하므로, 판정 목표는 `DUPLICATE` 0, 최종 `FAILED` 0, `AMBIGUOUS_COMMITTED` 0이다. CSV의 `attempts`, `first_error`, `client_request_id`로 재시도된 요청을 볼 수 있고, `latency_ms`는 모든 시도를 합친 시간, `actual_send_ts`는 첫 시도 시각이다.
+
+```bash
+export RUN_ID="fr01" WRITE_DURATION=6m RETRY_BUDGET=60s
+python3 tests/sre/scripts/write-db-switchover.py run --mode failover --output "tests/sre/results/${RUN_ID}/writer-failover.csv"
+```

@@ -10,6 +10,7 @@ import socket
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -84,7 +85,17 @@ CSV_FIELDS = [
     "response_date_header",
     "error_classification",
     "client_exception_type",
+    # Retry mode (RETRY_BUDGET > 0): every attempt of a request carries the same
+    # clientRequestId, so the backend stores the chat once however often it is resent.
+    "client_request_id",
+    "attempts",
+    "first_error",
 ]
+
+# Failures a client cannot tell apart from "stored but the answer was lost"; only
+# these are resent, and only with the same client request id.
+RETRYABLE_CLASSIFICATIONS = {"TIMEOUT", "NETWORK_TRANSPORT", "HTTP_5XX"}
+RETRY_BACKOFF_SECONDS = (1, 2, 4, 8)
 
 
 def utc_iso(epoch_seconds):
@@ -172,12 +183,14 @@ def run_open_loop(
 
 
 class ChatWriter:
-    def __init__(self, api, run_id, profile, mode, timeout_seconds, write_rate, planned_count):
+    def __init__(self, api, run_id, profile, mode, timeout_seconds, write_rate, planned_count,
+                 retry_budget_seconds=0.0):
         self.api = api
         self.run_id = run_id
         self.profile = profile
         self.mode = mode
         self.timeout_seconds = timeout_seconds
+        self.retry_budget_seconds = retry_budget_seconds
         self.write_rate = write_rate
         self.planned_count = planned_count
         self.opener = api.opener  # Redirects are refused; urllib has no retry adapter enabled.
@@ -217,9 +230,42 @@ class ChatWriter:
             "response_date_header": "",
             "error_classification": "CLIENT_EXCEPTION",
             "client_exception_type": type(error).__name__,
+            "client_request_id": "",
+            "attempts": 1,
+            "first_error": "",
         }
 
-    def request(self, sequence, intended_send):
+    def request_with_retry(self, sequence, intended_send, sleep=time.sleep, clock=time.monotonic):
+        """Resend a retryable failure with the same client request id until the budget runs out.
+
+        The row keeps the first attempt's send time, so disruption and recovery are still
+        measured from when the request was originally issued; latency covers all attempts.
+        """
+        client_request_id = str(uuid.uuid4())
+        first = self.request(sequence, intended_send, client_request_id)
+        retry_started = clock()
+        row, attempts, first_error = first, 1, ""
+        while row["error_classification"] in RETRYABLE_CLASSIFICATIONS:
+            first_error = first_error or row["error_classification"]
+            backoff = RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)]
+            if clock() - retry_started + backoff > self.retry_budget_seconds:
+                break
+            sleep(backoff)
+            row = self.request(sequence, intended_send, client_request_id)
+            attempts += 1
+
+        final = dict(row)
+        first_latency = float(first["latency_ms"]) if first["latency_ms"] not in ("", None) else 0.0
+        final.update(
+            actual_send_ts=first["actual_send_ts"],
+            scheduling_delay_ms=first["scheduling_delay_ms"],
+            latency_ms=round(first_latency + (clock() - retry_started) * 1000, 3),
+            attempts=attempts,
+            first_error=first_error,
+        )
+        return final
+
+    def request(self, sequence, intended_send, client_request_id=None):
         request_id = f"{self.run_id}:{sequence:06d}"
         marker = build_marker(self.run_id, sequence)
 
@@ -236,7 +282,10 @@ class ChatWriter:
         started = None
         actual_mono = None
         try:
-            encoded = json.dumps({"message": marker}).encode("utf-8")
+            body = {"message": marker}
+            if client_request_id:
+                body["clientRequestId"] = client_request_id
+            encoded = json.dumps(body).encode("utf-8")
             request = Request(
                 self.api.base_url + "/api/v1/chats",
                 data=encoded,
@@ -320,6 +369,9 @@ class ChatWriter:
             "response_date_header": date_header,
             "error_classification": classification,
             "client_exception_type": exception_type,
+            "client_request_id": client_request_id or "",
+            "attempts": 1,
+            "first_error": "",
         }
 
 
@@ -343,11 +395,14 @@ def write_run(args):
     safety_margin = parse_duration_seconds(
         os.environ.get("TOKEN_SAFETY_MARGIN", "60s"), "TOKEN_SAFETY_MARGIN"
     )
+    raw_budget = os.environ.get("RETRY_BUDGET", "").strip()
+    retry_budget = parse_duration_seconds(raw_budget, "RETRY_BUDGET") if raw_budget else 0.0
     # Refresh (if needed) before the run; the writer itself never refreshes mid-run.
-    token = dbswitch_access_token(args, duration + timeout_seconds + safety_margin)
+    token = dbswitch_access_token(args, duration + timeout_seconds + retry_budget + safety_margin)
 
     minimum_workers = minimum_in_flight(rate, timeout_seconds)
-    default_workers = default_worker_count(rate, timeout_seconds)
+    # A retried request holds its worker for up to the whole budget.
+    default_workers = default_worker_count(rate, timeout_seconds + retry_budget)
     raw_workers = os.environ.get("MAX_IN_FLIGHT", "").strip()
     if raw_workers:
         try:
@@ -364,7 +419,9 @@ def write_run(args):
     if any(chat.get("chatTitle", "").startswith("[SRE-B1-SEED]") for chat in api.list_all_chats()):
         raise SreInputError("Refusing DB-SWITCH writer: this account contains the B1 seed fixture")
     planned_count = math.ceil(rate * duration)
-    writer = ChatWriter(api, run_id, profile, args.mode, timeout_seconds, rate, planned_count)
+    writer = ChatWriter(api, run_id, profile, args.mode, timeout_seconds, rate, planned_count,
+                        retry_budget_seconds=retry_budget)
+    send = writer.request_with_retry if retry_budget > 0 else writer.request
     output = Path(args.output or f"tests/sre/results/{run_id}/writer-{args.mode}.csv")
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -380,7 +437,7 @@ def write_run(args):
 
         def send_and_persist(sequence, intended):
             try:
-                row = writer.request(sequence, intended)
+                row = send(sequence, intended)
             except Exception as error:
                 row = writer.exception_row(sequence, intended, error)
             with write_lock:
@@ -403,6 +460,10 @@ def write_run(args):
     print(f"Writer complete: {len(rows)} scheduled requests; output={output}")
     print(f"Planned request count={planned_count}; in-flight workers={max_in_flight}; max scheduling_delay_ms={max_delay:.3f}")
     print(f"Mode={args.mode}; profile={profile}")
+    if retry_budget > 0:
+        retried = [row for row in rows if int(row.get("attempts") or 1) > 1]
+        print(f"Retry with client request id: budget={retry_budget:.0f}s; retried requests={len(retried)}; "
+              f"max attempts={max((int(row['attempts']) for row in retried), default=1)}")
     return 0
 
 
